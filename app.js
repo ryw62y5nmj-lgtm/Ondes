@@ -206,20 +206,29 @@ const isAdminView=()=>!document.body.classList.contains('vue-client');
 let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js'));
 const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
 // chaque étape est aussi notée : si l'app ou la page se ferme, on sait à quelle étape au relancement
-const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t;if(ls('stemsBusy')==='1')ls('stemsLast',new Date().toLocaleTimeString('fr-FR')+' · '+t)};
+const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t;stemLive=/^Séparation IA \d\/2|^Préparation du modèle|^Téléchargement/.test(t)?'Pistes IA : '+t.replace(/^Séparation IA /,'séparation '):'';if(ls('stemsBusy')==='1')ls('stemsLast',new Date().toLocaleTimeString('fr-FR')+' · '+t)};
 const STEM_BUDGET_MS=window.Capacitor?.isNativePlatform?.()?150000:90000;  // dans l'application, le calcul natif ne bloque pas la page
 // journal des préparations (administrateur) : chaque relance de la préparation du prochain mix, avec sa raison
 const PREP_LOG=[];
 function prepLog(t){PREP_LOG.push(new Date().toLocaleTimeString('fr-FR')+' · '+t);if(PREP_LOG.length>12)PREP_LOG.shift();const e=$('prepLog');if(e)e.textContent='Journal des préparations :\n'+PREP_LOG.slice().reverse().join('\n')}
+// Mémoire des séparations : un extrait déjà séparé (même titre, même passage) ressert aussitôt, par exemple après un déplacement
+// de la lecture qui relance la préparation. Gardé en entiers 16 bits (moitié moins de mémoire), 4 extraits au plus.
+const STEM_MEMO=new Map();
+function stemFp(L,R,sr){const n=L.length,parts=[sr,n];for(let k=1;k<=16;k++){const i=Math.floor(k*n/17);parts.push(Math.round(L[i]*1e6),Math.round(R[i]*1e6))}let a=0;for(let i=0;i<Math.min(n,4096);i++)a+=Math.abs(L[i]);parts.push(Math.round(a*1e3));return parts.join(',')}
+function stemToMemo(fp,r){const q=x=>{const o=new Int16Array(x.length);for(let i=0;i<x.length;i++)o[i]=Math.max(-32768,Math.min(32767,Math.round(x[i]*32767)));return o};
+  const e={};for(const k of Object.keys(r))e[k]={L:q(r[k].L),R:q(r[k].R)};STEM_MEMO.set(fp,e);while(STEM_MEMO.size>4)STEM_MEMO.delete(STEM_MEMO.keys().next().value)}
+function stemFromMemo(e){const f=x=>{const o=new Float32Array(x.length);for(let i=0;i<x.length;i++)o[i]=x[i]/32767;return o};const r={};for(const k of Object.keys(e))r[k]={L:f(e[k].L),R:f(e[k].R)};return r}
 let stemsRuns=0; // séparations lancées depuis l'ouverture : permet de voir tout de suite une répétition anormale
 // Une transition demande 2 séparations : l'extrait du titre en cours (1/2), puis celui du titre suivant (2/2).
 // gen : si la préparation est remplacée (titre changé, réglage modifié), la séparation suivante n'est pas lancée.
 const stemSepFor=gen=>{let k=0;return async(L,R,sr)=>{
   if(gen!==P.gen)throw new Error('préparation remplacée');
   const m=await loadStems(),t0=performance.now(),part=++k,label='Séparation IA '+part+'/2 ('+(part===1?'titre en cours':'titre suivant')+') · ';
+  const fp=stemFp(L,R,sr),hit=STEM_MEMO.get(fp);
+  if(hit){STEM_MEMO.delete(fp);STEM_MEMO.set(fp,hit);stemMsg('Pistes déjà séparées ('+part+'/2) : réutilisées sans recalcul');return stemFromMemo(hit)}
   stemsRuns++;ls('stemsBusy','1');
   const r=await Promise.race([m.separate(L,R,sr,t=>stemMsg(label+t.replace(/^Séparation IA : /,''))),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]).catch(e=>{ls('stemsBusy','0');throw e});
-  ls('stemsBusy','0');stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s ('+part+'/2) · '+(m.info.backend||'')+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture');
+  ls('stemsBusy','0');stemToMemo(fp,r);stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s ('+part+'/2) · '+(m.info.backend||'')+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture');
   return r}};
 async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
   if(!on){stemMsg('Désactivée. La prochaine transition sera préparée sans séparation.');rePrep('séparation désactivée');return}
@@ -609,20 +618,69 @@ function phaseLabel(p,dt){
 
 /* ---------- Dessin (formes d'onde et courbes) ---------- */
 function fit(cv){const d=Math.min(2,devicePixelRatio||1),w=Math.max(2,Math.round(cv.clientWidth*d)),h=Math.max(2,Math.round(cv.clientHeight*d));if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}return {w,h,d}}
-function drawWave(cv,tr,pos,accent,from,to){
+// Pistes séparées et volumes du mélange, dessinés dans les ondes A et B (zone de transition)
+const STEM_COL={vocals:'#f472b6',other:'#6ee7b7',drums:'#f5c26b',bass:'#fb7185'},STEM_ORDER=['vocals','other','drums','bass'];
+const STEM_NAME={vocals:'Voix',other:'Mélodies',drums:'Batterie',bass:'Basse'};
+function stemEnv(vox,side,t){ // même calcul que le rendu (dsp.js) : une voix à la fois, mélodies croisées ou coupées, rythmique coupée sur l'échange
+  const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),up=(t,a,b)=>1-dn(t,a,b),A=side==='A',{Tm,r,tC,clash}=vox,hx=clash?0.03:r;
+  return {vocals:A?dn(t,Tm-r,Tm):up(t,Tm,Tm+r),other:A?(clash?dn(t,Tm-hx,Tm):dn(t,Tm-r,Tm+r)):(clash?up(t,Tm,Tm+hx):up(t,Tm-r,Tm+r)),drums:A?dn(t,tC,tC+0.015):1,bass:A?dn(t,tC,tC+0.015):up(t,tC,tC+0.015)};
+}
+const ovCache=new WeakMap();
+function waveOverlay(plan,side){
+  if(!plan)return null;let c=ovCache.get(plan);if(!c){c={};ovCache.set(plan,c)}if(c[side])return c[side];
+  const T=plan.T,hz=50,rA=plan.aRate?plan.aRate.rA:1,gp=autoOf(plan,side+'.gain'),gain=gp?sampleCurve(gp,T,hz):null,vol=viewCurve(plan,side,T,hz),sv=plan.stemView&&plan.stemView[side],vox=plan.vox;
+  let toClip,from,to;
+  if(side==='A'){const P=plan.preSec||0,cs=plan.clipStart??plan.exit.time;from=cs;to=plan.exit.time+plan.Lo*rA;
+    toClip=tau=>plan.aRate&&tau<plan.exit.time?(tau-cs)*2/(1+rA)-P:(tau-plan.exit.time)/rA}
+  else{const tb=[];for(let k=0;k<=Math.ceil(T*hz);k++){const t=k/hz;tb.push([t,plan.entry.time+integrate(plan.rate.points,t)])}
+    from=plan.entry.time;to=tb[tb.length-1][1];
+    toClip=tau=>{let lo=0,hi=tb.length-1;if(tau<=tb[0][1])return 0;if(tau>=tb[hi][1])return T;while(hi-lo>1){const m=(lo+hi)>>1;if(tb[m][1]<tau)lo=m;else hi=m}const a=tb[lo],b=tb[hi];return a[0]+(b[0]-a[0])*(tau-a[1])/Math.max(1e-9,b[1]-a[1])}}
+  const at=(arr,t,def)=>{if(!arr)return def;const k=Math.round(t*hz);return k<0?arr[0]:k>=arr.length?arr[arr.length-1]:arr[k]};
+  let mx=null;if(sv){mx={};for(const k of STEM_ORDER){let m=1e-6;for(const v of sv.peaks[k])if(v>m)m=v;mx[k]=m}}
+  const sample=tau=>{const t=toClip(tau),g=side==='A'&&t<0?1:at(gain,t,1),v=side==='A'&&t<0?1:side==='A'&&t>plan.Lo?0:at(vol,t,side==='A'?0:1);
+    if(!sv||!vox)return {t,vol:v};
+    const e=stemEnv(vox,side,t),q=(t-sv.t0)/Math.max(1e-6,sv.t1-sv.t0),bi=Math.max(0,Math.min(sv.peaks.vocals.length-1,Math.floor(q*sv.peaks.vocals.length))),st={};
+    for(const k of STEM_ORDER)st[k]={pk:Math.sqrt(sv.peaks[k][bi]/mx[k]),env:(side==='A'&&t>plan.Lo?0:e[k])*g};
+    return {t,vol:v,stems:st}};
+  return c[side]={from,to,sample,stems:!!(sv&&vox)};
+}
+function drawWave(cv,tr,pos,accent,from,to,ov=null){
   const g=cv.getContext('2d'),{w,h,d}=fit(cv);g.clearRect(0,0,w,h);
   if(!tr||!tr.peaks)return;
   const pk=tr.peaks,n=pk.length,dur=tr.duration||tr.analysis.durationSec;let mx=1e-6;for(let i=0;i<n;i++)if(pk[i]>mx)mx=pk[i];
-  const step=4*d,bw=2*d;
+  const step=4*d,bw=2*d,env=[];
   for(let x=0;x<w;x+=step){
-    const v=Math.sqrt(pk[Math.min(n-1,Math.floor(x/w*n))]/mx),hh=Math.max(2*d,Math.min(1,v)*(h-8*d)),f=x/w;
-    g.fillStyle=pos!=null&&f<pos/dur?accent:from!=null&&f>=from/dur&&f<(to??1e9)/dur?(accent==='#76ddf8'?'#ad95fd':'#7a6cc0'):'#536176';
+    const v=Math.sqrt(pk[Math.min(n-1,Math.floor(x/w*n))]/mx),f=x/w,tau=f*dur,inOv=ov&&tau>=ov.from&&tau<=ov.to,played=pos!=null&&f<pos/dur;
+    if(inOv){const sm=ov.sample(tau);env.push([x+bw/2,sm.vol]);
+      if(sm.stems){ // 4 couloirs : voix, mélodies, batterie, basse ; une barre qui disparaît = piste coupée
+        const lane=(h-4*d)/4;g.globalAlpha=played?1:0.8;
+        STEM_ORDER.forEach((k,li)=>{const s=sm.stems[k],hh=Math.max(s.env>0.02?1*d:0,Math.min(1,s.pk)*s.env*(lane-1.5*d)),cy=2*d+lane*li+lane/2;g.fillStyle=STEM_COL[k];g.fillRect(x,cy-hh/2,bw,hh)});
+        g.globalAlpha=1;continue}
+      const hh=Math.max(1*d,Math.min(1,v)*(h-8*d)*Math.max(0.04,sm.vol));g.fillStyle=played?accent:(accent==='#76ddf8'?'#ad95fd':'#7a6cc0');g.fillRect(x,(h-hh)/2,bw,hh);continue}
+    const hh=Math.max(2*d,Math.min(1,v)*(h-8*d));
+    g.fillStyle=played?accent:from!=null&&f>=from/dur&&f<(to??1e9)/dur?(accent==='#76ddf8'?'#ad95fd':'#7a6cc0'):'#536176';
     g.fillRect(x,(h-hh)/2,bw,hh);
+  }
+  if(env.length>1){ // volume de ce titre dans le mélange (fondus et coupes)
+    g.strokeStyle='rgba(255,255,255,.85)';g.lineWidth=1.25*d;g.beginPath();
+    env.forEach(([x,v],i)=>{const y=h-2*d-Math.max(0,Math.min(1,v))*(h-4*d);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke();
   }
   if(from!=null){ // repère de pré-écoute (cue) : point de sortie sur A, point d'entrée sur B
     const cx=Math.round(from/dur*w);g.fillStyle='#f5c26b';g.fillRect(cx-d,0,2*d,h);
     g.beginPath();g.moveTo(cx-5*d,0);g.lineTo(cx+5*d,0);g.lineTo(cx,7*d);g.closePath();g.fill();
   }
+}
+let legendKey=null,stemLive='';
+function stemLegend(pl){
+  const el=$('stemLegend');if(!el)return;
+  const note=pl?(pl.explanation||[]).find(x=>/^Séparation IA/.test(x)):null,key=(pl&&pl.stemView?'v':'')+'|'+(note||'')+'|'+stemLive+'|'+stemsEnabled();
+  if(key===legendKey)return;legendKey=key;el.replaceChildren();
+  if(pl&&pl.stemView&&pl.vox){
+    for(const k of STEM_ORDER){const s=document.createElement('span');s.className='stem-key';s.style.setProperty('--c',STEM_COL[k]);s.textContent=STEM_NAME[k];el.append(s)}
+    const t=document.createElement('span');t.className='stem-note';t.textContent='pistes IA appliquées · trait blanc = volume';el.append(t);return}
+  if(!stemsEnabled()){if(pl){const t=document.createElement('span');t.className='stem-note';t.textContent='Trait blanc = volume de chaque titre dans le mélange';el.append(t)}return}
+  const t=document.createElement('span');t.className='stem-note';
+  t.textContent=stemLive?stemLive:note?note.replace(/^Séparation IA (\(expérimental\) )?:?\s*/,'Pistes IA : '):pl?'Pistes IA : en attente de la séparation':'';el.append(t);
 }
 let graphCache={plan:undefined,cv:null,w:0,h:0};
 function drawGraph(plan,dt){
@@ -749,8 +807,10 @@ function frame(){
   $('deckA').style.setProperty('--rotation',(pos*33.333*6)%360+'deg');$('deckB').style.setProperty('--rotation',(bPos*33.333*6)%360+'deg');
   const d=a.duration||1;if(+$('seek').max!==d)$('seek').max=d;if(document.activeElement!==$('seek')&&!S.seeking)$('seek').value=pos;
   $('elapsed').textContent=time(pos);$('duration').textContent=time(d);
-  drawWave($('wave'),a,pos,'#76ddf8',pl&&m.i===S.cur?pl.exit.time:null,pl&&m.i===S.cur?pl.exit.time+pl.T:null);
-  if(nxt)drawWave($('waveB'),nxt,inside?bPos:null,'#ad95fd',pl?pl.entry.time:null,pl?pl.entry.time+pl.inputSpan:null);else{const c=$('waveB');c.getContext('2d').clearRect(0,0,c.width,c.height)}
+  const ovA=pl&&m.i===S.cur?waveOverlay(pl,'A'):null,ovB=pl&&nxt&&m.j===S.nextIdx?waveOverlay(pl,'B'):null;
+  drawWave($('wave'),a,pos,'#76ddf8',pl&&m.i===S.cur?pl.exit.time:null,pl&&m.i===S.cur?pl.exit.time+pl.T:null,ovA);
+  if(nxt)drawWave($('waveB'),nxt,inside?bPos:null,'#ad95fd',pl?pl.entry.time:null,pl?pl.entry.time+pl.inputSpan:null,ovB);else{const c=$('waveB');c.getContext('2d').clearRect(0,0,c.width,c.height)}
+  stemLegend(pl);
   const now=performance.now();if(now-lastDeck>400){lastDeck=now;deckInfo()}
 }
 

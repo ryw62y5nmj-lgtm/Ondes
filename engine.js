@@ -524,7 +524,13 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
   const wantPre=!!(autoOf(plan,'A.echoSend')||(autoOf(plan,'A.reverbSend')&&plan.reverb));
   // séparation IA (expérimental) : seulement si le plan règle les médiums ou les bandes, c'est-à-dire si les deux titres se superposent
   let stemsA=null,stemsB=null,stemTr=[];
+  let view=null;
   if(sep&&(autoOf(plan,'A.gMid')||autoOf(plan,'B.gMid'))){stemsA=await sep(aL,aR,sr);stemsB=await sep(bL,bR,sr);
+    // aperçu des 4 pistes pour l'affichage dans les ondes A et B (calculé avant l'envoi au module de rendu)
+    const bins=240,peaksOf=st=>Object.fromEntries(['vocals','other','drums','bass'].map(k=>{const L=st[k].L,R=st[k].R,len=L.length,o=new Array(bins);
+      for(let b=0;b<bins;b++){let m=0;const i1=Math.floor((b+1)*len/bins);for(let i=Math.floor(b*len/bins);i<i1;i+=3){const v=Math.abs(L[i])+Math.abs(R[i]);if(v>m)m=v}o[b]=+(m/2).toFixed(4)}return [k,o]}));
+    const aT0=-(Aprep?Aprep.off:a0-s0)/sr;
+    view={A:{t0:+aT0.toFixed(4),t1:+(aT0+aL.length/sr).toFixed(4),peaks:peaksOf(stemsA)},B:{t0:0,t1:+(bL.length/sr).toFixed(4),peaks:peaksOf(stemsB)}};
     for(const st of [stemsA,stemsB])for(const v of Object.values(st))stemTr.push(v.L.buffer,v.R.buffer)}
   // sortie travaillée : la section « sortant seul » (devant le clip) passe dans la même platine que le mélange, avec des courbes
   // prolongées vers l'avant ; un seul traitement continu, donc aucun saut de filtre au début du mélange
@@ -542,7 +548,7 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
   const r=await engine.call({op:'decks',sr,n,hz,wantPre,A:{L:aL,R:aR,off:Aprep?Aprep.off:a0-s0,lead},B:{L:bL,R:bR},cvA,cvB:cv('B'),
     stemsA,stemsB,vox:plan.vox||null,p:{Lo:plan.Lo,loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
   const buf=x=>{if(!x)return null;const b=ctx.createBuffer(2,x.L.length,sr);b.getChannelData(0).set(x.L);b.getChannelData(1).set(x.R);return b};
-  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),Alead:r.Alead||null,stems:!!stemsA};
+  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),Alead:r.Alead||null,stems:!!stemsA,view};
 }
 async function renderGraph({sr,plan,decks,solo=null,master=null}){
   const T=plan.T,len=Math.ceil(T*sr),off=new OfflineAudioContext(2,len,sr),BUT=-3.0103;
@@ -710,7 +716,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
    for(let c=0;c<2;c++){const y=mixBuf.getChannelData(c),x=B.buffer.getChannelData(Math.min(c,B.buffer.numberOfChannels-1));
      for(let j=0;j<X;j++){const i=N-X+j,k=r-X+j;if(i<0||k<0)continue;const w=0.5-0.5*Math.cos(Math.PI*(j+1)/X);y[i]=y[i]*(1-w)+x[k]*gB*w}}}
   const effects=decks.stems&&plan.vox?[...(plan.effects||[]),{type:'voxOut',start:+(plan.vox.Tm-plan.vox.r).toFixed(2),end:+plan.vox.Tm.toFixed(2)},{type:'voxIn',start:+plan.vox.Tm.toFixed(2),end:+(plan.vox.Tm+plan.vox.r).toFixed(2)},...(plan.vox.tC!=null?[{type:'stemCut',start:+plan.vox.tC.toFixed(2),end:+(plan.vox.tC+0.02).toFixed(2)}]:[]),...(plan.vox.clash?[{type:'harmCut',start:+plan.vox.Tm.toFixed(2),end:+(plan.vox.Tm+0.03).toFixed(2)}]:[])]:plan.effects;
-  return {buffer:mixBuf,resume,plan:{...plan,effects,verifier:v,stemsUsed:decks.stems,stemsMs:decks.stems?sepMs:null},T};
+  return {buffer:mixBuf,resume,plan:{...plan,effects,verifier:v,stemsUsed:decks.stems,stemsMs:decks.stems?sepMs:null,stemView:decks.view||null},T};
 }
 /* Essaie les plans dans l'ordre et joue le premier qui passe la vérification.
    - un échec de calage ou de tempo tient au point de mix (même étirement pour toutes les techniques) : les autres plans au même point sont sautés ;
