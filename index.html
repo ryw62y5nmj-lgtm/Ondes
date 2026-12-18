@@ -54,9 +54,8 @@
 <section class="mixpanel" aria-label="Transition suivante">
 <div class="row section-heading"><h2>Transition</h2><label class="switch"><input id="mixEnabled" type="checkbox" checked><span class="switch-track"></span>AutoMix</label></div>
 <div class="mix-context">
-<select id="intensity" class="chip-select" aria-label="Intensité des transitions"><option value="auto" selected>Intensité automatique</option><option value="discret">Intensité discrète</option><option value="equilibre">Intensité équilibrée</option><option value="dj">Intensité DJ</option><option value="long">Intensité longue</option></select>
 <label for="playOrder">Ordre de lecture</label>
-<select id="playOrder"><option value="sequence">Dans l’ordre</option><option value="shuffle">Aléatoire</option><option value="smart" selected>Intelligent AutoMix</option></select>
+<select id="playOrder"><option value="smart" selected>Aléatoire · Ondes choisit les meilleurs enchaînements</option><option value="sequence">Dans l’ordre</option></select>
 <label class="switch repeat-setting"><input id="repeatPlaylist" type="checkbox" checked><span class="switch-track"></span>Répéter la playlist</label>
 <span id="cycleStatus" class="muted" role="status"></span>
 </div>
@@ -78,12 +77,6 @@
 <p id="stemStatus" class="stem-status">Séparation IA non disponible</p>
 <label class="pair-label" for="pairPick">Titre suivant</label>
 <select id="pairPick"><option value="">Choisir le titre suivant</option></select>
-<label class="pair-label" for="technique">Technique de transition</label>
-<select id="technique"><option value="">Automatique (choisie selon la paire)</option></select>
-<label class="pair-label" for="entryMode">Entrée du titre suivant</label>
-<select id="entryMode"><option value="debut" selected>Depuis son début (rien n’est sauté)</option><option value="dj">Sauter l’intro (style DJ)</option></select>
-<label class="pair-label" for="pairIntensity">Intensité pour cette paire</label>
-<select id="pairIntensity"><option value="">Comme le réglage global</option><option value="auto">Automatique</option><option value="discret">Discret</option><option value="equilibre">Équilibré</option><option value="dj">DJ</option><option value="long">Long</option></select>
 <button id="exportClip" class="preview-btn export-btn" type="button" disabled>Exporter le clip de transition</button>
 </section>
 

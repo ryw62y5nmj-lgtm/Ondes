@@ -236,34 +236,49 @@ function sectionAnalysis(bars,F,blockPower,hopSec){
 
 /* ---------- API ---------- */
 
-/* ---------- Tonalité (chroma + profils de Krumhansl-Kessler) : estimation globale, jamais utilisée pour transposer ---------- */
+/* ---------- Tonalité (chroma accordé + profils de Krumhansl-Kessler et Temperley) : estimation globale, jamais utilisée pour transposer ---------- */
 const KK_MAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],KK_MIN=[6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+const TP_MAJ=[0.748,0.060,0.488,0.082,0.670,0.460,0.096,0.715,0.104,0.366,0.057,0.400],TP_MIN=[0.712,0.084,0.474,0.618,0.049,0.460,0.105,0.747,0.404,0.067,0.133,0.330]; // Temperley (Kostka-Payne)
 const NOTES_FR=['Do','Do♯','Ré','Mi♭','Mi','Fa','Fa♯','Sol','La♭','La','Si♭','Si'];
 export const camelotOf=(pc,minor)=>{const rel=minor?(pc+3)%12:pc;return (((rel*7)+7)%12+1)+(minor?'A':'B')};
 export function keyOf(mono){
-  const N=4096,hop=4096,fft=makeFFT(N),re=new Float64Array(N),im=new Float64Array(N),win=new Float64Array(N);
+  // 1) pics spectraux interpolés (fenêtre 4096 à 22 050 Hz, 40 Hz – 3,5 kHz : les basses portent souvent la tonique en rap) ; 2) accordage estimé (beaucoup de samples ne sont pas en La 440) ;
+  // 3) chroma pondéré (chaque pic réparti sur les deux demi-tons voisins, sous-harmoniques 2 à 4 ajoutées) ; 4) profils Krumhansl-Kessler et Temperley combinés.
+  const N=4096,hop=2048,fft=makeFFT(N),re=new Float64Array(N),im=new Float64Array(N),win=new Float64Array(N);
   for(let i=0;i<N;i++)win[i]=0.5-0.5*Math.cos(2*Math.PI*i/N);
-  const chroma=new Float64Array(12),k0=Math.ceil(65*N/SR),k1=Math.floor(2000*N/SR),pcOf=new Int8Array(k1+1);
-  for(let k=k0;k<=k1;k++){const f=k*SR/N;pcOf[k]=((Math.round(12*Math.log2(f/440)+69)%12)+12)%12}
-  let frames=0;
+  const k0=Math.ceil(40*N/SR),k1=Math.floor(3500*N/SR),peaks=[];let frames=0;
   for(let st=0;st+N<=mono.length;st+=hop){
     let e=0;for(let i=0;i<N;i++){const v=mono[st+i]*win[i];re[i]=v;im[i]=0;e+=v*v}
     if(e<1e-6)continue;
     fft(re,im);
-    const mag=new Float64Array(k1+1);for(let k=k0;k<=k1;k++)mag[k]=Math.hypot(re[k],im[k]);
-    // on ne garde que les pics spectraux (évite que le bruit et la percussion étalent le chroma)
-    const f=new Float64Array(12);for(let k=k0+1;k<k1;k++)if(mag[k]>mag[k-1]&&mag[k]>=mag[k+1])f[pcOf[k]]+=Math.sqrt(mag[k]);
-    let sum=0;for(let c=0;c<12;c++)sum+=f[c];if(sum<=0)continue;
-    for(let c=0;c<12;c++)chroma[c]+=f[c]/sum;frames++;
+    const mag=new Float64Array(k1+2);let mx=0;for(let k=k0-1;k<=k1+1;k++){mag[k]=Math.hypot(re[k],im[k]);if(mag[k]>mx)mx=mag[k]}
+    const fr=[];
+    for(let k=k0;k<=k1;k++){const m=mag[k];if(m>mag[k-1]&&m>=mag[k+1]&&m>mx*0.03){
+      const a=Math.log(mag[k-1]+1e-12),b=Math.log(m),c=Math.log(mag[k+1]+1e-12),d=0.5*(a-c)/(a-2*b+c||1e-12);
+      fr.push((k+clamp(d,-0.5,0.5))*SR/N,Math.log(m/(mx*0.03)))}}
+    peaks.push(Float32Array.from(fr));frames++;
   }
   if(!frames)return null;
+  // accordage : écart moyen (circulaire) des pics au demi-ton tempéré le plus proche
+  let cx=0,cy=0;for(const fr of peaks)for(let i=0;i<fr.length;i+=2){const m=12*Math.log2(fr[i]/440),ph=2*Math.PI*(m-Math.round(m));cx+=fr[i+1]*Math.cos(ph);cy+=fr[i+1]*Math.sin(ph)}
+  const tune=Math.atan2(cy,cx)/(2*Math.PI); // en demi-tons, entre −0,5 et 0,5
+  const chroma=new Float64Array(12);
+  for(const fr of peaks){const f=new Float64Array(12);let sum=0;
+    for(let i=0;i<fr.length;i+=2){
+      for(const [h,wh] of [[1,1],[2,0.6],[3,0.36],[4,0.22]]){
+        const m=12*Math.log2(fr[i]/h/440)-tune+69,base=Math.floor(m),q=m-base,w=fr[i+1]*wh;
+        if(fr[i]/h<38)continue;
+        const c0=((base%12)+12)%12,c1=(c0+1)%12,w0=Math.cos(q*Math.PI/2)**2;f[c0]+=w*w0;f[c1]+=w*(1-w0);sum+=w}}
+    if(sum>0){let mf=0;for(let c=0;c<12;c++)if(f[c]>mf)mf=f[c];for(let c=0;c<12;c++)chroma[c]+=f[c]/mf}}
   const cs=Array.from(chroma,v=>v/frames),corr=(a,b)=>{const ma=mean(a),mb=mean(b);let x=0,y=0,z=0;for(let i=0;i<12;i++){x+=(a[i]-ma)*(b[i]-mb);y+=(a[i]-ma)**2;z+=(b[i]-mb)**2}return y>0&&z>0?x/Math.sqrt(y*z):0};
-  const sc=[];for(let pc=0;pc<12;pc++){const rot=p=>p.map((_,i)=>p[(i-pc+12)%12]);sc.push({pc,minor:false,r:corr(cs,rot(KK_MAJ))});sc.push({pc,minor:true,r:corr(cs,rot(KK_MIN))})}
+  const rot=(p,pc)=>p.map((_,i)=>p[(i-pc+12)%12]);
+  const sc=[];for(let pc=0;pc<12;pc++)for(const minor of [false,true]){
+    const r=0.5*corr(cs,rot(minor?KK_MIN:KK_MAJ,pc))+0.5*corr(cs,rot(minor?TP_MIN:TP_MAJ,pc));sc.push({pc,minor,r})}
   sc.sort((a,b)=>b.r-a.r);const b0=sc[0],b1=sc.find(x=>x.pc!==b0.pc||x.minor!==b0.minor);
   // confiance : corrélation absolue du meilleur profil ET écart avec le concurrent le plus proche (hors relative et voisines directes, qui se confondent facilement)
   const rival=sc.find(x=>!(x.pc===b0.pc&&x.minor===b0.minor)&&!(x.minor!==b0.minor&&(x.pc===(b0.minor?(b0.pc+3)%12:(b0.pc+9)%12)))&&!((x.pc-b0.pc+12)%12===7||(x.pc-b0.pc+12)%12===5)&&x.minor===b0.minor)||b1;
   const conf=clamp(0.6*clamp((b0.r-0.45)/0.4)+0.4*clamp((b0.r-rival.r)/0.15));
-  return {pc:b0.pc,minor:b0.minor,name:NOTES_FR[b0.pc]+(b0.minor?' min.':' maj.'),camelot:camelotOf(b0.pc,b0.minor),corr:+b0.r.toFixed(3),conf:+conf.toFixed(2),second:{name:NOTES_FR[b1.pc]+(b1.minor?' min.':' maj.'),corr:+b1.r.toFixed(3)}};
+  return {pc:b0.pc,minor:b0.minor,name:NOTES_FR[b0.pc]+(b0.minor?' min.':' maj.'),camelot:camelotOf(b0.pc,b0.minor),corr:+b0.r.toFixed(3),conf:+conf.toFixed(2),tuningCents:Math.round(tune*100),second:{name:NOTES_FR[b1.pc]+(b1.minor?' min.':' maj.'),corr:+b1.r.toFixed(3)}};
 }
 export function analyseTrack({L,R,sampleRate=SR,id=null}){
   if(sampleRate!==SR)throw new Error('analyseTrack attend 22050 Hz (voir en-tête)');
@@ -292,7 +307,17 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   const {pulses,mi,hit,curve,cv,meter,T}=best,pulseBpm=60/mi;
   const ppb=meter.pulsesPerBar,beatEvery=ppb?ppb/4:1;
   const beats=[],downbeats=[];
-  if(ppb){for(let i=meter.start;i<pulses.length;i+=beatEvery){beats.push(+pulses[i].toFixed(4));if((i-meter.start)%ppb===0)downbeats.push(+pulses[i].toFixed(4))}}
+  // contrôle du temps fort : en 4 temps, le kick doit dominer le temps 1 et la caisse claire / le clap les temps 2 et 4.
+  // Si la grille place le clap sur 1 et 3 (mesure décalée d'un ou plusieurs temps), le début de mesure est déplacé.
+  let mStart=meter.start,dbShift=0;
+  if(ppb&&ppb%4===0){
+    const K=[0,0,0,0],S=[0,0,0,0];
+    for(let i=meter.start;i<pulses.length;i+=beatEvery){const q=((i-meter.start)/beatEvery)%4,k=Math.round(pulses[i]*FPS);let mk=0,ms=0;for(let d=-3;d<=3;d++){mk=Math.max(mk,F.kick[k+d]||0);ms=Math.max(ms,F.snare[k+d]||0)}K[q]+=mk;S[q]+=ms}
+    const nk=K.map(v=>v/(Math.max(...K)||1)),ns=S.map(v=>v/(Math.max(...S)||1)),sc=q=>nk[q]+0.5*(ns[(q+1)%4]+ns[(q+3)%4])-0.5*(ns[q]+ns[(q+2)%4]);
+    let bq=0;for(let q=1;q<4;q++)if(sc(q)>sc(bq))bq=q;
+    if(bq&&sc(bq)-sc(0)>0.3){mStart=meter.start+bq*beatEvery;dbShift=bq}
+  }
+  if(ppb){for(let i=mStart;i<pulses.length;i+=beatEvery){beats.push(+pulses[i].toFixed(4));if((i-mStart)%ppb===0)downbeats.push(+pulses[i].toFixed(4))}}
   // extrapolation en arrière jusqu'au début (mesures d'intro avant la première reconnue)
   if(ppb&&downbeats.length){const barDur=mi*ppb;while(downbeats[0]-barDur>=0)downbeats.unshift(+(downbeats[0]-barDur).toFixed(4))}
   const beatBpm=ppb?pulseBpm*4/ppb*1:pulseBpm,bars=downbeats.slice();
@@ -321,7 +346,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
     grid:{source:'dsp',pulses:pulses.map(v=>+v.toFixed(4)),pulseBPM:+pulseBpm.toFixed(3),pulsesPerBar:ppb,beatBPM:+beatBpm.toFixed(3),
-      beats,downbeats,tempoCurve:curve.map(c=>({t:+c.t.toFixed(2),bpm:+c.bpm.toFixed(2)})),stabilityCV:+cv.toFixed(5),hitRate:+hit.toFixed(3),
+      beats,downbeats,downbeatShift:dbShift,tempoCurve:curve.map(c=>({t:+c.t.toFixed(2),bpm:+c.bpm.toFixed(2)})),stabilityCV:+cv.toFixed(5),hitRate:+hit.toFixed(3),
       tempoMargin:+(best.score-(alt?alt.score:0)).toFixed(3),tempoAltPulseBPM:alt?+(60/alt.mi).toFixed(2):null,octaveCandidates:octave,trials:trials.map(t=>({pulseBPM:+(60/t.mi).toFixed(2),hit:+t.hit.toFixed(3),cv:+t.cv.toFixed(4),meterConf:t.meter.confidence,acfSupport:+t.support.toFixed(2),ppb:t.meter.pulsesPerBar,score:+t.score.toFixed(3)})),acfTop:cands.slice().sort((a,b)=>b.acf-a.acf).filter((c,i,all)=>all.every((d,j)=>j>=i||Math.abs(d.bpm-c.bpm)>3||d.acf<c.acf)).slice(0,5),
       meter,confidence:+conf.toFixed(3)},
     perBar:{barLUFS:sec.barLU},

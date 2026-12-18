@@ -72,7 +72,7 @@ export function stretch(inL,inR,sr,startIn,n,rateAt,onsets=null){
     }
     add(chosen,o);prev=chosen;
   }
-  for(let i=0;i<n;i++){const w=Math.max(ws[i],1e-4);outL[i]/=w;outR[i]/=w}
+  for(let i=0;i<n;i++){const w=ws[i];if(w>1e-12){outL[i]/=w;outR[i]/=w}} // pas de plancher : au tout début, une seule fenêtre (poids minuscule) restitue exactement l'entrée, sans fondu parasite
   return {L:outL.subarray(0,n),R:outR.subarray(0,n),locks,skipped};
 }
 
@@ -125,21 +125,30 @@ export function deckARaw(seg,off,sr,n,p){
 
 /* Une platine : passe-haut → passe-bas (balayages) → 3 bandes éventuelles → gain. Renvoie aussi le signal avant gain (envoi d'écho/réverbération). */
 export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre){
-  const n=L.length,ch=[L,R].map(x=>Float32Array.from(x));
-  const fHp=curveAt(cv.hpfHz,hz),fLp=curveAt(cv.lpfHz,hz);
-  for(const x of ch){
+  // Les filtres ne sont jamais neutres pour la phase (un passe-haut à 20 Hz ou la somme des 3 bandes décale les basses) :
+  // tant que tous les réglages sont au neutre, le signal passe sans filtre ; on bascule vers la version filtrée en 150 ms avant le premier
+  // mouvement, et on revient au signal direct 150 ms après le dernier. Les raccords avec la lecture native (début et fin du clip) sont ainsi exacts.
+  const n=L.length,fHp=curveAt(cv.hpfHz,hz),fLp=curveAt(cv.lpfHz,hz),gc=curveAt(cv.gain,hz);
+  const gl=bands?curveAt(cv.gLow,hz):null,gm=bands?curveAt(cv.gMid,hz):null,gh=bands?curveAt(cv.gHigh,hz):null;
+  const active=i=>(fHp&&fHp(i,sr)>25)||(fLp&&fLp(i,sr)<18000)||(gl&&gl(i,sr)<0.999)||(gm&&gm(i,sr)<0.999)||(gh&&gh(i,sr)<0.999);
+  let first=-1,last=-1;const st=Math.max(1,Math.round(0.005*sr));for(let i=0;i<n;i+=st)if(active(i)){if(first<0)first=i;last=i}
+  const X=Math.round(0.15*sr),mix=new Float32Array(n);
+  if(first>=0){const a0=Math.max(0,first-X),b1=Math.min(n,last+st+X);for(let i=0;i<n;i++){let m=0;if(i>=first&&i<=last+st)m=1;else if(i<first&&i>=a0)m=0.5-0.5*Math.cos(Math.PI*(i-a0)/Math.max(1,first-a0));else if(i>last+st&&i<b1)m=0.5+0.5*Math.cos(Math.PI*(i-last-st)/Math.max(1,b1-last-st));mix[i]=m}}
+  const dry=[L,R],ch=[L,R].map(x=>Float32Array.from(x));
+  if(first>=0)for(const x of ch){
     if(fHp)svf(x,x,'highpass',i=>fHp(i,sr),sr);
     if(fLp)svf(x,x,'lowpass',i=>fLp(i,sr),sr);
   }
-  const pre=wantPre?ch.map(x=>Float32Array.from(x)):null;
-  const gc=curveAt(cv.gain,hz);
-  if(bands){
-    const [F1,F2]=bandsHz||[250,2500],gl=curveAt(cv.gLow,hz),gm=curveAt(cv.gMid,hz),gh=curveAt(cv.gHigh,hz),k=()=>F1,k2=()=>F2;
+  let pre=null;
+  if(wantPre){pre=ch.map((x,c)=>{const o=new Float32Array(n),d=dry[c];for(let i=0;i<n;i++)o[i]=d[i]+(x[i]-d[i])*mix[i];return o})}
+  if(bands&&first>=0){
+    const [F1,F2]=bandsHz||[250,2500],k=()=>F1,k2=()=>F2;
     for(const x of ch){
       const lo=svf(x,new Float32Array(n),'lowpass',k,sr),hi1=svf(x,new Float32Array(n),'highpass',k,sr),mid=svf(hi1,new Float32Array(n),'lowpass',k2,sr),hi=svf(x,new Float32Array(n),'highpass',k2,sr);
-      for(let i=0;i<n;i++)x[i]=(lo[i]*(gl?gl(i,sr):1)+mid[i]*(gm?gm(i,sr):1)+hi[i]*(gh?gh(i,sr):1))*(gc?gc(i,sr):1)*gain;
+      for(let i=0;i<n;i++)x[i]=lo[i]*(gl?gl(i,sr):1)+mid[i]*(gm?gm(i,sr):1)+hi[i]*(gh?gh(i,sr):1);
     }
-  }else for(const x of ch)for(let i=0;i<n;i++)x[i]*=(gc?gc(i,sr):1)*gain;
+  }
+  for(let c=0;c<2;c++){const x=ch[c],d=dry[c];for(let i=0;i<n;i++){const m=mix[i];x[i]=(d[i]+(x[i]-d[i])*m)*(gc?gc(i,sr):1)*gain}}
   return {L:ch[0],R:ch[1],pre};
 }
 
@@ -183,3 +192,4 @@ export function clickRate(L,R,sr,from=0,to=L.length){
     if(d[i]>8*rms&&d[i]>1e-3){let wide=0;for(let k=i-3*iso;k<=i+3*iso;k++)if(k!==i&&Math.abs(k-i)>iso&&d[k]>4*rms)wide++;if(!wide){cnt++;i+=iso}}}
   return cnt/((to-from)/sr);
 }
+

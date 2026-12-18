@@ -5,7 +5,7 @@ import {SITE} from './config.js';
 import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js';
 
 const $=id=>document.getElementById(id);
-const CACHE_VER='v9-3',DB_NAME='onde-v9';
+const CACHE_VER='v9-4',DB_NAME='onde-v9';
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem('onde-v9-'+k);localStorage.setItem('onde-v9-'+k,v)}catch{return null}};
 const time=s=>{s=Math.max(0,isFinite(s)?s:0);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -92,7 +92,7 @@ function evictBuffers(){const keep=new Set([S.cur,S.nextIdx,P.sched?.j]);S.track
 /* ---------- Choix du titre suivant (tour complet avant de rejouer, jamais le titre courant) ---------- */
 const mixEnabled=()=>$('mixEnabled').checked;
 const repeatOn=()=>$('repeatPlaylist').checked;
-const orderMode=()=>['sequence','shuffle','smart'].includes($('playOrder').value)?$('playOrder').value:'sequence';
+const orderMode=()=>$('playOrder').value==='sequence'?'sequence':'smart';
 function markPlayed(i){
   const n=S.tracks.filter(t=>t.status==='ok').length;
   if(i!==S.cur&&S.played.size>=n&&n>1&&repeatOn())S.played.clear();
@@ -115,16 +115,20 @@ function chooseNext(){
     const keep=S.shuffleChoice;if(keep&&keep.from===ct.id&&pool.includes(keep.to))return keep.to;
     const to=pool[Math.floor(Math.random()*pool.length)];S.shuffleChoice={from:ct.id,to};return to;
   }
-  let best=pool[0],bs=-1;for(const i of pool){const s=pairScore(ct.analysis,S.tracks[i].analysis);if(s>bs){bs=s;best=i}}
-  return best;
+  // aléatoire guidé par Ondes : tirage au sort parmi les titres qui donnent les meilleurs enchaînements avec le titre en cours
+  // (tempo, tonalité, niveau), pondéré par leur score ; le choix reste fixe tant que le titre en cours ne change pas
+  const keep=S.shuffleChoice;if(keep&&keep.from===ct.id&&pool.includes(keep.to))return keep.to;
+  const sc=pool.map(i=>({i,s:pairScore(ct.analysis,S.tracks[i].analysis)})).sort((x,y)=>y.s-x.s),top=sc.filter(x=>x.s>=sc[0].s-12).slice(0,4);
+  const w=top.map(x=>Math.exp((x.s-sc[0].s)/6)),tot=w.reduce((a,b)=>a+b,0);let r=Math.random()*tot,to=top[0].i;for(let k=0;k<top.length;k++){r-=w[k];if(r<=0){to=top[k].i;break}}
+  S.shuffleChoice={from:ct.id,to};return to;
 }
 const pairKey=(i,j)=>S.tracks[i].id+'>'+S.tracks[j].id;
-const intensitySetting=(i,j)=>S.pairInten[pairKey(i,j)]||$('intensity').value;
+const intensitySetting=()=>'auto'; // un seul style (DJ) ; Ondes choisit seul la durée et le dosage des effets
 const autoMemo=new Map();
 function autoFor(i,j){const A=S.tracks[i]?.analysis,B=S.tracks[j]?.analysis;if(!A||!B)return {intensity:'equilibre',reason:''};const k=pairKey(i,j);if(!autoMemo.has(k))autoMemo.set(k,autoIntensity(A,B));return autoMemo.get(k)}
 // intensité effective de la paire : « Automatique » est résolue ici, par paire, à partir du tempo, de l'harmonie et de la structure des deux titres
-const intensityFor=(i,j)=>{const v=intensitySetting(i,j);return v==='auto'?autoFor(i,j).intensity:(CONFIG.intensities[v]?v:'equilibre')};
-const autoReasonFor=(i,j)=>intensitySetting(i,j)==='auto'?autoFor(i,j).reason:null;
+const intensityFor=()=>'dj',lengthFor=(i,j)=>autoFor(i,j).intensity;
+const autoReasonFor=(i,j)=>autoFor(i,j).reason;
 /* ---------- Apprentissage local : mesures du vérificateur + avis 👍/👎, stockés sur cet appareil ---------- */
 const uuid=()=>{try{return crypto.randomUUID()}catch{const h=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32)}};
 const learn=(()=>{let d={enabled:true,obs:[],fb:[]};try{const j=JSON.parse(ls('learn')||'null');if(j&&Array.isArray(j.obs)&&Array.isArray(j.fb))d={enabled:j.enabled!==false,obs:j.obs.slice(-400),fb:j.fb.slice(-300)}}catch{}
@@ -261,8 +265,8 @@ function bindAccount(){
   setInterval(()=>{if(accountActive())loadSharedModel(true)},10*60e3);
   setInterval(()=>{if(ACC.user)refreshAccess()},30*60e3); // fin d'essai ou d'abonnement pendant l'écoute
 }
-const entryMode=()=>$('entryMode')?.value==='dj'?'dj':'debut';
-const techniqueFor=(i,j)=>S.pairTech[pairKey(i,j)]||null;
+const entryMode=()=>'dj'; // Ondes choisit le point d'entrée (début du titre ou après l'intro) selon le score du plan
+const techniqueFor=()=>null; // aucune technique imposée par l'utilisateur
 const mixAllowed=(i,j)=>mixEnabled()&&!S.tracks[i]?.noMix&&!S.tracks[j]?.noMix;
 
 /* ---------- Lecture ---------- */
@@ -313,7 +317,7 @@ async function buildMix(i,j,planOpts={}){
   const c=ensureCtx();
   const [bufA,bufB]=await Promise.all([getBuffer(i),getBuffer(j)]);
   const A={analysis:S.tracks[i].analysis,buffer:bufA,name:S.tracks[i].name},B={analysis:S.tracks[j].analysis,buffer:bufB,name:S.tracks[j].name};
-  const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j))});
+  const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j))});
   if(!pl.ok)return {none:pl.reason||pl.code};
   return {res:await buildBest(c,getEngine(),A,B,pl.plans)};
 }
@@ -345,16 +349,16 @@ async function prepareNext(o={}){
 
 function scheduleMix(){
   const m=S.mix;if(!m||!P.srcA||!ctx)return false;
-  const res=m.res,plan=res.plan,t=ctx.currentTime,sr=ctx.sampleRate,a0=Math.round(plan.exit.time*sr),tClip=grid(P.startedAt+(a0/sr-P.startPos));
-  if(tClip<t+0.2)return false;
+  const res=m.res,plan=res.plan,t=ctx.currentTime,sr=ctx.sampleRate,a0=Math.round((plan.clipStart??plan.exit.time)*sr),tStart=grid(P.startedAt+(a0/sr-P.startPos)),tClip=tStart+(plan.preSec||0); // le clip commence par la rampe de tempo du sortant
+  if(tStart<t+0.2)return false;
   killSched();
-  const clip=ctx.createBufferSource(),cg=ctx.createGain();clip.buffer=res.buffer;clip.connect(cg);cg.connect(masterIn);clip.start(tClip);
-  {const w=ctx.createBufferSource(),z=ctx.createGain();z.gain.value=0;w.buffer=res.buffer;w.connect(z);z.connect(masterIn);if(tClip>t+1.2)w.start(tClip-1,0,0.03);else w.start(t+0.05,0,0.03);w.onended=()=>{try{w.disconnect();z.disconnect()}catch{}}} // préchauffage muet du clip
-  P.gainA.gain.cancelScheduledValues(t);P.gainA.gain.setValueAtTime(P.baseGain,t);P.gainA.gain.setValueAtTime(0,tClip); // A est remplacé par le clip, qui reprend son signal à l'instant exact
+  const clip=ctx.createBufferSource(),cg=ctx.createGain();clip.buffer=res.buffer;clip.connect(cg);cg.connect(masterIn);clip.start(tStart);
+  {const w=ctx.createBufferSource(),z=ctx.createGain();z.gain.value=0;w.buffer=res.buffer;w.connect(z);z.connect(masterIn);if(tStart>t+1.2)w.start(tStart-1,0,0.03);else w.start(t+0.05,0,0.03);w.onended=()=>{try{w.disconnect();z.disconnect()}catch{}}} // préchauffage muet du clip
+  P.gainA.gain.cancelScheduledValues(t);P.gainA.gain.setValueAtTime(P.baseGain,t);P.gainA.gain.setValueAtTime(0,tStart); // A est remplacé par le clip, qui reprend son signal à l'instant exact
   const tb=S.tracks[m.j],srcB=ctx.createBufferSource(),gB=ctx.createGain();srcB.buffer=tb.buffer;gB.gain.value=normGain(tb.analysis);srcB.connect(gB);gB.connect(masterIn);
-  const tSwap=grid(tClip+res.buffer.length/sr);srcB.start(tSwap,res.resume);srcB.onended=()=>onNativeEnded(srcB);
+  const tSwap=grid(tStart+res.buffer.length/sr);srcB.start(tSwap,res.resume);srcB.onended=()=>onNativeEnded(srcB);
   const hz=200,aG=viewCurve(plan,'A',plan.T,hz),bG=viewCurve(plan,'B',plan.T,hz);
-  P.sched={kind:'mix',tClip,tSwap,srcClip:clip,srcB,gB,j:m.j,plan,res,resume:res.resume,aG,bG,hz};
+  P.sched={kind:'mix',tStart,tClip,tSwap,srcClip:clip,srcB,gB,j:m.j,plan,res,resume:res.resume,aG,bG,hz};
   setCycle('Programmée');return true;
 }
 async function scheduleGapless(j,gen,o={}){
@@ -394,7 +398,7 @@ async function togglePlay(){
   if(ctx.state==='running'){await ctx.suspend();paused=true;S.playing=false;status('En pause')}else{await ctx.resume();paused=false;S.playing=true;status('Lecture reprise')}
   renderAll();
 }
-function inMix(){const sc=P.sched;return !!(ctx&&sc&&sc.kind==='mix'&&ctx.currentTime>=sc.tClip&&ctx.currentTime<sc.tSwap)}
+function inMix(){const sc=P.sched;return !!(ctx&&sc&&sc.kind==='mix'&&ctx.currentTime>=(sc.tStart??sc.tClip)&&ctx.currentTime<sc.tSwap)}
 function seekTo(sec){
   if(S.cur<0||!P.srcA||S.loading)return;
   if(inMix()){status('Transition en cours : déplacement impossible avant la fin.');return}
@@ -418,7 +422,7 @@ async function tryMix(){
     S.loading=false;
     if(r.none){status('Transition impossible : '+r.none,true);renderAll();return}
     S.nextIdx=j;
-    startTrack(i,Math.max(0,r.res.plan.exit.time-8),{mix:r.res,j,keepNext:true});
+    startTrack(i,Math.max(0,(r.res.plan.clipStart??r.res.plan.exit.time)-8),{mix:r.res,j,keepNext:true});
   }catch(e){S.loading=false;console.error(e);status((e&&e.attemptLog?'Transition refusée : ':'Lecture impossible. ')+(e.message||'Réessaie.'),true);renderAll()}
 }
 
@@ -464,7 +468,7 @@ const previewMemo=new Map();
 function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calculé : mêmes règles que le rendu
   const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode()].join('|');
   let pl=previewMemo.get(k);
-  if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,technique:tech,autoReason:auto,entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j))})}catch(e){pl={ok:false,reason:String(e.message||e)}}previewMemo.set(k,pl)}
+  if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j))})}catch(e){pl={ok:false,reason:String(e.message||e)}}previewMemo.set(k,pl)}
   if(!pl.ok||!pl.plans?.length){resetPlanView('Original',pl.reason||'Pas de mélange possible pour cette paire');setCycle('Sans mix');return}
   const p=pl.plans[0],tm=p.tempo;
   resetPlanView(techLabel(p.technique)+' (prévu)',frText(p.explanation[0]));
@@ -486,7 +490,7 @@ function renderMix(){
     previewPlan();return;
   }
   const p=m.res.plan,v=p.verifier,a=S.tracks[m.i],b=S.tracks[m.j],tm=p.tempo,al=v.align,viol=v.violations||[];
-  $('strategyName').textContent=techLabel(p.technique)+' · '+(p.intensityAuto?'Auto → ':'')+intensityLabel(p.intensity);
+  $('strategyName').textContent=techLabel(p.technique)+' · style DJ'+(p.length?', durée '+({discret:'courte',equilibre:'moyenne',dj:'longue',long:'très longue'}[p.length]||''):'');
   $('overlapDuration').textContent=seconds(p.Lo)+' ('+p.overlapBars+' mes.)';
   $('loopCount').textContent=p.loop?.repeats>0?'+'+p.loop.repeats+' répét.':'Aucune';
   const keyPart=harmonyPart(p,a,b);
@@ -615,10 +619,9 @@ function updatePairPick(){
     o.value=String(t.id);o.textContent=t.name+(S.played.has(t.id)?' · déjà joué':orderMode()==='smart'&&sc!=null?' · '+sc+'/100':'');o.selected=i===S.nextIdx;sel.append(o);
   });
   const k=cur&&S.nextIdx>=0?pairKey(S.cur,S.nextIdx):null;
-  $('pairIntensity').value=k&&S.pairInten[k]||'';
   const ts=$('technique'),want=k&&S.pairTech[k]||'';
-  if(ts.options.length<2){for(const [key,tc] of Object.entries(TECHNIQUES)){const o=document.createElement('option');o.value=key;o.textContent=tc.label;ts.append(o)}}
-  ts.value=want;
+  if(ts&&ts.options.length<2){for(const [key,tc] of Object.entries(TECHNIQUES)){const o=document.createElement('option');o.value=key;o.textContent=tc.label;ts.append(o)}}
+  if(ts)ts.value=want;
 }
 function showIdle(){
   const first=S.tracks.findIndex((t,i)=>ready(i));if(first<0)return;
@@ -626,12 +629,12 @@ function showIdle(){
   if(S.tracks.filter(t=>t.status==='ok').length>=2)status('Sélectionne « Écouter la transition ».');
 }
 function renderAll(){renderQueue();updatePairPick();renderMix();deckInfo();buttons()}
-const inMixSafe=()=>ctx&&P.sched&&P.sched.kind==='mix'&&ctx.currentTime>=P.sched.tClip&&ctx.currentTime<P.sched.tSwap;
+const inMixSafe=()=>ctx&&P.sched&&P.sched.kind==='mix'&&ctx.currentTime>=(P.sched.tStart??P.sched.tClip)&&ctx.currentTime<P.sched.tSwap;
 function buttons(){
   const a=S.tracks[S.cur],b=S.tracks[S.nextIdx],busy=S.loading||S.importing;
   $('play').disabled=!a||S.loading||(S.importing&&!S.playing);$('prev').disabled=!a||busy;$('next').disabled=!b||busy;
   $('tryMix').disabled=!b||busy||!mixAllowed(S.cur,S.nextIdx);$('seek').disabled=!a||S.loading||inMixSafe();$('pairPick').disabled=!b||busy||inMixSafe();
-  $('technique').disabled=!b||busy||inMixSafe();$('pairIntensity').disabled=!b||busy||inMixSafe();$('playOrder').disabled=busy||inMixSafe();
+  $('playOrder').disabled=busy||inMixSafe();
   $('play').textContent=S.playing?'❚❚ Pause':'▶ Lecture';
 }
 function deckInfo(){
@@ -653,7 +656,7 @@ function frame(){
   if(ctx&&P.sched&&ctx.currentTime>=P.sched.tSwap+0.03)handoff();
   const a=S.tracks[S.cur],sc=P.sched,inside=inMixSafe();
   const lock=inside||S.loading;if(lock!==lastLock){lastLock=lock;buttons();for(const el of document.querySelectorAll('.track-option'))el.disabled=lock}
-  $('mixEnabled').disabled=lock;$('intensity').disabled=lock||!mixEnabled();if($('entryMode'))$('entryMode').disabled=lock||!mixEnabled()||S.tracks.filter(t=>t.status==='ok').length<2;$('repeatPlaylist').disabled=lock;
+  $('mixEnabled').disabled=lock;$('repeatPlaylist').disabled=lock;
   if(!a){for(const id of ['wave','waveB']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
     $('gainA').style.width='0%';$('gainB').style.width='0%';$('mixProgress').value=0;$('elapsed').textContent='0:00';$('duration').textContent='0:00';$('seek').value=0;
     for(const id of ['deckA','deckB']){$(id).style.setProperty('--level','0');$(id).style.setProperty('--rotation','0deg')}return}
@@ -661,8 +664,8 @@ function frame(){
   const m=S.mix,pl=m?.res.plan,nxt=S.tracks[S.nextIdx];
   if(inside){
     const p=sc.plan;dt=ctx.currentTime-sc.tClip;
-    const ia=Math.min(sc.aG.length-1,Math.round(dt*sc.hz)),ib=Math.min(sc.bG.length-1,Math.round(dt*sc.hz));va=sc.aG[ia];vb=sc.bG[ib];
-    pos=Math.min(p.exit.time+dt,p.exit.time+p.Lo);bPos=p.entry.time+integrate(p.rate.points,dt);
+    const ia=Math.max(0,Math.min(sc.aG.length-1,Math.round(dt*sc.hz))),ib=Math.max(0,Math.min(sc.bG.length-1,Math.round(dt*sc.hz)));va=sc.aG[ia];vb=sc.bG[ib];
+    pos=dt<0&&p.clipStart!=null?p.clipStart+(dt+p.preSec)*(1+(p.aRate?p.aRate.rA:1))/2:Math.min(p.exit.time+dt*(p.aRate?p.aRate.rA:1),p.exit.time+p.Lo*(p.aRate?p.aRate.rA:1));bPos=p.entry.time+integrate(p.rate.points,dt);
     aTempo=p.tempo.tA;bTempo=p.technique==='echo-out'?p.tempo.tB:p.tempo.tB*p.tempo.k*rateAtT(p.rate.points,dt);
     $('transitionPhase').textContent=paused?'En pause':phaseLabel(p,dt);$('transitionClock').textContent=time(dt)+' / '+time(p.T);$('mixProgress').value=clamp(dt/p.T,0,1);
     setCycle('En cours');drawGraph(p,dt);
@@ -720,17 +723,13 @@ $('seek').addEventListener('input',()=>{S.seeking=true});
 $('seek').addEventListener('change',()=>{S.seeking=false;seekTo(+$('seek').value)});
 const rePrep=()=>{if(S.cur>=0&&P.srcA){P.gen++;prepareNext()}else if(S.cur>=0){S.nextIdx=chooseNext();renderAll()}};
 $('mixEnabled').addEventListener('change',()=>{ls('mix',mixEnabled()?'1':'0');rePrep()});
-$('intensity').addEventListener('change',()=>{ls('intensity',$('intensity').value);rePrep()});
-$('entryMode').addEventListener('change',()=>{ls('entry',entryMode());previewMemo.clear();rePrep()});
 $('playOrder').addEventListener('change',()=>{ls('order',$('playOrder').value);S.override=null;S.shuffleChoice=null;rePrep()});
 $('repeatPlaylist').addEventListener('change',()=>{ls('repeat',repeatOn()?'1':'0');S.shuffleChoice=null;rePrep()});
 $('pairPick').addEventListener('change',()=>{const v=$('pairPick').value,cur=S.tracks[S.cur];S.override=v&&cur?{from:cur.id,to:+v}:null;rePrep()});
-$('pairIntensity').addEventListener('change',()=>{const cur=S.tracks[S.cur],j=S.nextIdx;if(!cur||j<0)return;const k=pairKey(S.cur,j),v=$('pairIntensity').value;if(v)S.pairInten[k]=v;else delete S.pairInten[k];rePrep()});
-$('technique').addEventListener('change',()=>{const cur=S.tracks[S.cur],j=S.nextIdx;if(!cur||j<0)return;const k=pairKey(S.cur,j),v=$('technique').value;if(v)S.pairTech[k]=v;else delete S.pairTech[k];rePrep()});
 $('reset').onclick=()=>{stopAll(0.05);P.gen++;S.played.clear();S.history=[];S.recentTechniques=[];S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName||'')){e.preventDefault();togglePlay()}});
 // préférences mémorisées
-{const v=ls('intensity');if(v&&(CONFIG.intensities[v]||v==='auto'))$('intensity').value=v;const en=ls('entry');if(en==='dj'||en==='debut')$('entryMode').value=en;const o=ls('order');if(o&&['sequence','shuffle','smart'].includes(o))$('playOrder').value=o;
+{const o=ls('order')==='shuffle'?'smart':ls('order');if(o&&['sequence','smart'].includes(o))$('playOrder').value=o;
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');

@@ -39,6 +39,7 @@ function measureAlign(aL,aR,bL,bR,sr,fromS,toS){
   const ma=toMono22(aL,aR,sr,fromS,toS),mb=toMono22(bL,bR,sr,fromS,toS);
   if(ma.length<SR*2)return {ms:0,msFirst:0,msSecond:0,r:0,ok:false};
   const ea=kickSnareEnv(ma),eb=kickSnareEnv(mb),n=Math.min(ea.length,eb.length),M=10,ms=l=>l*1000/FRAME_RATE;
+  {const E=Math.round(0.25*FRAME_RATE);for(let i=0;i<n;i++)if(i<E||i>=n-E){ea[i]=0;eb[i]=0}} // bords exclus : le début brutal des deux extraits ferait une fausse attaque commune qui tire le calage vers zéro
   const all=xlag(ea,eb,M,0,n),h1=xlag(ea,eb,M,0,n>>1),h2=xlag(ea,eb,M,n>>1,n);
   return {ms:ms(all.lag),msFirst:ms(h1.lag),msSecond:ms(h2.lag),r:all.r,rFirst:h1.r,rSecond:h2.r,ok:all.r>0.12};
 }
@@ -132,7 +133,7 @@ self.onmessage=e=>{
       const a=analyseTrack({L,R,id:'seg'});
       self.postMessage({id:m.id,ok:true,beatBPM:a.grid.beatBPM,pulseBPM:a.grid.pulseBPM,ppb:a.grid.pulsesPerBar,conf:a.grid.confidence});
     }else if(m.op==='stretchTest'){
-      const st=stretch(m.L,m.R,m.sr,m.startIn,m.n,makeRate(m.rate));
+      const st=stretch(m.L,m.R,m.sr,m.startIn,m.n,makeRate(m.rate),strongOnsets(m.L,m.R,m.sr));
       self.postMessage({id:m.id,ok:true,L:st.L.slice(),R:st.R.slice()});
     }
   }catch(err){self.postMessage({id:m.id,ok:false,error:String(err&&err.stack||err)})}

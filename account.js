@@ -4,7 +4,7 @@ import { SITE } from './config.js';
 
 export const sb = createClient(SITE.supabaseUrl, SITE.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, HEX64 = /^[0-9a-f]{64}$/;
-export const ANALYSIS_VERSION = 'ondes-analyse-3';
+export const ANALYSIS_VERSION = 'ondes-analyse-4';
 const fail = (r) => { if (r.error) throw new Error(frError(r.error)); return r.data; };
 export function frError(e) {
   const m = String(e?.message || e || '');
