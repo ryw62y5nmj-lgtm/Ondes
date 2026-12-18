@@ -7,7 +7,20 @@ import {DemucsProcessor,CONSTANTS} from './vendor/demucs-web/index.js';
 const ORT_VER='1.31.1',ORT_BASE='https://cdn.jsdelivr.net/npm/onnxruntime-web@'+ORT_VER+'/dist/';
 const MODEL_URL=CONSTANTS.DEFAULT_MODEL_URL,CACHE='ondes-modeles-v1',SR=CONSTANTS.SAMPLE_RATE;
 let proc=null,loading=null;
-export const info={backend:null,loadMs:null,status:'non chargé'};
+export const info={backend:null,loadMs:null,status:'non chargé',native:false};
+
+// Dans l'application iPhone / Android (Capacitor), la séparation passe par le module natif « OndesStems » : le calcul se fait dans
+// l'application elle-même (ONNX Runtime natif, Core ML sur iPhone), hors de la page web, ce qui évite la fermeture de Safari par manque de mémoire.
+const NATIVE=(()=>{try{const C=window.Capacitor;return C&&C.isNativePlatform?.()&&C.isPluginAvailable?.('OndesStems')?C.registerPlugin('OndesStems'):null}catch{return null}})();
+export const isNative=!!NATIVE;
+const toB64=(L,R)=>{const n=L.length,v=new DataView(new ArrayBuffer(n*4));
+  for(let i=0;i<n;i++){v.setInt16(4*i,Math.max(-32768,Math.min(32767,Math.round(L[i]*32768))),true);v.setInt16(4*i+2,Math.max(-32768,Math.min(32767,Math.round(R[i]*32768))),true)}
+  const u=new Uint8Array(v.buffer);let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)};
+const fromB64=b=>{const s=atob(b),n=s.length>>2,L=new Float32Array(n),R=new Float32Array(n);
+  for(let i=0;i<n;i++){const o=4*i,l=(s.charCodeAt(o)|(s.charCodeAt(o+1)<<8))<<16>>16,r=(s.charCodeAt(o+2)|(s.charCodeAt(o+3)<<8))<<16>>16;L[i]=l/32768;R[i]=r/32768}
+  return [L,R]};
+let nativeStatus=null;
+if(NATIVE)NATIVE.addListener('progress',e=>nativeStatus?.(e.phase==='download'?'Téléchargement du modèle IA : '+Math.round(100*e.value)+' %':'Séparation IA : '+Math.min(100,Math.round(100*e.value))+' %'));
 
 // Une seule copie du modèle en mémoire : le téléchargement remplit directement un tableau de la bonne taille (Safari sur iPhone ferme la page
 // au-delà d'environ 1 Go ; l'ancienne version gardait jusqu'à 3 copies de 172 Mo). La mise en cache se fait ensuite, par un second
@@ -28,6 +41,12 @@ function cacheLater(){setTimeout(async()=>{try{const c=await caches.open(CACHE);
 export function ready(onStatus,opts={}){
   if(proc)return Promise.resolve(proc);
   if(loading)return loading;
+  if(NATIVE){
+    loading=(async()=>{const t0=performance.now();info.status='chargement';nativeStatus=onStatus;onStatus?.('Préparation du modèle IA dans l’application…');
+      const r=await NATIVE.prepare();info.backend='application, '+r.backend;info.loadMs=Math.round(performance.now()-t0);info.status='prêt';info.native=true;proc='native';return proc})()
+      .catch(e=>{loading=null;info.status='erreur : '+(e.message||e);throw e});
+    return loading;
+  }
   loading=(async()=>{
     const t0=performance.now();info.status='chargement';
     const ort=await import(ORT_BASE+'ort.webgpu.min.mjs');
@@ -58,6 +77,11 @@ const fit=(x,n)=>{if(x.length===n)return x;const y=new Float32Array(n);y.set(x.s
 export async function separate(L,R,sr,onStatus,opts={}){
   const p=await ready(onStatus,opts);
   const [l,r]=await resample(L,R,sr,SR);
+  if(p==='native'){
+    nativeStatus=onStatus;const out=await NATIVE.separate({pcm:toB64(l,r)}),res={};
+    for(const k of ['vocals','drums','bass','other']){const [a0,b0]=fromB64(out[k]);const [a,b]=await resample(a0,b0,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
+    return res;
+  }
   p.onProgress=({progress})=>onStatus?.('Séparation IA : '+Math.min(100,Math.round(progress*100))+' %');
   const out=await p.separate(l,r),res={};
   for(const k of ['vocals','drums','bass','other']){const [a,b]=await resample(out[k].left,out[k].right,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
