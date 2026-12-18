@@ -1,0 +1,163 @@
+
+added 95 packages, and audited 97 packages in 2s
+
+11 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+✔ Copying web assets from www to android/app/src/main/assets/public in 1.90ms
+✔ Creating capacitor.config.json in android/app/src/main/assets in 325.76μs
+✔ copy android in 5.52ms
+✔ Updating Android plugins in 309.67μs
+[info] Found 1 Capacitor plugin for android:
+       ondes-stems@1.0.0
+✔ update android in 24.87ms
+[info] Sync finished in 0.038s
+Fetching distribution.
+Downloading https://services.gradle.org/distributions/gradle-9.8.2-all.zip
+.........................10%.........................20%.........................30%.........................40%..........................50%.........................60%.........................70%.........................80%..........................90%.........................100%
+
+Welcome to Gradle 9.8.2!
+
+Here are the highlights of this release:
+ - Java 27 support
+ - Maven mirror settings reuse
+ - Linked problem locations in build output
+
+For more details see https://docs.gradle.org/9.8.2/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.8.2/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :capacitor-android:preBuild UP-TO-DATE
+> Task :capacitor-android:preDebugBuild UP-TO-DATE
+> Task :capacitor-android:processDebugNavigationResources
+> Task :ondes-stems:preBuild UP-TO-DATE
+> Task :ondes-stems:preDebugBuild UP-TO-DATE
+> Task :ondes-stems:processDebugNavigationResources
+> Task :app:processDebugNavigationResources
+> Task :capacitor-android:generateDebugResources
+> Task :capacitor-android:packageDebugResources
+> Task :capacitor-android:javaPreCompileDebug
+> Task :ondes-stems:generateDebugResources
+> Task :app:parseDebugLocalResources
+> Task :ondes-stems:packageDebugResources
+> Task :capacitor-android:parseDebugLocalResources
+> Task :ondes-stems:javaPreCompileDebug
+> Task :app:javaPreCompileDebug
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :capacitor-android:generateDebugAssets UP-TO-DATE
+> Task :ondes-stems:parseDebugLocalResources
+> Task :app:generateDebugRFile
+> Task :capacitor-android:mergeDebugAssets
+> Task :capacitor-android:generateDebugRFile
+> Task :ondes-stems:generateDebugRFile
+> Task :capacitor-android:compileDebugKotlin NO-SOURCE
+
+> Task :capacitor-android:compileDebugJavaWithJavac
+Note: Some input files use unchecked or unsafe operations.
+Note: Recompile with -Xlint:unchecked for details.
+
+> Task :ondes-stems:generateDebugAssets UP-TO-DATE
+> Task :ondes-stems:mergeDebugAssets
+> Task :capacitor-android:bundleLibCompileToJarDebug
+> Task :app:mergeDebugAssets
+> Task :ondes-stems:compileDebugKotlin NO-SOURCE
+> Task :ondes-stems:compileDebugJavaWithJavac
+> Task :ondes-stems:bundleLibCompileToJarDebug
+> Task :app:compressDebugAssets
+> Task :app:compileDebugKotlin NO-SOURCE
+> Task :app:compileDebugJavaWithJavac
+> Task :app:generateDebugGlobalSynthetics
+> Task :app:processDebugJavaRes NO-SOURCE
+> Task :capacitor-android:processDebugJavaRes
+> Task :ondes-stems:processDebugJavaRes NO-SOURCE
+> Task :app:checkDebugDuplicateClasses
+> Task :app:desugarDebugFileDependencies
+> Task :app:mergeDebugJavaResource
+> Task :ondes-stems:bundleLibRuntimeToDirDebug
+> Task :capacitor-android:writeDebugAarMetadata
+> Task :ondes-stems:writeDebugAarMetadata
+> Task :capacitor-android:bundleLibRuntimeToDirDebug
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:compileDebugNavigationResources
+> Task :app:mergeLibDexDebug
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :capacitor-android:extractDeepLinksDebug
+> Task :ondes-stems:extractDeepLinksDebug
+> Task :ondes-stems:processDebugManifest
+> Task :capacitor-android:processDebugManifest
+> Task :capacitor-android:mapDebugSourceSetPaths
+> Task :app:mergeDebugResources
+> Task :app:processDebugMainManifest
+> Task :app:mergeExtDexDebug
+> Task :app:processDebugManifest
+> Task :app:processDebugManifestForPackage
+> Task :ondes-stems:mapDebugSourceSetPaths
+> Task :capacitor-android:compileDebugLibraryResources
+> Task :ondes-stems:compileDebugLibraryResources
+> Task :app:mergeDebugJniLibFolders
+> Task :capacitor-android:mergeDebugJniLibFolders
+> Task :capacitor-android:mergeDebugNativeLibs NO-SOURCE
+> Task :capacitor-android:copyDebugJniLibsProjectOnly
+> Task :ondes-stems:mergeDebugJniLibFolders
+> Task :ondes-stems:mergeDebugNativeLibs NO-SOURCE
+> Task :ondes-stems:copyDebugJniLibsProjectOnly
+> Task :app:processDebugResources
+> Task :app:validateSigningDebug
+> Task :app:dexBuilderDebug
+> Task :app:mergeProjectDexDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:writeDebugSigningConfigVersions
+> Task :capacitor-android:checkDebugAarMetadata
+> Task :capacitor-android:stripDebugDebugSymbols NO-SOURCE
+> Task :app:mergeDebugNativeLibs
+> Task :capacitor-android:copyDebugJniLibsProjectAndLocalJars
+
+> Task :app:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libonnxruntime.so, libonnxruntime4j_jni.so. Run with --info option to learn more.
+
+> Task :capacitor-android:extractDebugAnnotations
+> Task :capacitor-android:extractDeepLinksForAarDebug
+> Task :capacitor-android:mergeDebugGeneratedProguardFiles
+> Task :capacitor-android:mergeDebugConsumerProguardFiles
+> Task :capacitor-android:prepareDebugArtProfile
+> Task :capacitor-android:prepareLintJarForPublish
+> Task :capacitor-android:mergeDebugJavaResource
+> Task :ondes-stems:checkDebugAarMetadata
+> Task :capacitor-android:syncDebugLibJars
+> Task :capacitor-android:bundleDebugAar
+> Task :capacitor-android:assembleDebug
+> Task :ondes-stems:stripDebugDebugSymbols NO-SOURCE
+> Task :ondes-stems:copyDebugJniLibsProjectAndLocalJars
+> Task :ondes-stems:extractDebugAnnotations
+> Task :ondes-stems:extractDeepLinksForAarDebug
+> Task :ondes-stems:mergeDebugGeneratedProguardFiles
+> Task :ondes-stems:mergeDebugConsumerProguardFiles
+> Task :ondes-stems:prepareDebugArtProfile
+> Task :ondes-stems:prepareLintJarForPublish
+> Task :ondes-stems:mergeDebugJavaResource
+> Task :ondes-stems:syncDebugLibJars
+> Task :ondes-stems:bundleDebugAar
+> Task :ondes-stems:assembleDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+
+[Incubating] Problems report is available at: file:///home/runner/work/Ondes/Ondes/android/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.8.2/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1m 17s
+92 actionable tasks: 92 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.2/userguide/configuration_cache_enabling.html
