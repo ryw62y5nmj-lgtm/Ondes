@@ -682,7 +682,12 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
 }
 
 export function viewCurve(plan,side,T,hz=100){
-  if(plan.bands){const w={gLow:0.5,gMid:0.3,gHigh:0.2};let out=null;for(const [k,wt] of Object.entries(w)){const c=sampleCurve(autoOf(plan,side+'.'+k),T,hz);if(!out)out=new Float32Array(c.length);for(let i=0;i<c.length;i++)out[i]+=wt*c[i]}return out}
-  return sampleCurve(autoOf(plan,side+'.gain'),T,hz);
+  // gain × bandes (une bande sans courbe compte pour 1 : le passage des voix ne règle que les médiums)
+  const n=Math.ceil(T*hz)+1,gp=autoOf(plan,side+'.gain'),g=gp?sampleCurve(gp,T,hz):null;
+  if(!plan.bands)return g||new Float32Array(n).fill(1);
+  const w={gLow:0.5,gMid:0.3,gHigh:0.2},out=new Float32Array(n);
+  for(const [k,wt] of Object.entries(w)){const pts=autoOf(plan,side+'.'+k),c=pts?sampleCurve(pts,T,hz):null;for(let i=0;i<n;i++)out[i]+=wt*(c?c[Math.min(i,c.length-1)]:1)}
+  if(g)for(let i=0;i<n;i++)out[i]*=g[Math.min(i,g.length-1)];
+  return out;
 }
 export {sampleCurve,integrate,autoOf};

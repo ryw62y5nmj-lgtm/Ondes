@@ -188,9 +188,15 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
       try{await A.requestImmediateStart();a.href=u;a.removeAttribute('aria-disabled');gateMsg('')}catch(e){c.checked=false;gateMsg('Impossible d’enregistrer ta demande : '+A.frError(e),true)}}}
   }
 }
+// Vue client / vue administrateur : seul l'administrateur voit la technique, les courbes, les effets et les explications des transitions.
+// Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
+const isAdminView=()=>!document.body.classList.contains('vue-client');
+function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
+  document.body.classList.toggle('vue-client',!adm||asClient);$('clientPreview').hidden=!(adm&&asClient);
+  $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';if(typeof renderAll==='function')try{renderAll()}catch{}}
 function renderAccount(){
   const a=ACC.access,u=ACC.user;
-  $('adminPanel').hidden=!(a&&a.is_admin);$('logout').disabled=!u;
+  $('adminPanel').hidden=!(a&&a.is_admin);applyView();$('logout').disabled=!u;
   let t='Non connecté';
   if(u&&a){
     const now=Date.now(),trial=a.trial_ends_at&&new Date(a.trial_ends_at).getTime()>now,prem=a.premium_until&&new Date(a.premium_until).getTime()>now;
@@ -258,6 +264,8 @@ function bindAccount(){
   const out=async()=>{await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];renderAccount();showGate('login');gateMsg('Déconnecté.')};
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
+  $('viewAsClient').onclick=()=>{ls('asClient',ls('asClient')==='1'?'0':'1');applyView();if(ls('asClient')==='1')window.scrollTo({top:0,behavior:'smooth'})};
+  $('backToAdmin').onclick=()=>{ls('asClient','0');applyView()};
   A.onAuth((event)=>{ // pas d'appel réseau dans le rappel lui-même (recommandation de supabase-js)
     if(event==='PASSWORD_RECOVERY')ACC.recovery=true;
     if(['SIGNED_IN','SIGNED_OUT','USER_UPDATED','PASSWORD_RECOVERY'].includes(event))setTimeout(refreshAccess,0);
@@ -597,7 +605,7 @@ function renderQueue(){
     const b=document.createElement('button');b.type='button';b.textContent=t.name;b.onclick=()=>{if(ready(i)&&!S.loading){S.override=null;if(i!==S.cur)S.history.push(S.cur);startTrack(i,0)}};title.append(b);
     const amb=t.analysis&&(t.analysis.grid.tempoMargin<0.08||t.analysis.grid.halfBarAmbiguous);
     const desc=document.createElement('span');desc.className='tag';desc.textContent=(t.status==='busy'?'Analyse…':t.status==='err'?'Illisible':S.played.has(t.id)&&i!==S.cur?'Déjà joué':'Import local')+(t.noMix?' · Original':'')+(amb?' · tempo à confirmer':'');meta.append(desc);
-    if(keyTxt(t)!=='—'){const k=document.createElement('span');k.className='tag';k.textContent=keyTxt(t);meta.append(k)}
+    if(isAdminView()&&keyTxt(t)!=='—'){const k=document.createElement('span');k.className='tag';k.textContent=keyTxt(t);meta.append(k)}
     const opt=document.createElement('button');opt.type='button';opt.className='track-option';opt.disabled=lock||t.status!=='ok';opt.textContent=t.noMix?'Activer le mix':'Lire sans mix';opt.setAttribute('aria-pressed',String(!!t.noMix));
     opt.onclick=()=>{if(inMixSafe())return;t.noMix=!t.noMix;rePrep();renderAll()};meta.append(opt);title.append(meta);
     const m=document.createElement('span');m.className='muted';m.textContent=bpmTxt(t);
@@ -646,7 +654,7 @@ function deckInfo(){
   $('outName').textContent=c?c.name:'—';$('inName').textContent=n?n.name:'Fin de file';
   if(!inMixSafe()){$('outTempo').textContent=c?bpmTxt(c):'—';$('inTempo').textContent=n?bpmTxt(n):'—'}
   $('current').textContent=c?c.name:'Ondes';
-  $('trackMeta').textContent=c?.analysis?bpmTxt(c)+(keyTxt(c)!=='—'?' · '+keyTxt(c):'')+' · '+frNum(c.analysis.loudness.integratedLUFS)+' LUFS · '+time(c.duration):'Bibliothèque vide';
+  $('trackMeta').textContent=c?.analysis?(isAdminView()?bpmTxt(c)+(keyTxt(c)!=='—'?' · '+keyTxt(c):'')+' · '+frNum(c.analysis.loudness.integratedLUFS)+' LUFS · ':bpmTxt(c)+' · ')+time(c.duration):'Bibliothèque vide';
   const p=S.mix?.res?.plan;
   $('source').textContent=p?'Moteur local · clip vérifié':'Moteur local';
   $('state').textContent=S.loading?'Préparation':paused?'Pause':inMixSafe()?'AutoMix en cours':S.playing?'Lecture':'Prêt à mixer';
@@ -673,7 +681,7 @@ function frame(){
     aTempo=p.tempo.tA;bTempo=p.technique==='echo-out'?p.tempo.tB:p.tempo.tB*p.tempo.k*rateAtT(p.rate.points,dt);
     $('transitionPhase').textContent=paused?'En pause':phaseLabel(p,dt);$('transitionClock').textContent=time(dt)+' / '+time(p.T);$('mixProgress').value=clamp(dt/p.T,0,1);
     setCycle('En cours');drawGraph(p,dt);
-    $('outTempo').textContent=Math.round(aTempo)+' BPM';$('inTempo').textContent=Math.round(bTempo)+' BPM';
+    if(isAdminView()){$('outTempo').textContent=Math.round(aTempo)+' BPM';$('inTempo').textContent=Math.round(bTempo)+' BPM'}
   }else if(P.sched&&P.srcA&&S.playing&&pl){
     const tL=P.sched.tClip-ctx.currentTime;$('transitionPhase').textContent='Plan préchargé';$('transitionClock').textContent=tL>0?'dans '+time(tL):'—';$('mixProgress').value=0;
   }else if(P.sched&&P.sched.kind==='gapless'&&ctx){$('transitionPhase').textContent='Enchaînement sans mélange';$('transitionClock').textContent='dans '+time(P.sched.tSwap-ctx.currentTime);$('mixProgress').value=0}

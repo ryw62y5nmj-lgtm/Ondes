@@ -25,71 +25,23 @@ main.guide{max-width:760px;padding-top:34px}
 <main class="guide">
 <a class="back" href="index.html">Retour au lecteur</a>
 <h1>Guide d’Ondes</h1>
-<p class="lead">Ondes · lecteur privé, intelligence musicale et mixage adaptatif.</p>
-
-<article>
-<h2>Choisir et écouter</h2>
-<p>Importe au moins deux fichiers audio avec « Ajouter des titres ». Clique sur un titre pour le lire, puis écoute la transition pour entendre le passage préparé. Le menu du titre suivant permet de choisir une autre paire. L’ordre de lecture est indépendant du mix : Dans l’ordre suit la bibliothèque ; Aléatoire (conseillé) laisse Ondes tirer au sort, parmi les titres pas encore joués, l’un de ceux qui donnent les meilleurs enchaînements avec le titre en cours (rythme, tonalité, niveau). Les fichiers identiques (empreinte SHA-256) sont ignorés. Répéter la playlist est activé par défaut : un nouveau tour commence seulement après tous les titres disponibles, sans rejouer immédiatement le titre courant.</p>
-<p>Aucun réglage d’effet à faire : toutes les transitions suivent le style DJ (filtres, échange des basses, écho), et Ondes choisit seul, pour chaque paire, la durée du recouvrement (de 4 à 50 s) et le dosage des effets en sortie et en entrée, d’après l’énergie des mesures, le tempo, la tonalité et les intros ou fins calmes. La raison du choix est affichée avec la transition.</p>
-<p>Tempo : le changement de vitesse n’est jamais porté par le seul titre entrant. Pour un petit écart (jusqu’à 3 %), seul le sortant accélère ou ralentit en douceur pendant les mesures qui précèdent le mélange, et l’entrant reste intact ; au-delà, les deux titres se partagent l’écart, puis l’entrant retrouve son tempo d’origine après la sortie du sortant.</p>
-<p>Apprentissage AutoMix : chaque essai mesuré (réussi ou refusé par le vérificateur) et chaque avis 👍 / 👎 donné après une transition sont gardés sur cet appareil (navigateur), par contexte : relation de tempo et proximité des tonalités. Une technique bien notée ou qui réussit souvent dans ce contexte passe en tête, une technique mal notée ou qui échoue souvent passe en dernier ; l’apprentissage ne fait que réordonner les techniques déjà admises pour la paire, il ne contourne aucune vérification. Avec un compte Ondes, tes mesures et tes avis alimentent aussi un modèle commun : chaque compte y pèse une seule voix par contexte et par technique, et le modèle ne compte pleinement qu’à partir de trois comptes. Tes analyses sont gardées dans ton compte pour éviter de les recalculer sur un autre appareil. Les fichiers audio ne quittent jamais ton appareil.</p>
-<p>Entrée du titre suivant : Ondes fait démarrer l’entrant sur son premier temps audible, ou après son intro quand c’est le meilleur point de mix ; il ne saute jamais au-delà de l’intro détectée.</p>
-<p> La technique de transition est choisie automatiquement selon la paire. Désactive AutoMix pour écouter les originaux ; l’option « Lire sans mix » exclut un titre du traitement. Désactive AutoMix pour les livres audio et les podcasts.</p>
-</article>
-
-<article>
-<h2>Comprendre la transition</h2>
-<p>Chaque transition est calculée à l’avance sur la grille de mesures des deux titres, rendue dans un clip, puis vérifiée sur le clip réellement rendu avant d’être programmée sur l’horloge de l’AudioContext : le titre sortant joue en natif, le clip prend le relais à la mesure choisie, puis le titre entrant reprend en natif à l’échantillon près.</p>
-<p>Le titre entrant se cale sur le tempo du sortant pendant tout le recouvrement et ne retrouve son tempo d’origine qu’une fois le sortant complètement sorti (maintien, puis retour progressif en quelques mesures). L’écart de tempo est évalué à l’octave près : jusqu’à 8 %, calage direct ; de 8 à 25 %, rampe de tempo ; au-delà de 25 %, le titre entrant n’est pas étiré et la sortie se fait par filtre et écho. Les hauteurs des notes sont conservées.</p>
-<p>Le calage rythmique est mesuré sur le signal rendu : les kicks et surtout les claps / snares sont comparés entre les deux titres, et le clip n’est accepté que si l’écart reste sous 10 ms. Si l’écart entre les deux moitiés du recouvrement dérive, le tempo de l’entrant est corrigé par approximations successives (jusqu’à trois recalculs), puis l’entrant est recalé au milieu de l’écart restant.</p>
-<p>Le volume est contrôlé par rapport à un passage « naturel » entre les deux titres tels qu’ils sonnent réellement : une intro calme ou l’arrivée du beat de l’entrant ne sont pas des fautes, un trou ou une bosse de plus de 2 LU en sont. Plusieurs plans sont essayés dans l’ordre ; un échec de calage écarte les autres plans au même point de mix, et après 30 s de calcul seuls les plans sans étirement sont encore essayés. Si aucun ne passe, aucune transition n’est jouée : l’entrant démarre à la fin audible du sortant.</p>
-<p>Le moteur n’utilise jamais de transition de moins de 3 s, sauf le recouvrement du cut propre et du frein (environ une mesure), dont le clip dure néanmoins plus de 3 s avec la queue d’écho, et l’enchaînement sans mélange. Les durées s’expriment en mesures.</p>
-</article>
-
-<article>
-<h2>Techniques de DJ</h2>
-<p>Les transitions ci-dessous sont celles que le moteur sait appliquer. L’interface affiche celle qui est utilisée, sa durée, ses effets et leurs instants. Une technique qui demande un calage de tempo est remplacée par la sortie par écho quand l’écart dépasse 25 %. Le mix épuré, le mix prolongé, l’échange des basses, le passage rythmique, la transition filtrée, la sortie passe-haut et le fondu à puissance constante complètent les techniques de base, avec la sortie par réverbération. Le fondu simple est le seul à laisser les basses se superposer : il n’est jamais choisi automatiquement.</p>
-<ul id="techList"></ul>
-<p><b>Fondamentaux appliqués à chaque transition</b></p>
-<ul>
-<li><b>Beatmatching (sync)</b> — grille de mesures de chaque titre, étirement temporel sans transposition, calage des kicks et des claps mesuré sur le clip rendu (limite 10 ms).</li>
-<li><b>Phrasé</b> — les points de sortie et d’entrée sont notés : début de phrase de 8 ou 4 mesures, changement d’énergie, proximité de la fin du morceau. Le plan indique le type de repère retenu.</li>
-<li><b>Mix harmonique</b> — tonalité estimée par chroma et placée sur la roue de Camelot. Tonalités éloignées : recouvrement limité à 4 mesures au plus et préférence pour le filtre ou le cut. Une tonalité de confiance inférieure à 40 % n’impose aucune restriction.</li>
-<li><b>Gain staging et pré-écoute (cue)</b> — niveaux ramenés à un volume commun (BS.1770), courbe de correction pendant le recouvrement, limiteur à anticipation. Les repères ambrés des ondes marquent le point de sortie et le point d’entrée ; « Écouter la transition » joue le passage préparé.</li>
-<li><b>Swap de basses</b> — une seule basse dominante : celle de l’entrant est retirée au départ, puis permutée avec celle du sortant sur un temps fort. Le chevauchement est mesuré sur les pistes isolées (limite 0,6 s).</li>
-<li><b>Soustraction plutôt que boost</b> — les filtres et les bandes d’égalisation ne font que couper : le gain de chaque bande ne dépasse jamais 1, ce que la vérification contrôle. La correction de volume est limitée à +1,5 dB vers le haut.</li>
-</ul>
-</article>
-
-<article>
-<h2>Analyse et confidentialité</h2>
-<p>Aucun morceau n’est préinstallé. Pour tes imports, un Web Worker estime le tempo, la grille de mesures, les zones d’énergie, la tonalité, le volume (norme BS.1770) et les fins en fondu. Le cache IndexedDB conserve uniquement ces métadonnées, indexées par l’empreinte du fichier. Le fichier audio importé reste en mémoire locale et doit être réimporté après rechargement. Les débuts de mesure, les tonalités et les frontières de phrases sont des estimations.</p>
-</article>
-
-<article>
-<h2>Rendu musical et visuel</h2>
-<p>Le rendu utilise un étirement temporel WSOLA maison, sans transposition, et des filtres Linkwitz-Riley d’ordre 4 (24 dB par octave). Hors transition, le titre original est lu directement. Les animations, courbes et progression suivent l’horloge du moteur audio. Les niveaux affichés représentent les courbes de gain du mix.</p>
-<p>Les titres sont ramenés à un niveau commun, et une courbe de compensation corrige l’écart de volume pendant le recouvrement ; un limiteur à anticipation protège les crêtes.</p>
-</article>
-
-<article>
-<h2>Garde-fous et limites</h2>
-<p>Les vérifications sont des mesures sur le signal rendu, pas une écoute : aucune garantie d’absence d’artefact perceptible. L’étirement WSOLA peut produire des artefacts audibles aux écarts les plus grands, surtout sur la voix.</p>
-<p>La détection de tonalité est une estimation sur le contenu harmonique ; sur du rap ou de la musique très percussive, elle est peu fiable. Elle guide le choix de la paire mais ne transpose jamais.</p>
-<p>La séparation en basses / médiums / aigus est un filtrage, pas une séparation de stems : elle ne distingue pas la voix des instruments. Sur une machine très chargée, une micro-coupure de quelques dizaines de millisecondes peut survenir pendant le calcul d’une transition.</p>
-<p>Le site reste privé. Avant tout usage commercial ou diffusion, audit du code et des droits musicaux indispensable.</p>
-</article>
-
-<article>
-<h2>Conception et vérification</h2>
-<p>Chaque plan expose ses mesures : calage kick/clap en ms, chevauchement des basses en secondes, écart de volume en LU, dérive de tempo et pic.</p>
-
-</article>
+<p>Ondes enchaîne tes morceaux comme un DJ : chaque passage d’un titre au suivant est calculé pour que les rythmes restent calés et que le son reste propre. Tu n’as rien à régler.</p>
+<h2>Bien démarrer</h2>
+<ol>
+<li>Crée ton compte : les 3 premiers jours sont gratuits, sans moyen de paiement.</li>
+<li>Touche « Ajouter des titres » et choisis au moins deux fichiers audio sur ton appareil (MP3, AAC/M4A, WAV, FLAC, selon ce que ton navigateur sait lire).</li>
+<li>Lance la lecture. Ondes prépare la transition suivante pendant que le titre joue ; elle démarre toute seule au bon moment.</li>
+</ol>
+<h2>Ordre de lecture</h2>
+<p><strong>Aléatoire (conseillé)</strong> : Ondes choisit parmi tes titres pas encore joués ceux qui s’enchaîneront le mieux avec le titre en cours. <strong>Dans l’ordre</strong> : la playlist est jouée telle quelle. Tu peux aussi choisir toi-même le titre suivant.</p>
+<h2>Aider Ondes à s’améliorer</h2>
+<p>Après une transition, les boutons 👍 et 👎 indiquent si elle t’a plu. Ces avis sont regroupés, sans les noms de tes titres, pour affiner les transitions de tous les utilisateurs.</p>
+<h2>Sur iPhone</h2>
+<p>Ouvre Ondes dans Safari, touche Partager puis « Sur l’écran d’accueil » : tu auras une icône Ondes qui ouvre toujours la dernière version. Garde l’écran allumé pendant la lecture, car iOS peut suspendre le son d’une page web en arrière-plan.</p>
+<h2>Tes fichiers</h2>
+<p>Tes morceaux restent sur ton appareil : le son n’est jamais envoyé sur nos serveurs. Ondes enregistre avec ton compte l’analyse de chaque titre (nom du fichier, tempo, tonalité…) pour ne pas la refaire, ainsi que tes avis sur les transitions. Les détails sont dans la page Confidentialité.</p>
+<h2>Abonnement</h2>
+<p>Après l’essai, l’accès complet coûte 9,99 € par mois via PayPal, renouvelé automatiquement. Tu peux arrêter le renouvellement à tout moment dans ton compte PayPal ; l’accès reste ouvert jusqu’à la fin du mois payé. Voir les Conditions d’utilisation.</p>
 </main>
-<script type="module">
-import {TECHNIQUES} from './engine.js';
-const ul=document.getElementById('techList');
-for(const [k,t] of Object.entries(TECHNIQUES)){const li=document.createElement('li');li.innerHTML='<b>'+t.label+'</b> — '+(t.desc||'');ul.append(li)}
-</script>
 </body>
 </html>

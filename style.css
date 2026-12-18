@@ -304,3 +304,10 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .consent{display:flex;gap:.55rem;align-items:flex-start;font-size:.85rem;line-height:1.35;margin:0 0 .8rem;text-align:left}
 .consent input{margin-top:.2rem;flex:none;width:1.1rem;height:1.1rem}
 .pay-btn[aria-disabled="true"]{opacity:.45;pointer-events:none}
+
+/* vue client : la méthode des transitions reste réservée à l'administrateur */
+.vue-client .admin-only{display:none!important}
+.client-preview{position:sticky;top:0;z-index:50;margin:0 0 10px;padding:10px 12px;border-radius:12px;background:#2a2150;border:1px solid #8a7cf6;color:#e8e4ff;font-size:.9rem;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.client-preview[hidden]{display:none}
+.client-preview button{border:0;border-radius:10px;padding:8px 12px;background:#8a7cf6;color:#0b0820;font-weight:700}
+.admin-view{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:.4rem 0 .8rem}

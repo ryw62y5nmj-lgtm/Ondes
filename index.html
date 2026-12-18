@@ -13,15 +13,16 @@
 <meta name="apple-mobile-web-app-title" content="Ondes">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="vue-client">
 <main>
+<div id="clientPreview" class="client-preview" hidden>Aperçu : tu vois Ondes comme un client. <button id="backToAdmin" type="button">Revenir à la vue administrateur</button></div>
 <header class="topbar">
 <div class="brand"><div class="brand-lockup"><img class="canva-wordmark" src="assets/ondes-transparent.png" alt="Ondes" width="1014" height="507"></div></div>
 <input id="files" type="file" multiple hidden accept="audio/*,.flac,.wav,.mp3,.m4a,.aac">
 </header>
 
 <section class="player" aria-label="Lecteur AutoMix">
-<div class="row deck-heading"><div><span class="status-dot"></span><span id="state" class="eyebrow" role="status">Prêt à mixer</span></div><span id="source" class="chip">Moteur local</span></div>
+<div class="row deck-heading"><div><span class="status-dot"></span><span id="state" class="eyebrow" role="status">Prêt à mixer</span></div><span id="source" class="admin-only chip">Moteur local</span></div>
 <div class="mixcols">
 <div id="deckA" class="deck deck-left">
 <div class="deck-label">En lecture <span class="deck-letter">A</span></div>
@@ -59,25 +60,25 @@
 <label class="switch repeat-setting"><input id="repeatPlaylist" type="checkbox" checked><span class="switch-track"></span>Répéter la playlist</label>
 <span id="cycleStatus" class="muted" role="status"></span>
 </div>
-<div class="strategy-grid" aria-label="Caractéristiques de la transition">
+<div class="strategy-grid admin-only" aria-label="Caractéristiques de la transition">
 <div class="strategy-tile strategy-main"><span>Technique</span><strong id="strategyName">—</strong></div>
 <div class="strategy-tile"><span>Zone de mix</span><strong id="overlapDuration">—</strong></div>
 <div class="strategy-tile"><span>Boucle</span><strong id="loopCount">—</strong></div>
 </div>
 <div class="graph-well">
-<div class="row graph-top"><span id="mixReason" class="muted">Aucun titre restant</span></div>
-<canvas id="mixGraph"></canvas>
+<div class="row graph-top admin-only"><span id="mixReason" class="muted">Aucun titre restant</span></div>
+<canvas id="mixGraph" class="admin-only"></canvas>
 <progress id="mixProgress" max="1" value="0"></progress>
-<div class="graph-key"><span class="cyan">● Sortant</span><span id="graphLabel" class="graph-label">Gains du plan</span><span class="violet">● Entrant</span></div>
-<div class="mix-timeline"><span id="transitionClock" class="time">—</span><span id="transitionPhase" class="muted">En attente du plan</span></div>
-<div id="effectsList" class="effects-list"><span class="fx-empty">Effets calculés avec le plan</span></div>
+<div class="graph-key admin-only"><span class="cyan">● Sortant</span><span id="graphLabel" class="graph-label">Gains du plan</span><span class="violet">● Entrant</span></div>
+<div class="mix-timeline admin-only"><span id="transitionClock" class="time">—</span><span id="transitionPhase" class="muted">En attente du plan</span></div>
+<div id="effectsList" class="effects-list admin-only"><span class="fx-empty">Effets calculés avec le plan</span></div>
 </div>
-<p id="tempoRoute" class="tempo-route">Importe deux titres pour afficher le tempo commun</p>
-<div id="planDetail" class="plan-detail"></div>
-<p id="stemStatus" class="stem-status">Séparation IA non disponible</p>
+<p id="tempoRoute" class="tempo-route admin-only">Importe deux titres pour afficher le tempo commun</p>
+<div id="planDetail" class="plan-detail admin-only"></div>
+<p id="stemStatus" class="stem-status admin-only">Séparation IA non disponible</p>
 <label class="pair-label" for="pairPick">Titre suivant</label>
 <select id="pairPick"><option value="">Choisir le titre suivant</option></select>
-<button id="exportClip" class="preview-btn export-btn" type="button" disabled>Exporter le clip de transition</button>
+<button id="exportClip" class="preview-btn export-btn admin-only" type="button" disabled>Exporter le clip de transition</button>
 </section>
 
 <section class="library" aria-label="Bibliothèque musicale">
@@ -104,6 +105,7 @@
 
 <details id="adminPanel" class="cloud-panel" hidden>
 <summary>Administration</summary>
+<p class="admin-view"><button id="viewAsClient" type="button" class="preview-btn">Voir comme un client</button> <span class="muted">Les clients ne voient ni la technique, ni les courbes, ni les effets, ni les explications des transitions.</span></p>
 <div class="learn-actions"><button id="adminRefresh" type="button">Actualiser</button></div>
 <p id="adminStatus" class="muted cloud-status" role="status"></p>
 <div class="scroll"><table class="admin-table"><thead><tr><th>Compte</th><th>Inscrit le</th><th>Essai jusqu’au</th><th>Premium jusqu’au</th><th>Avis</th><th></th></tr></thead><tbody id="adminUsers"></tbody></table></div>
@@ -113,7 +115,7 @@
 
 <footer class="foot">
 <p>Aucun titre n’est préinstallé. L’analyse et le mix de tes imports sont calculés sur ton appareil. Les courbes montrent les enveloppes de gain du plan ou, si elles ne sont pas disponibles, les gains nominaux estimés.</p>
-<nav aria-label="Documentation"><a href="guide.html">Guide et limites techniques</a><a href="confidentialite.html">Confidentialité</a><a href="conditions.html">Conditions d’utilisation</a></nav>
+<nav aria-label="Documentation"><a href="guide.html">Guide</a><a href="confidentialite.html">Confidentialité</a><a href="conditions.html">Conditions d’utilisation</a></nav>
 </footer>
 </main>
 
