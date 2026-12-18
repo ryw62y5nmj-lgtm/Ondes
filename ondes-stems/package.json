@@ -18,11 +18,12 @@
     "@capacitor/core": ">=9.0.0"
   },
   "files": [
-    "android/src/main/",
+    "Package.swift",
     "android/build.gradle",
+    "android/proguard-rules.pro",
+    "android/src/main/",
     "dist/",
     "ios/Sources",
-    "Package.swift",
-    "android/proguard-rules.pro"
+    "ios/vendor"
   ]
 }

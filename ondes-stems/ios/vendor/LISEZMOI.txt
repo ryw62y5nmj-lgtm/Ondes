@@ -1,0 +1,5 @@
+pod-archive-onnxruntime-c-1.24.2.zip : bibliothèque ONNX Runtime 1.24.2 de Microsoft pour iPhone (licence MIT, fichier LICENSE inclus dans l'archive).
+Empreinte SHA-256, identique à celle que publiait Microsoft dans son Package.swift :
+f7100a992d2a8135168c8afd831e6a58b465349101982aa58b3e11d36e600b54
+Microsoft a retiré son dépôt Swift et son serveur de téléchargement en novembre 2026 : l'archive est gardée ici pour que la compilation ne dépende de personne.
+Vérification : shasum -a 256 pod-archive-onnxruntime-c-1.24.2.zip
