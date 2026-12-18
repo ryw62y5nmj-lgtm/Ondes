@@ -1,0 +1,70 @@
+# Ondes — compilation en ligne avec Codemagic (codemagic.io), sans Mac.
+# 1) android-apk : fabrique un APK installable directement sur un téléphone Android (aucun compte Google nécessaire).
+# 2) ios-verification : compile l'app iPhone pour le simulateur, sans signature : vérifie que tout compile (aucun compte Apple nécessaire).
+# 3) ios-testflight : fabrique l'app iPhone signée et l'envoie sur TestFlight (nécessite l'Apple Developer Program
+#    et une clé API App Store Connect ajoutée dans Codemagic > Teams > Integrations, nommée « Ondes ASC »).
+workflows:
+  android-apk:
+    name: Android — APK à installer
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      node: 24
+      java: 21
+    scripts:
+      - name: Dépendances
+        script: npm ci
+      - name: Synchronisation Capacitor
+        script: npx cap sync android
+      - name: Compilation de l'APK
+        script: cd android && ./gradlew assembleDebug --no-daemon
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+
+  ios-verification:
+    name: iPhone — vérification (simulateur, sans signature)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      node: 24
+      xcode: latest
+    scripts:
+      - name: Dépendances
+        script: npm ci
+      - name: Synchronisation Capacitor
+        script: npx cap sync ios
+      - name: Compilation (simulateur)
+        script: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build | tail -n 40
+
+  ios-testflight:
+    name: iPhone — TestFlight (compte Apple Developer requis)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Ondes ASC
+    environment:
+      node: 24
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: io.github.ryw62y5nmj.ondes
+    scripts:
+      - name: Dépendances
+        script: npm ci
+      - name: Synchronisation Capacitor
+        script: npx cap sync ios
+      - name: Profils de signature
+        script: xcode-project use-profiles
+      - name: Numéro de version
+        script: cd ios/App && agvtool new-version -all $((BUILD_NUMBER + 1))
+      - name: Fabrication de l'IPA
+        script: xcode-project build-ipa --project ios/App/App.xcodeproj --scheme App
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

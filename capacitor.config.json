@@ -1,0 +1,24 @@
+{
+  "appId": "io.github.ryw62y5nmj.ondes",
+  "appName": "Ondes",
+  "webDir": "www",
+  "server": {
+    "url": "https://ryw62y5nmj-lgtm.github.io/Ondes/",
+    "allowNavigation": [
+      "ryw62y5nmj-lgtm.github.io",
+      "*.supabase.co",
+      "cdn.jsdelivr.net",
+      "huggingface.co",
+      "*.hf.co"
+    ],
+    "errorPath": "index.html"
+  },
+  "ios": {
+    "contentInset": "always",
+    "backgroundColor": "#141820"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#141820"
+  }
+}

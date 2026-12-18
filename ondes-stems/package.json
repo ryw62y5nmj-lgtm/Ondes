@@ -1,0 +1,28 @@
+{
+  "name": "ondes-stems",
+  "version": "1.0.0",
+  "description": "Ondes — séparation IA native en 4 pistes (HTDemucs via ONNX Runtime) pour iOS et Android",
+  "main": "dist/plugin.cjs.js",
+  "module": "dist/esm/index.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    },
+    "android": {
+      "src": "android"
+    }
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=9.0.0"
+  },
+  "files": [
+    "android/src/main/",
+    "android/build.gradle",
+    "dist/",
+    "ios/Sources",
+    "Package.swift",
+    "android/proguard-rules.pro"
+  ]
+}

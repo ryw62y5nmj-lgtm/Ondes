@@ -1,0 +1,74 @@
+# Ondes — compilation automatique sur GitHub, sans Mac.
+# À chaque envoi sur la branche « app-mobile » (le site, lui, reste sur « main ») : l'APK Android et l'IPA iPhone (non signée) sont fabriqués,
+# puis déposés avec le journal de compilation sur les branches « sortie-android » et « sortie-ios ».
+name: Applications Ondes
+on:
+  workflow_dispatch:
+  push:
+    branches: [app-mobile]
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - name: Dépendances et synchronisation
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p sortie
+          (npm ci && npx cap sync android) 2>&1 | tee sortie/journal-android.txt
+      - name: Compilation de l'APK
+        shell: bash
+        run: |
+          set -o pipefail
+          cd android && ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee -a ../sortie/journal-android.txt
+          cp app/build/outputs/apk/debug/app-debug.apk ../sortie/Ondes-Android.apk
+      - name: Dépôt du résultat
+        if: always()
+        shell: bash
+        run: |
+          cd sortie && echo "${GITHUB_SHA}" > commit.txt && date -u > date.txt
+          git init -q && git checkout -q -b sortie-android && git add -A
+          git -c user.name=ondes-ci -c user.email=ondes-ci@users.noreply.github.com commit -qm "Android ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" sortie-android
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - name: Dépendances et synchronisation
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p sortie
+          (xcodebuild -version && npm ci && npx cap sync ios) 2>&1 | tee sortie/journal-ios.txt
+      - name: Compilation (iPhone, sans signature)
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 \
+            | tee -a sortie/journal-ios.txt | grep -E "error:|warning: .*OndesStems|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/dd/Build/Products/Release-iphoneos/App.app
+          mkdir -p Payload && cp -R build/dd/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry sortie/Ondes-iPhone-non-signe.ipa Payload
+      - name: Dépôt du résultat
+        if: always()
+        shell: bash
+        run: |
+          cd sortie && echo "${GITHUB_SHA}" > commit.txt && date -u > date.txt
+          grep -E "error:" journal-ios.txt | head -60 > erreurs-ios.txt || true
+          tail -n 300 journal-ios.txt > fin-journal-ios.txt; gzip -9 journal-ios.txt
+          git init -q && git checkout -q -b sortie-ios && git add -A
+          git -c user.name=ondes-ci -c user.email=ondes-ci@users.noreply.github.com commit -qm "iOS ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" sortie-ios
