@@ -11,7 +11,12 @@ export const info={backend:null,loadMs:null,status:'non chargé',native:false};
 
 // Dans l'application iPhone / Android (Capacitor), la séparation passe par le module natif « OndesStems » : le calcul se fait dans
 // l'application elle-même (ONNX Runtime natif, Core ML sur iPhone), hors de la page web, ce qui évite la fermeture de Safari par manque de mémoire.
-const NATIVE=(()=>{try{const C=window.Capacitor;return C&&C.isNativePlatform?.()&&C.isPluginAvailable?.('OndesStems')?C.registerPlugin('OndesStems'):null}catch{return null}})();
+// Le site n'embarque pas @capacitor/core : on utilise directement l'objet que l'application injecte dans la page
+// (Capacitor.Plugins.OndesStems, dont les méthodes passent par nativePromise). registerPlugin n'existe qu'avec @capacitor/core.
+const IN_APP=(()=>{try{return !!window.Capacitor?.isNativePlatform?.()}catch{return false}})();
+const NATIVE=(()=>{try{if(!IN_APP)return null;const C=window.Capacitor,P=C.Plugins?.OndesStems;
+  if(P&&typeof P.separate==='function'&&typeof P.prepare==='function')return P;
+  return typeof C.registerPlugin==='function'?C.registerPlugin('OndesStems'):null}catch{return null}})();
 export const isNative=!!NATIVE;
 const toB64=(L,R)=>{const n=L.length,v=new DataView(new ArrayBuffer(n*4));
   for(let i=0;i<n;i++){v.setInt16(4*i,Math.max(-32768,Math.min(32767,Math.round(L[i]*32768))),true);v.setInt16(4*i+2,Math.max(-32768,Math.min(32767,Math.round(R[i]*32768))),true)}
@@ -47,6 +52,8 @@ export function ready(onStatus,opts={}){
       .catch(e=>{loading=null;info.status='erreur : '+(e.message||e);throw e});
     return loading;
   }
+  // Dans l'application, jamais de repli sur la carte graphique de la page : c'est ce qui fermait l'app sur iPhone.
+  if(IN_APP)return Promise.reject(new Error('module natif de séparation introuvable dans l’application'));
   loading=(async()=>{
     const t0=performance.now();info.status='chargement';
     const ort=await import(ORT_BASE+'ort.webgpu.min.mjs');
