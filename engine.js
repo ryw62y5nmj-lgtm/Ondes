@@ -183,14 +183,17 @@ const SPEC={
 };
 export const BANDS_HZ=[250,2500];
 function autoTech(tech,cfg,c){
-  const Lo=c.Lo,bs=c.barSec,beat=bs/4,aOut=CONFIG.aOutBeats*beat,open=CONFIG.bOpenBeats*beat,fl=cfg.floorHz,sweepEnd=Lo*CONFIG.aSweepEnd,f2=x=>+x.toFixed(2);
+  const Lo=c.Lo,bs=c.barSec,beat=bs/4,aOut=CONFIG.aOutBeats*beat,open=CONFIG.bOpenBeats*beat,fl=cfg.floorHz,f2=x=>+x.toFixed(2);
+  // Filtres à la manière d'Apple (mesuré : brillance stable à ±2 dB pendant tout le mélange) : le sortant garde tout son spectre pendant 60 % du recouvrement,
+  // puis ses aigus descendent jusqu'à 1,5 kHz seulement ; l'entrant arrive par le haut à partir de 900 Hz (et non 5 kHz), sans ses basses jusqu'à la bascule.
+  const aStart=Lo*0.6,aFloor=Math.max(fl,1500),bTop=Math.min(cfg.hpfStartHz,900);
   const bass={type:'bass',start:f2(Lo-aOut),end:f2(Lo+open)};
   const aGain=[Pt(0,1),Pt(Lo-aOut,1),Pt(Lo,0,'cos')];
   const out=[],fx=[],extra={};
   const bassDown=()=>{
-    out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(sweepEnd,fl,'exp'),Pt(Lo,fl,'exp')]});
-    out.push({target:'B.gain',points:[Pt(0,0),Pt(Lo*CONFIG.bInRatio,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,cfg.hpfStartHz,'exp'),Pt(Lo-aOut,fl,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]});
-    fx.push({type:'lowpassOut',start:0,end:f2(Lo),floorHz:fl},{type:'highpassIn',start:0,end:f2(Lo)},bass);
+    out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(aStart,20000,'exp'),Pt(Lo-aOut,aFloor,'exp'),Pt(Lo,aFloor,'exp')]});
+    out.push({target:'B.gain',points:[Pt(0,0),Pt(Lo*CONFIG.bInRatio,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(0.4*Lo,fl,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]});
+    fx.push({type:'lowpassOut',start:f2(aStart),end:f2(Lo),floorHz:aFloor},{type:'highpassIn',start:0,end:f2(Lo)},bass);
     if(cfg.echo>0)out.push({target:'A.echoSend',points:[Pt(0,0),Pt(Lo*0.55,0),Pt(Lo,cfg.echo)]}),fx.push({type:'echo',start:f2(Lo*0.55),end:f2(c.T)});
   };
   switch(tech){
@@ -214,15 +217,15 @@ function autoTech(tech,cfg,c){
       fx.push({type:'eqHighIn',start:f2(0.1*Lo),end:f2(0.5*Lo)},{type:'eqHighOut',start:f2(0.15*Lo),end:f2(0.6*Lo)},{type:'eqMidIn',start:f2(0.25*Lo),end:f2(0.7*Lo)},{type:'eqMidOut',start:f2(0.35*Lo),end:f2(0.9*Lo)},bass);break}
     case 'filter-sweep':{
       const tsw=Math.max(beat,Math.round(0.3*Lo/beat)*beat),bassF={type:'bass',start:f2(0.3*Lo),end:f2(tsw+open)};
-      out.push({target:'A.gain',points:[Pt(0,1),Pt(0.7*Lo,1),Pt(Lo,0,'cos')]},{target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(0.3*Lo,250,'exp'),Pt(0.9*Lo,3000,'exp'),Pt(Lo,3000,'exp')]},
-        {target:'B.gain',points:[Pt(0,0),Pt(0.4*Lo,0),Pt(0.7*Lo,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,250,'exp'),Pt(tsw,250,'exp'),Pt(tsw+open,25,'exp')]},{target:'B.lpfHz',points:[Pt(0,800,'exp'),Pt(0.4*Lo,800,'exp'),Pt(0.9*Lo,20000,'exp'),Pt(Lo,20000,'exp')]});
+      out.push({target:'A.gain',points:[Pt(0,1),Pt(0.7*Lo,1),Pt(Lo,0,'cos')]},{target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(0.5*Lo,150,'exp'),Pt(0.9*Lo,1500,'exp'),Pt(Lo,1500,'exp')]},
+        {target:'B.gain',points:[Pt(0,0),Pt(0.4*Lo,0),Pt(0.7*Lo,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,250,'exp'),Pt(tsw,250,'exp'),Pt(tsw+open,25,'exp')]},{target:'B.lpfHz',points:[Pt(0,2500,'exp'),Pt(0.4*Lo,2500,'exp'),Pt(0.9*Lo,20000,'exp'),Pt(Lo,20000,'exp')]});
       fx.push({type:'highpassOut',start:0,end:f2(0.9*Lo)},{type:'lowpassIn',start:f2(0.4*Lo),end:f2(0.9*Lo)},bassF);break}
     case 'echo-out':{
       const tb=Math.round(Lo/2/beat)*beat;extra.bDelay=+tb.toFixed(4);
-      out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(sweepEnd,fl,'exp'),Pt(Lo,fl,'exp')]},
-        {target:'B.gain',points:[Pt(0,0),Pt(tb,0),Pt(tb+Lo*0.3,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,cfg.hpfStartHz,'exp'),Pt(tb,cfg.hpfStartHz,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]},
+      out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(aStart,20000,'exp'),Pt(Lo-aOut,aFloor,'exp'),Pt(Lo,aFloor,'exp')]},
+        {target:'B.gain',points:[Pt(0,0),Pt(tb,0),Pt(tb+Lo*0.3,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(tb,bTop,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]},
         {target:'A.echoSend',points:[Pt(0,0),Pt(Lo*0.55,0),Pt(Lo,0.6)]});
-      fx.push({type:'lowpassOut',start:0,end:f2(Lo),floorHz:fl},{type:'echo',start:f2(Lo*0.55),end:f2(c.T)},{type:'highpassIn',start:f2(tb),end:f2(Lo)},bass);break}
+      fx.push({type:'lowpassOut',start:f2(aStart),end:f2(Lo),floorHz:aFloor},{type:'echo',start:f2(Lo*0.55),end:f2(c.T)},{type:'highpassIn',start:f2(tb),end:f2(Lo)},bass);break}
     case 'cut':{
       extra.bDelay=+Lo.toFixed(4);extra.echoBeats=0.75;
       out.push({target:'A.gain',points:[Pt(0,1),Pt(Lo-0.012,1),Pt(Lo,0)]},{target:'B.gain',points:[Pt(0,0),Pt(Lo-0.001,0),Pt(Lo+0.006,1)]},
@@ -244,7 +247,7 @@ function autoTech(tech,cfg,c){
         fx.push({type:'highpassOut',start:f2(Lo-wh),end:f2(Lo)},{type:'eqMidOut',start:f2(m0),end:f2(m1)},{type:'eqMidIn',start:f2(m0),end:f2(m1)});
       }else if(tech==='filter-blend'){
         const w8=Math.min(Lo,8*beat),wb=Math.min(w8,Lo/2);
-        out.push({target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(Lo-w8,20000,'exp'),Pt(Lo,310,'exp')]},{target:'B.lpfHz',points:[Pt(0,800,'exp'),Pt(wb,16000,'exp'),Pt(Lo,16000,'exp')]});
+        out.push({target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(Lo-w8,20000,'exp'),Pt(Lo,310,'exp')]},{target:'B.lpfHz',points:[Pt(0,2500,'exp'),Pt(wb,16000,'exp'),Pt(Lo,16000,'exp')]});
         fx.push({type:'lowpassOut',start:f2(Lo-w8),end:f2(Lo),floorHz:310},{type:'lowpassIn',start:0,end:f2(wb)});
       }else if(tech==='highpass-release'){
         const wh=Math.min(Lo,6*beat);out.push({target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(Lo-wh,150,'exp'),Pt(Lo,1700,'exp')]});
@@ -297,6 +300,11 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const center=(cfg.sec[0]+cfg.sec[1])/2;
   const noveltyA=a.novelty||[],nvA=Math.max(1e-6,...noveltyA),noveltyB=b.novelty||[],nvB=Math.max(1e-6,...noveltyB);
   const barLA=a.perBar?.barLUFS||[],barLB=b.perBar?.barLUFS||[];
+  // Phrases calées sur la musique : le découpage en blocs de 8 mesures suit les débuts de sections détectés (couplet, refrain…),
+  // et non le premier temps du fichier (une intro de longueur irrégulière décalait toutes les fins de phrase visées).
+  const phaseOf=x=>{const ss=(x.sections||[]).slice(1);if(ss.length<2)return 0;const w=new Array(8).fill(0);for(const q of ss)w[((q.startBar%8)+8)%8]+=1+(q.boundaryStrength||0);let k0=0;for(let k=1;k<8;k++)if(w[k]>w[k0])k0=k;return w[k0]>=2?k0:0};
+  const phA=phaseOf(a),phB=phaseOf(b),PHA=x=>PHR(((x-phA)%8+8)%8),PHB=x=>PHR(((x-phB)%8+8)%8);
+  const secA=new Set((a.sections||[]).slice(1).map(q=>q.startBar)),secB=new Set((b.sections||[]).map(q=>q.startBar));
   const baseNs=CONFIG.barChoices.filter(n=>n*barA>=CONFIG.minTransitionSec-0.01).sort((x,y)=>{
     const dx=Math.max(0,cfg.sec[0]-x*barA,x*barA-cfg.sec[1]),dy=Math.max(0,cfg.sec[0]-y*barA,y*barA-cfg.sec[1]);
     return dx-dy||Math.abs(x*barA-center)-Math.abs(y*barA-center)||y-x});
@@ -340,7 +348,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
         if(sh&&t0-preSrc<Math.max(minStart,a.audible.start+1))continue; // la rampe du sortant doit commencer après la position de lecture
         const rampN=sh&&Math.abs(tm.rate*rA-1)<1e-4?0:ramp; // entrant déjà à son tempo : pas de retour à faire
         const LoReal=(t1-t0)/rA,bs=LoReal/N,T=LoReal+(sync?hold+rampN:(spec.tailBars||2))*bs; // durées dans le temps du clip (tempo commun)
-        const phrase=0.6*PHR(e+N)+0.4*PHR(e),endAlign=clamp(1-Math.abs(t1-Ea)/(3*barA));
+        const phrase=Math.min(1,0.6*PHA(e+N)+0.4*PHA(e)+(secA.has(e+N)?0.3:0)+(secA.has(e)?0.2:0)),endAlign=clamp(1-Math.abs(t1-Ea)/(3*barA));
         const sect=(noveltyA[e+N]||noveltyA[e]||0)/nvA,inFade=a.fadeOut&&t0>=a.fadeOut.start-0.5;
         const outroDistance=Ea-t1;
         const outroFit=outroDistance>=0&&outroDistance<=CONFIG.preferredOutroSec?1:
@@ -352,7 +360,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const tf=iB.db[f];if(tf<b.audible.start-0.1)continue;
           if(f>fFirst&&tf>introEnd+0.3)continue; // style DJ : on peut sauter l'intro, jamais le premier couplet ni le refrain
           if(tf+span+1.5>Eb)continue;
-          const sEntry=0.45*(f===0?0.9:f%8===0?0.75:0.55)+0.25*((noveltyB[f]||0)/nvB)+0.3*(1-clamp(f/32));
+          const sEntry=0.45*(f===fFirst?0.9:secB.has(f)?0.85:PHB(f)>=1?0.75:0.5)+0.25*((noveltyB[f]||0)/nvB)+0.3*(1-clamp(f/32));
           const relA=(barLA[e]??a.loudness.integratedLUFS)-a.loudness.integratedLUFS,relB=(barLB[f]??b.loudness.integratedLUFS)-b.loudness.integratedLUFS;
           const lvl=1-clamp(Math.abs(relA-relB)/8);
           const jitter=0.004*hash(seed+':'+tech+':'+e+':'+f+':'+N);
@@ -376,7 +384,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     if(sync&&c.mode!=='echo')effects.push({type:'tempoBack',start:+(c.Lo+hb).toFixed(2),end:+(c.Lo+hb+rb).toFixed(2)});
     const ex=[];
     const why={
-      'bass-down':'Le titre sortant perd ses aigus puis ses médiums (filtre passe-bas qui descend de 20 kHz à '+cfg.floorHz+' Hz) pendant que le suivant arrive par le haut (passe-haut qui s\'ouvre).',
+      'bass-down':'Le titre sortant garde tout son spectre pendant 60 % du mélange, puis perd ses aigus (filtre passe-bas de 20 kHz à 1,5 kHz) pendant que le suivant arrive par le haut (passe-haut qui s\'ouvre).',
       'blend-eq':'Blend à 3 bandes : les aigus du sortant sont retirés en premier, puis les médiums, pendant que ceux de l\'entrant montent dans le même ordre. Aucune bande n\'est augmentée : on soustrait, on ne booste pas.',
       'filter-sweep':'Le sortant est vidé de ses graves puis de sa matière par un filtre passe-haut qui monte ; l\'entrant arrive voilé (passe-bas qui s\'ouvre) une fois la basse du sortant partie.',
       'echo-out':'Sortie par écho et filtre : le sortant se referme dans un écho calé sur le tempo, l\'entrant démarre sur son propre premier temps sans étirement.',
