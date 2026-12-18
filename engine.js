@@ -684,8 +684,8 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
       if(opts.separate){
         try{const r2=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
           if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0)});
-            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; seule la voix suit le passage des voix, les instruments ne baissent qu\'à moitié, la batterie reste continue.'];return r2}
-          r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification.':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
+            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; seule la voix suit tout le passage des voix ; les instruments ne baissent qu\'à moitié dans les médiums ; graves, aigus et filtres restent ceux du mélange normal.'];return r2}
+          r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
         }catch(e){r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
       }
       return r}

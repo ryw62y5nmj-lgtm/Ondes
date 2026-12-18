@@ -135,25 +135,32 @@ export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null){
   const X=Math.round(0.15*sr),mix=new Float32Array(n);
   if(first>=0){const a0=Math.max(0,first-X),b1=Math.min(n,last+st+X);for(let i=0;i<n;i++){let m=0;if(i>=first&&i<=last+st)m=1;else if(i<first&&i>=a0)m=0.5-0.5*Math.cos(Math.PI*(i-a0)/Math.max(1,first-a0));else if(i>last+st&&i<b1)m=0.5+0.5*Math.cos(Math.PI*(i-last-st)/Math.max(1,b1-last-st));mix[i]=m}}
   const dry=[L,R];let ch=[L,R].map(x=>Float32Array.from(x));
-  // Pistes séparées (expérimental) : la voix suit la courbe des médiums (passage des voix), les autres instruments la moitié de cette baisse (en dB),
-  // la basse la courbe des graves, la batterie celle des aigus ; la somme remplace le découpage en 3 bandes.
-  if(stems&&first>=0){
-    const g=f=>f?i=>f(i,sr):()=>1,gV=g(gm),gB=g(gl),gD=g(gh);
-    ch=[0,1].map(c=>{const k=c?'R':'L',v=stems.vocals[k],dr=stems.drums[k],b=stems.bass[k],o=stems.other[k],y=new Float32Array(n);
-      for(let i=0;i<n;i++){const m=gV(i);y[i]=v[i]*m+o[i]*Math.sqrt(m)+b[i]*gB(i)+dr[i]*gD(i)}return y});
-  }
-  if(first>=0)for(const x of ch){
+  // Pistes séparées (expérimental) : seule la piste voix est utilisée. Le reste (instruments = original − voix) est exact par construction :
+  // instruments + voix redonnent l'original au bit près, donc graves, aigus, filtres et raccords restent ceux du mélange normal.
+  // Les 3 bandes s'appliquent aux deux parties ; seule différence : dans les médiums, la voix suit toute la courbe (passage des voix)
+  // et les instruments seulement la moitié de la baisse (en dB). L'ancienne version donnait la batterie à la courbe des aigus :
+  // le grave du kick échappait à l'échange des basses et le contrôle « deux basses simultanées » refusait le rendu.
+  const useStems=!!(stems&&stems.vocals&&bands&&first>=0);
+  let voc=null;
+  if(useStems)voc=[0,1].map(c=>{const v=stems.vocals[c?'R':'L'],y=new Float32Array(n);for(let i=0;i<n;i++)y[i]=v[i];return y});
+  const parts=useStems?[ch,voc]:[ch];
+  if(useStems)for(let c=0;c<2;c++){const x=ch[c],v=voc[c];for(let i=0;i<n;i++)x[i]-=v[i]}   // ch devient « instruments »
+  if(first>=0)for(const P of parts)for(const x of P){
     if(fHp)svf(x,x,'highpass',i=>fHp(i,sr),sr);
     if(fLp)svf(x,x,'lowpass',i=>fLp(i,sr),sr);
   }
   let pre=null;
-  if(wantPre){pre=ch.map((x,c)=>{const o=new Float32Array(n),d=dry[c];for(let i=0;i<n;i++)o[i]=d[i]+(x[i]-d[i])*mix[i];return o})}
-  if(bands&&first>=0&&!stems){
+  if(wantPre){pre=[0,1].map(c=>{const o=new Float32Array(n),d=dry[c],x=ch[c],v=voc?voc[c]:null;for(let i=0;i<n;i++){const y=v?x[i]+v[i]:x[i];o[i]=d[i]+(y-d[i])*mix[i]}return o})}
+  if(bands&&first>=0){
     const [F1,F2]=bandsHz||[250,2500],k=()=>F1,k2=()=>F2;
-    for(const x of ch){
-      const lo=svf(x,new Float32Array(n),'lowpass',k,sr),hi1=svf(x,new Float32Array(n),'highpass',k,sr),mid=svf(hi1,new Float32Array(n),'lowpass',k2,sr),hi=svf(x,new Float32Array(n),'highpass',k2,sr);
-      for(let i=0;i<n;i++)x[i]=lo[i]*(gl?gl(i,sr):1)+mid[i]*(gm?gm(i,sr):1)+hi[i]*(gh?gh(i,sr):1);
-    }
+    parts.forEach((P,pi)=>{
+      const mid=pi===0&&useStems?(gm?i=>Math.sqrt(gm(i,sr)):null):(gm?i=>gm(i,sr):null);
+      for(const x of P){
+        const lo=svf(x,new Float32Array(n),'lowpass',k,sr),hi1=svf(x,new Float32Array(n),'highpass',k,sr),md=svf(hi1,new Float32Array(n),'lowpass',k2,sr),hi=svf(x,new Float32Array(n),'highpass',k2,sr);
+        for(let i=0;i<n;i++)x[i]=lo[i]*(gl?gl(i,sr):1)+md[i]*(mid?mid(i):1)+hi[i]*(gh?gh(i,sr):1);
+      }
+    });
+    if(useStems)for(let c=0;c<2;c++){const x=ch[c],v=voc[c];for(let i=0;i<n;i++)x[i]+=v[i]}
   }
   for(let c=0;c<2;c++){const x=ch[c],d=dry[c];for(let i=0;i<n;i++){const m=mix[i];x[i]=(d[i]+(x[i]-d[i])*m)*(gc?gc(i,sr):1)*gain}}
   return {L:ch[0],R:ch[1],pre};
