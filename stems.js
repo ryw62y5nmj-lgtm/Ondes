@@ -25,7 +25,9 @@ const fromB64=b=>{const s=atob(b),n=s.length>>2,L=new Float32Array(n),R=new Floa
   for(let i=0;i<n;i++){const o=4*i,l=(s.charCodeAt(o)|(s.charCodeAt(o+1)<<8))<<16>>16,r=(s.charCodeAt(o+2)|(s.charCodeAt(o+3)<<8))<<16>>16;L[i]=l/32768;R[i]=r/32768}
   return [L,R]};
 let nativeStatus=null;
-if(NATIVE)NATIVE.addListener('progress',e=>nativeStatus?.(e.phase==='download'?'Téléchargement du modèle IA : '+Math.round(100*e.value)+' %':'Séparation IA : '+Math.min(100,Math.round(100*e.value))+' %'));
+const memTxt=e=>e&&e.memMB>=0?' · mémoire libre '+e.memMB+' Mo':'';
+if(NATIVE)NATIVE.addListener('progress',e=>nativeStatus?.(e.phase==='download'?'Téléchargement du modèle IA : '+Math.round(100*e.value)+' %'+memTxt(e)
+  :'Séparation IA : '+(e.segments?'tranche '+e.segment+'/'+e.segments+' · ':'')+Math.min(100,Math.round(100*e.value))+' %'+memTxt(e)));
 
 // Une seule copie du modèle en mémoire : le téléchargement remplit directement un tableau de la bonne taille (Safari sur iPhone ferme la page
 // au-delà d'environ 1 Go ; l'ancienne version gardait jusqu'à 3 copies de 172 Mo). La mise en cache se fait ensuite, par un second
@@ -48,7 +50,7 @@ export function ready(onStatus,opts={}){
   if(loading)return loading;
   if(NATIVE){
     loading=(async()=>{const t0=performance.now();info.status='chargement';nativeStatus=onStatus;onStatus?.('Préparation du modèle IA dans l’application…');
-      const r=await NATIVE.prepare();info.backend='application, '+r.backend;info.loadMs=Math.round(performance.now()-t0);info.status='prêt';info.native=true;proc='native';return proc})()
+      const r=await NATIVE.prepare();info.backend='application, '+r.backend+(r.memMB>=0?' · mémoire libre '+r.memMB+' Mo':'');info.loadMs=Math.round(performance.now()-t0);info.status='prêt';info.native=true;proc='native';return proc})()
       .catch(e=>{loading=null;info.status='erreur : '+(e.message||e);throw e});
     return loading;
   }

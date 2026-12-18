@@ -205,7 +205,8 @@ const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
 let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js'));
 const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
-const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t};
+// chaque étape est aussi notée : si l'app ou la page se ferme, on sait à quelle étape au relancement
+const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t;if(ls('stemsBusy')==='1')ls('stemsLast',new Date().toLocaleTimeString('fr-FR')+' · '+t)};
 const STEM_BUDGET_MS=window.Capacitor?.isNativePlatform?.()?150000:90000;  // dans l'application, le calcul natif ne bloque pas la page
 const stemSep=async(L,R,sr)=>{const m=await loadStems(),t0=performance.now();ls('stemsBusy','1');const r=await Promise.race([m.separate(L,R,sr,stemMsg),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]).catch(e=>{ls('stemsBusy','0');throw e});ls('stemsBusy','0');stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s · '+(m.info.backend||''));return r};
 async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
@@ -286,7 +287,7 @@ function bindAccount(){
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
   // si un chargement ou une séparation a fait fermer la page (mémoire), l'option est coupée automatiquement au rechargement
-  if(ls('stemsBusy')==='1'){ls('stemsBusy','0');ls('stemsExp','0');setTimeout(()=>stemMsg('Désactivée automatiquement : au dernier essai, Safari a fermé la page pendant la séparation IA (mémoire insuffisante).'),0)}
+  if(ls('stemsBusy')==='1'){ls('stemsBusy','0');ls('stemsExp','0');const last=ls('stemsLast')||'';const who=window.Capacitor?.isNativePlatform?.()?'l’application s’est fermée':'Safari a fermé la page';setTimeout(()=>stemMsg('Désactivée automatiquement : au dernier essai, '+who+' pendant la séparation IA. Dernière étape notée : '+(last||'aucune')+'.'),0)}
   $('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;
   if(ls('stemsExp')==='1')loadStems().then(m=>{ls('stemsBusy','1');return m.ready(stemMsg)}).then(()=>ls('stemsBusy','0')).then(()=>stemMsg('Modèle prêt. Les transitions utilisent la séparation IA.')).catch(e=>{ls('stemsBusy','0');stemMsg('Modèle indisponible : '+String(e&&e.message||e).slice(0,160))});
   $('viewAsClient').onclick=()=>{ls('asClient',ls('asClient')==='1'?'0':'1');applyView();if(ls('asClient')==='1')window.scrollTo({top:0,behavior:'smooth'})};
