@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
+<title>Ondes</title>
+<meta name="theme-color" content="#151922">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="assets/icone-180.png">
+<link rel="icon" type="image/png" href="assets/icone-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ondes">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<header class="topbar">
+<div class="brand"><div class="brand-lockup"><img class="canva-wordmark" src="assets/ondes-transparent.png" alt="Ondes" width="1014" height="507"></div></div>
+<input id="files" type="file" multiple hidden accept="audio/*,.flac,.wav,.mp3,.m4a,.aac">
+</header>
+
+<section class="player" aria-label="Lecteur AutoMix">
+<div class="row deck-heading"><div><span class="status-dot"></span><span id="state" class="eyebrow" role="status">Prêt à mixer</span></div><span id="source" class="chip">Moteur local</span></div>
+<div class="mixcols">
+<div id="deckA" class="deck deck-left">
+<div class="deck-label">En lecture <span class="deck-letter">A</span></div>
+<div class="platter-holder"><div class="platter"><span class="platter-face"><span class="groove"></span><span class="groove"></span><span class="groove"></span><span class="groove"></span><span class="disc-center"><span></span></span></span><i class="index-mark"></i></div></div>
+<b id="outName">—</b><span id="outTempo" class="number">—</span><div class="meter"><div id="gainA"></div></div>
+</div>
+<div id="deckB" class="deck deck-right">
+<div class="deck-label">À suivre <span class="deck-letter">B</span></div>
+<div class="platter-holder"><div class="platter"><span class="platter-face"><span class="groove"></span><span class="groove"></span><span class="groove"></span><span class="groove"></span><span class="disc-center"><span></span></span></span><i class="index-mark"></i></div></div>
+<b id="inName">Fin de file</b><span id="inTempo" class="number">—</span><div class="meter"><div id="gainB"></div></div>
+</div>
+</div>
+<div class="current-title"><h1 id="current">Ondes</h1><span id="trackMeta" class="muted">Bibliothèque vide</span></div>
+<div class="wave-well">
+<div class="wave-row"><span class="wave-side">A</span><canvas id="wave" aria-label="Forme d'onde du titre sortant"></canvas></div>
+<div class="wave-row second"><span class="wave-side">B</span><canvas id="waveB" aria-label="Forme d'onde du titre entrant"></canvas></div>
+<input id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Position de lecture">
+<div class="row time"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+</div>
+<div class="controls">
+<button id="prev" class="round skip" type="button" aria-label="Titre précédent">❮❮</button>
+<button id="play" class="primary play" type="button">▶ Lecture</button>
+<button id="next" class="round skip" type="button" aria-label="Titre suivant">❯❯</button>
+<button id="tryMix" class="preview-btn" type="button">Écouter la transition</button>
+</div>
+<p id="status" class="notice" role="status">Ajoute au moins deux titres pour tester AutoMix.</p>
+</section>
+
+<div class="workspace-grid">
+<section class="mixpanel" aria-label="Transition suivante">
+<div class="row section-heading"><h2>Transition</h2><label class="switch"><input id="mixEnabled" type="checkbox" checked><span class="switch-track"></span>AutoMix</label></div>
+<div class="mix-context">
+<select id="intensity" class="chip-select" aria-label="Intensité des transitions"><option value="auto" selected>Intensité automatique</option><option value="discret">Intensité discrète</option><option value="equilibre">Intensité équilibrée</option><option value="dj">Intensité DJ</option><option value="long">Intensité longue</option></select>
+<label for="playOrder">Ordre de lecture</label>
+<select id="playOrder"><option value="sequence">Dans l’ordre</option><option value="shuffle">Aléatoire</option><option value="smart" selected>Intelligent AutoMix</option></select>
+<label class="switch repeat-setting"><input id="repeatPlaylist" type="checkbox" checked><span class="switch-track"></span>Répéter la playlist</label>
+<span id="cycleStatus" class="muted" role="status"></span>
+</div>
+<div class="strategy-grid" aria-label="Caractéristiques de la transition">
+<div class="strategy-tile strategy-main"><span>Technique</span><strong id="strategyName">—</strong></div>
+<div class="strategy-tile"><span>Zone de mix</span><strong id="overlapDuration">—</strong></div>
+<div class="strategy-tile"><span>Boucle</span><strong id="loopCount">—</strong></div>
+</div>
+<div class="graph-well">
+<div class="row graph-top"><span id="mixReason" class="muted">Aucun titre restant</span></div>
+<canvas id="mixGraph"></canvas>
+<progress id="mixProgress" max="1" value="0"></progress>
+<div class="graph-key"><span class="cyan">● Sortant</span><span id="graphLabel" class="graph-label">Gains du plan</span><span class="violet">● Entrant</span></div>
+<div class="mix-timeline"><span id="transitionClock" class="time">—</span><span id="transitionPhase" class="muted">En attente du plan</span></div>
+<div id="effectsList" class="effects-list"><span class="fx-empty">Effets calculés avec le plan</span></div>
+</div>
+<p id="tempoRoute" class="tempo-route">Importe deux titres pour afficher le tempo commun</p>
+<div id="planDetail" class="plan-detail"></div>
+<p id="stemStatus" class="stem-status">Séparation IA non disponible</p>
+<label class="pair-label" for="pairPick">Titre suivant</label>
+<select id="pairPick"><option value="">Choisir le titre suivant</option></select>
+<label class="pair-label" for="technique">Technique de transition</label>
+<select id="technique"><option value="">Automatique (choisie selon la paire)</option></select>
+<label class="pair-label" for="entryMode">Entrée du titre suivant</label>
+<select id="entryMode"><option value="debut" selected>Depuis son début (rien n’est sauté)</option><option value="dj">Sauter l’intro (style DJ)</option></select>
+<label class="pair-label" for="pairIntensity">Intensité pour cette paire</label>
+<select id="pairIntensity"><option value="">Comme le réglage global</option><option value="auto">Automatique</option><option value="discret">Discret</option><option value="equilibre">Équilibré</option><option value="dj">DJ</option><option value="long">Long</option></select>
+<button id="exportClip" class="preview-btn export-btn" type="button" disabled>Exporter le clip de transition</button>
+</section>
+
+<section class="library" aria-label="Bibliothèque musicale">
+<div class="row section-heading"><div><h2>Ta bibliothèque</h2><span id="count" class="muted">0 titres</span></div><button id="reset" class="reset" type="button">Repartir du début</button></div>
+<div class="library-import"><button id="import" class="primary import" type="button">＋ Ajouter des titres</button></div>
+<div id="emptyLibrary" class="empty-library"><p>Ta bibliothèque est vide.</p><p class="muted">Ajoute au moins deux fichiers audio depuis ton appareil pour tester une transition. Aucun morceau n’est hébergé sur le site.</p></div>
+<ul id="queue"></ul>
+</section>
+</div>
+
+<section id="learnPanel" class="cloud-panel learn-panel" aria-label="Apprentissage adaptatif">
+<h2>Apprentissage AutoMix</h2>
+<p class="learn-intro">Ondes apprend de ses mesures et de tes avis, et du modèle commun nourri par tous les utilisateurs. Les contraintes audio restent prioritaires.</p>
+<label class="learn-toggle"><input id="learnEnabled" type="checkbox" checked> Activer l’apprentissage</label>
+<p id="learnStatus" class="learn-status" role="status">0 observations locales · 0 avis · Aucune transition terminée</p>
+<div class="learn-actions"><button id="learnUp" type="button" disabled>Transition réussie 👍</button><button id="learnDown" type="button" disabled>Transition à améliorer 👎</button></div>
+</section>
+
+<details id="accountPanel" class="cloud-panel">
+<summary>Compte Ondes</summary>
+<p id="accountStatus" class="muted cloud-status" role="status">Connexion…</p>
+<div class="learn-actions"><a id="manageSub" class="btn-link" href="https://www.paypal.com/myaccount/autopay/" target="_blank" rel="noopener">Gérer mon abonnement PayPal</a><button id="logout" type="button">Se déconnecter</button></div>
+</details>
+
+<details id="adminPanel" class="cloud-panel" hidden>
+<summary>Administration</summary>
+<div class="learn-actions"><button id="adminRefresh" type="button">Actualiser</button></div>
+<p id="adminStatus" class="muted cloud-status" role="status"></p>
+<div class="scroll"><table class="admin-table"><thead><tr><th>Compte</th><th>Inscrit le</th><th>Essai jusqu’au</th><th>Premium jusqu’au</th><th>Avis</th><th></th></tr></thead><tbody id="adminUsers"></tbody></table></div>
+<h3 class="admin-sub">Derniers paiements PayPal</h3>
+<div class="scroll"><table class="admin-table"><thead><tr><th>Date</th><th>Type</th><th>Statut</th><th>Montant</th><th>Payeur</th><th>Suite donnée</th></tr></thead><tbody id="adminPayments"></tbody></table></div>
+</details>
+
+<footer class="foot">
+<p>Aucun titre n’est préinstallé. L’analyse et le mix de tes imports sont calculés sur ton appareil. Les courbes montrent les enveloppes de gain du plan ou, si elles ne sont pas disponibles, les gains nominaux estimés.</p>
+<nav aria-label="Documentation"><a href="guide.html">Guide et limites techniques</a><a href="confidentialite.html">Confidentialité</a><a href="conditions.html">Conditions d’utilisation</a></nav>
+</footer>
+</main>
+
+<div id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+<div class="gate-card">
+<img class="gate-logo" src="assets/ondes-transparent.png" alt="Ondes" width="1014" height="507">
+<h2 id="gateTitle">Connexion</h2>
+<p id="gateText" class="muted">Crée un compte pour profiter de 7 jours d’essai gratuit, puis de l’accès complet pour 9,99 € par mois.</p>
+<form id="authForm" class="gate-form" novalidate>
+<label>Adresse e-mail<input id="authEmail" type="email" autocomplete="email" inputmode="email" required></label>
+<label id="authPwLabel">Mot de passe<input id="authPw" type="password" autocomplete="current-password" minlength="8" required></label>
+<div class="gate-actions"><button id="authLogin" class="primary" type="submit">Se connecter</button><button id="authSignup" type="button">Créer un compte</button></div>
+<button id="authForgot" class="link-btn" type="button">Mot de passe oublié ?</button>
+</form>
+<form id="newPwForm" class="gate-form" hidden novalidate>
+<label>Nouveau mot de passe<input id="newPw" type="password" autocomplete="new-password" minlength="8" required></label>
+<div class="gate-actions"><button class="primary" type="submit">Enregistrer</button></div>
+</form>
+<div id="payBox" class="gate-form" hidden>
+<a id="payLink" class="primary pay-btn" href="#" target="_blank" rel="noopener">S’abonner avec PayPal · 9,99 € par mois</a>
+<div class="gate-actions"><button id="payCheck" type="button">J’ai payé, vérifier</button><button id="gateLogout" type="button">Se déconnecter</button></div>
+</div>
+<p id="gateMsg" class="gate-msg" role="status"></p>
+</div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

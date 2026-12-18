@@ -1,0 +1,13 @@
+/* Réglages du site Ondes. La clé Supabase ci-dessous est publique par nature (clé « publishable ») :
+   les règles d'accès de la base (RLS) protègent les données. */
+export const SITE = {
+  supabaseUrl: 'https://nxujafnzmphabstohmab.supabase.co',
+  supabaseKey: 'sb_publishable_48zeKJpozgIUFKzVxKB20A_U5XHsjiU',
+  // Compte PayPal de réception : laisse vide, il est lu auprès de la fonction de paiement (secret PAYPAL_RECEIVER
+  // saisi dans Supabase). Le remplir ici n'est utile que pour forcer une autre valeur.
+  paypalMerchantId: '',
+  ipnUrl: 'https://nxujafnzmphabstohmab.supabase.co/functions/v1/paypal-ipn',
+  price: 9.99,
+  priceLabel: '9,99 € par mois',
+  trialDays: 7
+};
