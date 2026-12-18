@@ -298,3 +298,9 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .admin-table button{min-height:34px;padding:5px 9px;font-size:.78rem;margin:2px}
 .admin-sub{font-size:.95rem;margin:18px 0 0}
 .scroll{overflow-x:auto}
+
+/* paiement : consentement avant l'ouverture de PayPal */
+.pay-info{font-size:.85rem;margin:0 0 .6rem}
+.consent{display:flex;gap:.55rem;align-items:flex-start;font-size:.85rem;line-height:1.35;margin:0 0 .8rem;text-align:left}
+.consent input{margin-top:.2rem;flex:none;width:1.1rem;height:1.1rem}
+.pay-btn[aria-disabled="true"]{opacity:.45;pointer-events:none}

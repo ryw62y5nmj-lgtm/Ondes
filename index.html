@@ -121,7 +121,7 @@
 <div class="gate-card">
 <img class="gate-logo" src="assets/ondes-transparent.png" alt="Ondes" width="1014" height="507">
 <h2 id="gateTitle">Connexion</h2>
-<p id="gateText" class="muted">Crée un compte pour profiter de 7 jours d’essai gratuit, puis de l’accès complet pour 9,99 € par mois.</p>
+<p id="gateText" class="muted">Crée un compte pour profiter de 3 jours d’essai gratuit, puis de l’accès complet pour 9,99 € par mois.</p>
 <form id="authForm" class="gate-form" novalidate>
 <label>Adresse e-mail<input id="authEmail" type="email" autocomplete="email" inputmode="email" required></label>
 <label id="authPwLabel">Mot de passe<input id="authPw" type="password" autocomplete="current-password" minlength="8" required></label>
@@ -133,7 +133,9 @@
 <div class="gate-actions"><button class="primary" type="submit">Enregistrer</button></div>
 </form>
 <div id="payBox" class="gate-form" hidden>
-<a id="payLink" class="primary pay-btn" href="#" target="_blank" rel="noopener">S’abonner avec PayPal · 9,99 € par mois</a>
+<p class="muted pay-info">Abonnement mensuel à 9,99 €, renouvelé automatiquement chaque mois. Tu peux arrêter le renouvellement à tout moment dans ton compte PayPal (rubrique des paiements automatiques) : aucun nouveau prélèvement, et l’accès reste ouvert jusqu’à la fin du mois déjà payé.</p>
+<label class="consent"><input id="payConsent" type="checkbox"> Je demande l’accès immédiat à Ondes dès mon paiement. J’ai compris que, si je me rétracte dans les 14 jours, la part de l’abonnement déjà utilisée reste due.</label>
+<a id="payLink" class="primary pay-btn" href="#" target="_blank" rel="noopener" aria-disabled="true">S’abonner avec PayPal · 9,99 € par mois</a>
 <div class="gate-actions"><button id="payCheck" type="button">J’ai payé, vérifier</button><button id="gateLogout" type="button">Se déconnecter</button></div>
 </div>
 <p id="gateMsg" class="gate-msg" role="status"></p>

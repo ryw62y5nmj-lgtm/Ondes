@@ -27,6 +27,7 @@ export async function signIn(email, password) { fail(await sb.auth.signInWithPas
 export async function signOut() { await sb.auth.signOut(); }
 export async function resetPassword(email) { fail(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })); }
 export async function setPassword(password) { fail(await sb.auth.updateUser({ password })); }
+export async function requestImmediateStart() { return fail(await sb.rpc('request_immediate_start')); }
 export async function myAccess() { return fail(await sb.rpc('my_access')) || null; }
 
 /* Apprentissage partagé : chaque mesure ou avis est envoyé une fois (même identifiant = ignoré). */

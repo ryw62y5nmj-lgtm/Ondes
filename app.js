@@ -179,9 +179,13 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
   if(mode==='login'){$('gateTitle').textContent='Connexion';$('gateText').textContent='Crée un compte pour profiter de '+SITE.trialDays+' jours d’essai gratuit, puis de l’accès complet pour '+SITE.priceLabel+'.'}
   if(mode==='newpw'){$('gateTitle').textContent='Nouveau mot de passe';$('gateText').textContent='Choisis ton nouveau mot de passe (8 caractères minimum).'}
   if(mode==='pay'){
-    $('gateTitle').textContent='Ton essai est terminé';$('gateText').textContent='Continue avec l’accès complet à Ondes pour '+SITE.priceLabel+', résiliable à tout moment depuis PayPal.';
-    const u=A&&A.paypalUrl(ACC.user?.id),a=$('payLink');
-    if(u){a.href=u;a.removeAttribute('aria-disabled')}else{a.href='#';a.setAttribute('aria-disabled','true');gateMsg('Le paiement n’est pas encore ouvert. Réessaie un peu plus tard.')}
+    $('gateTitle').textContent='Ton essai est terminé';$('gateText').textContent='Continue avec l’accès complet à Ondes pour '+SITE.priceLabel+'.';
+    const u=A&&A.paypalUrl(ACC.user?.id),a=$('payLink'),c=$('payConsent');
+    // le lien PayPal ne s'ouvre qu'après la demande d'accès immédiat (case cochée, enregistrée avec sa date dans le compte)
+    const lock=()=>{a.href='#';a.setAttribute('aria-disabled','true')};lock();
+    if(!u){c.disabled=true;gateMsg('Le paiement n’est pas encore ouvert. Réessaie un peu plus tard.')}
+    else{c.disabled=false;c.checked=false;c.onchange=async()=>{lock();if(!c.checked)return;
+      try{await A.requestImmediateStart();a.href=u;a.removeAttribute('aria-disabled');gateMsg('')}catch(e){c.checked=false;gateMsg('Impossible d’enregistrer ta demande : '+A.frError(e),true)}}}
   }
 }
 function renderAccount(){
@@ -190,7 +194,7 @@ function renderAccount(){
   let t='Non connecté';
   if(u&&a){
     const now=Date.now(),trial=a.trial_ends_at&&new Date(a.trial_ends_at).getTime()>now,prem=a.premium_until&&new Date(a.premium_until).getTime()>now;
-    t='Connecté : '+(a.email||u.email||'')+' · '+(a.is_admin?'administrateur, accès complet':prem?'accès complet jusqu’au '+fmtDate(a.premium_until)+(a.subscribed?' · abonnement PayPal actif':''):trial?'essai gratuit jusqu’au '+fmtDate(a.trial_ends_at):'essai terminé');
+    t='Connecté : '+(a.email||u.email||'')+' · '+(a.is_admin?'administrateur, accès complet':prem?'accès complet jusqu’au '+fmtDate(a.premium_until)+(a.subscribed?' · abonnement renouvelé automatiquement chaque mois (arrêt possible à tout moment dans PayPal, rubrique des paiements automatiques)':' · renouvellement arrêté, aucun nouveau prélèvement'):trial?'essai gratuit jusqu’au '+fmtDate(a.trial_ends_at):'essai terminé');
     t+=' · modèle commun : '+(ACC.model.length?ACC.model.length+' réglage'+(ACC.model.length>1?'s':'')+' appris':'pas encore de données');
   }
   $('accountStatus').textContent=t;

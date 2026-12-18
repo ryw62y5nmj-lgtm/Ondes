@@ -9,5 +9,5 @@ export const SITE = {
   ipnUrl: 'https://nxujafnzmphabstohmab.supabase.co/functions/v1/paypal-ipn',
   price: 9.99,
   priceLabel: '9,99 € par mois',
-  trialDays: 7
+  trialDays: 3
 };
