@@ -142,7 +142,7 @@ const ctxText=k=>k.split('|').map(x=>CTX_TXT[x]||x).join(', ');
 function learnBias(ctx){
   if(!learn.enabled||!ctx)return null;
   const bias={},add=(t,v)=>{bias[t]=(bias[t]||0)+v};
-  for(const f of learn.fb)add(f.tech,(f.ctx===ctx?1:0.25)*(f.v>0?1:-1.5));
+  for(const f of learn.fb)add(f.tech,(f.ctx===ctx?1:0.25)*(f.v>0?1:-1.5)*(f.kind==='auto'?0.5:1)); // avis automatiques : moitié du poids
   const by={};for(const o of learn.obs)if(o.ctx===ctx)(by[o.tech]=by[o.tech]||[]).push(o.passed?1:0);
   for(const [t,a] of Object.entries(by))if(a.length>=3)add(t,2*(a.reduce((x,y)=>x+y,0)/a.length-0.5));
   // modèle commun (tous les comptes, une voix par compte) : pèse pleinement à partir de 3 comptes
@@ -156,9 +156,20 @@ function recordAttempts(i,j,log){
 }
 function renderLearn(){
   $('learnEnabled').checked=learn.enabled;
-  const can=learn.enabled&&lastDone&&!lastDone.voted;$('learnUp').disabled=$('learnDown').disabled=!can;
   const n=learn.obs.length,f=learn.fb.length;
   $('learnStatus').textContent=n+' observation'+(n!==1?'s':'')+' locale'+(n!==1?'s':'')+' · '+f+' avis · '+(lastDone?(lastDone.voted?'Avis enregistré pour « '+techLabel(lastDone.tech)+' » ('+ctxText(lastDone.ctx)+')':'Dernière transition : '+techLabel(lastDone.tech)+' ('+lastDone.a+' → '+lastDone.b+')'):'Aucune transition terminée');
+}
+// Apprentissage automatique, sans demander d'avis : une transition écoutée jusqu'au bout sans toucher à rien pendant 30 s compte comme réussie ;
+// passer au titre suivant, revenir ou se déplacer pendant le mélange ou dans les 20 s qui suivent compte comme ratée.
+function autoFeedback(ctx,tech,pair,v){
+  if(!learn.enabled||!ctx||!tech)return;
+  learn.fb.push({id:uuid(),kind:'auto',ctx,tech,v,t:Date.now(),pair});learn.fb=learn.fb.slice(-300);saveLearn();renderLearn();previewMemo.clear();queueFlush();
+}
+let autoTimer=null;
+function userInterrupted(){
+  const sc=P.sched;
+  if(sc&&sc.kind==='mix'&&sc.plan&&inMixSafe()){autoFeedback(ctxOf(S.cur,sc.j),sc.plan.technique,(S.tracks[S.cur].hash||'?')+':'+(S.tracks[sc.j].hash||'?'),-1);return}
+  if(lastDone&&!lastDone.voted&&Date.now()-lastDone.at<20000){lastDone.voted=true;clearTimeout(autoTimer);autoFeedback(lastDone.ctx,lastDone.tech,lastDone.pair,-1)}
 }
 function vote(v){
   if(!lastDone||lastDone.voted||!learn.enabled)return;
@@ -192,7 +203,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
-  document.body.classList.toggle('vue-client',!adm||asClient);$('clientPreview').hidden=!(adm&&asClient);
+  document.body.classList.toggle('vue-client',!adm||asClient);$('adminPanel').hidden=!adm||asClient;$('clientPreview').hidden=!(adm&&asClient);
   $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';if(typeof renderAll==='function')try{renderAll()}catch{}}
 function renderAccount(){
   const a=ACC.access,u=ACC.user;
@@ -389,7 +400,8 @@ function handoff(){
   const sc=P.sched;if(!sc)return;
   const old=P.srcA;P.gen++;
   if(sc.kind==='mix'&&sc.plan){S.recentTechniques.push(sc.plan.technique);S.recentTechniques=S.recentTechniques.slice(-4);
-    lastDone={ctx:ctxOf(S.cur,sc.j),tech:sc.plan.technique,a:S.tracks[S.cur].name,b:S.tracks[sc.j].name,pair:(S.tracks[S.cur].hash||'?')+':'+(S.tracks[sc.j].hash||'?'),voted:false};renderLearn()} // anti-répétition : seules les transitions jouées comptent
+    lastDone={ctx:ctxOf(S.cur,sc.j),tech:sc.plan.technique,a:S.tracks[S.cur].name,b:S.tracks[sc.j].name,pair:(S.tracks[S.cur].hash||'?')+':'+(S.tracks[sc.j].hash||'?'),voted:false,at:Date.now()};renderLearn();
+    {const d=lastDone;clearTimeout(autoTimer);autoTimer=setTimeout(()=>{if(lastDone===d&&!d.voted&&S.playing){d.voted=true;autoFeedback(d.ctx,d.tech,d.pair,1)}},30000)}} // anti-répétition : seules les transitions jouées comptent
   S.history.push(S.cur);if(S.history.length>50)S.history.shift();
   markPlayed(sc.j);
   P.srcA=sc.srcB;P.gainA=sc.gB;P.baseGain=sc.gB.gain.value;P.startedAt=sc.tSwap;P.startPos=sc.resume;S.cur=sc.j;
@@ -412,12 +424,14 @@ async function togglePlay(){
 }
 function inMix(){const sc=P.sched;return !!(ctx&&sc&&sc.kind==='mix'&&ctx.currentTime>=(sc.tStart??sc.tClip)&&ctx.currentTime<sc.tSwap)}
 function seekTo(sec){
+  userInterrupted();
   if(S.cur<0||!P.srcA||S.loading)return;
   if(inMix()){status('Transition en cours : déplacement impossible avant la fin.');return}
   startTrack(S.cur,sec,{keepNext:true});
 }
-function nextTrack(){if(S.cur<0){togglePlay();return}const j=S.nextIdx>=0?S.nextIdx:chooseNext();if(j<0){status('Pas de titre suivant.');return}S.history.push(S.cur);S.override=null;startTrack(j,0)}
+function nextTrack(){userInterrupted();if(S.cur<0){togglePlay();return}const j=S.nextIdx>=0?S.nextIdx:chooseNext();if(j<0){status('Pas de titre suivant.');return}S.history.push(S.cur);S.override=null;startTrack(j,0)}
 function prevTrack(){
+  userInterrupted();
   if(S.cur<0)return;
   if(curPos()>3||!S.history.length){startTrack(S.cur,0,{keepNext:true});return}
   S.override=null;startTrack(S.history.pop(),0);
@@ -726,7 +740,7 @@ async function exportClip(){
 const fileIn=$('files');
 $('import').onclick=()=>fileIn.click();
 $('learnEnabled').addEventListener('change',()=>{learn.enabled=$('learnEnabled').checked;saveLearn();previewMemo.clear();renderLearn();rePrep()});
-$('learnUp').onclick=()=>vote(1);$('learnDown').onclick=()=>vote(-1);
+
 fileIn.onchange=()=>{if(fileIn.files.length)addFiles([...fileIn.files]);fileIn.value=''};
 document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer?.files?.length)addFiles(e.dataTransfer.files)});

@@ -32,9 +32,9 @@ export async function myAccess() { return fail(await sb.rpc('my_access')) || nul
 
 /* Apprentissage partagé : chaque mesure ou avis est envoyé une fois (même identifiant = ignoré). */
 export async function pushLearning(events) {
-  const rows = events.filter((e) => e && UUID.test(String(e.id)) && (e.kind === 'mesure' || e.kind === 'avis')).map((e) => ({
+  const rows = events.filter((e) => e && UUID.test(String(e.id)) && (e.kind === 'mesure' || e.kind === 'avis' || e.kind === 'auto')).map((e) => ({
     id: e.id, kind: e.kind, ctx: String(e.ctx || '').slice(0, 40), tech: String(e.tech || '').slice(0, 40),
-    passed: e.kind === 'mesure' ? !!e.passed : null, v: e.kind === 'avis' ? (e.v > 0 ? 1 : -1) : null, pair: String(e.pair || '').slice(0, 140),
+    passed: e.kind === 'mesure' ? !!e.passed : null, v: e.kind === 'avis' || e.kind === 'auto' ? (e.v > 0 ? 1 : -1) : null, pair: String(e.pair || '').slice(0, 140),
   }));
   for (let i = 0; i < rows.length; i += 200) fail(await sb.from('learning_events').upsert(rows.slice(i, i + 200), { onConflict: 'id', ignoreDuplicates: true }));
   return rows.length;
