@@ -381,6 +381,23 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const spec=SPEC[tech],sync=spec.sync,beat=c.barSec/4,hb=c.hold*c.barSec,rb=c.ramp*c.barSec;
     const {automation,effects,extra}=autoTech(tech,cfg,{...c,harm:H.known?H.score:undefined});
     const fx=fxAmounts(a,b,c,{...tm,mode:sync?tm.mode:'echo'},H);applyFx(automation,fx,cfg.floorHz,tech);
+    // Voix une à la fois : pendant le recouvrement, une seule des deux pistes garde ses médiums (250 Hz – 3,5 kHz, la zone des voix) au premier plan.
+    // L'entrant arrive médiums baissés de 15 dB ; sur une barre de mesure vers 55 % du mélange, ses médiums montent pendant que ceux du sortant s'effacent.
+    // Sinon, deux voix au même niveau se masquent et les paroles deviennent incompréhensibles (mesuré : bande des voix constante à ±1 dB pendant tout le mélange).
+    let midSwap=null;
+    {const bD=extra.bDelay??(SPEC[tech]?.bDelay||0),Lo=c.Lo,bs=c.barSec;
+     const k=sync?clamp(Math.round(0.55*c.N),1,Math.max(1,c.N-1)):null,Tm=sync?k*bs:0.55*Lo,r=Math.min((sync&&c.N>=4?2:1)*bs/4,Tm*0.5);
+     if(Lo>=3&&c.N>=2&&Tm>bD+r){
+       const low=0.18,sw=(t,side)=>{const q=t<=Tm-r?0:t>=Tm?1:0.5-0.5*Math.cos(Math.PI*(t-(Tm-r))/r);return side==='B'?low+(1-low)*q:1-(1-low)*q};
+       for(const side of ['A','B']){ // le passage des voix s'ajoute aux réglages de bandes que la technique avait déjà
+         const tgt=side+'.gMid',o=automation.find(x=>x.target===tgt),base=o?sampleCurve(o.points,c.T,10):null,n=Math.ceil(c.T*10),pts=[];
+         for(let i=0;i<=n;i++){const t=Math.min(c.T,i/10);pts.push(Pt(+t.toFixed(2),+(((base?base[Math.min(i,base.length-1)]:1))*sw(t,side)).toFixed(4)))}
+         if(o)o.points=pts;else automation.push({target:tgt,points:pts});
+       }
+       effects.push({type:'midSwap',start:+(Tm-r).toFixed(2),end:+Tm.toFixed(2)});
+       if(!extra.bands){extra.bands=true;extra.bandsHz=[250,3500]}
+       midSwap={bar:sync?k:null,t:Tm};
+     }}
     if(sync&&c.mode!=='echo')effects.push({type:'tempoBack',start:+(c.Lo+hb).toFixed(2),end:+(c.Lo+hb+rb).toFixed(2)});
     const ex=[];
     const why={
@@ -419,6 +436,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     ex.push(H.text+(H.tier==='clash'&&sync?' Recouvrement limité à '+c.N+' mesures.':''));
     {const lab=v=>v<0.8?'légers':v>1.1?'marqués':'moyens';
      ex.push('Effets dosés pour cette paire : en sortie '+lab(fx.out.v)+(fx.out.why.length?' ('+fx.out.why.join(', ')+')':'')+' ; en entrée '+lab(fx.in.v)+(fx.in.why.length?' ('+fx.in.why.join(', ')+')':'')+'.')}
+    if(midSwap)ex.push('Voix une à la fois : les médiums de l\'entrant (zone des voix) restent 15 dB plus bas jusqu\'à '+(midSwap.bar?'la mesure '+midSwap.bar:midSwap.t.toFixed(1).replace('.',',')+' s')+' du mélange, puis passent au premier plan pendant que ceux du sortant s\'effacent ; les basses basculent ensuite à la fin du mélange.');
     for(const n of note)ex.push(n);
     if(!forced&&opts.learnBias){const v=opts.learnBias[tech]||0;
       if(v>=1)ex.push('Apprentissage : technique mise en avant par les avis et les mesures dans ce contexte, les tiens et ceux du modèle commun (score '+v.toFixed(1).replace('.',',')+').');

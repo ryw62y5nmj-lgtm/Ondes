@@ -449,7 +449,7 @@ function showNone(reason,cycle='—'){
   if(n<2){$('tempoRoute').textContent='Importe deux titres pour afficher le tempo commun';$('stemStatus').textContent='Séparation IA non disponible'}
   setCycle(cycle);
 }
-const FX_LABEL={lowpassOut:p=>'Filtre passe-bas du sortant 20 kHz → '+(p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
+const FX_LABEL={midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
   eqHighOut:()=>'Aigus du sortant retirés',eqMidOut:()=>'Médiums du sortant retirés',eqHighIn:()=>'Aigus de l\'entrant ajoutés',eqMidIn:()=>'Médiums de l\'entrant ajoutés',
   highpassOut:()=>'Passe-haut du sortant qui monte',lowpassIn:()=>'Ouverture du filtre entrant (passe-bas)',loop:()=>'Boucle sur la dernière mesure',brake:()=>'Frein du sortant',teaser:()=>'Aperçu filtré de l\'entrant',cut:()=>'Bascule nette',reverb:()=>'Réverbération du sortant',crossfade:()=>'Fondu à puissance constante'};
 const A_SIDE=new Set(['lowpassOut','bass','highpassOut','eqHighOut','eqMidOut','loop','brake','cut','reverb']);
@@ -458,7 +458,7 @@ function setFx(p){
   if(!p){const el=document.createElement('span');el.className='fx-empty';el.textContent='Effets calculés avec le plan';target.append(el);return}
   const list=(p.effects||[]).filter(e=>FX_LABEL[e.type]);
   if(!list.length){const el=document.createElement('span');el.className='fx-empty';el.textContent='Aucun effet supplémentaire';target.append(el);return}
-  for(const e of list){const el=document.createElement('span');el.className='fx-chip'+(A_SIDE.has(e.type)?' t-a':'');el.textContent=FX_LABEL[e.type](p)+' · '+seconds(e.start)+' – '+seconds(e.end);target.append(el);fxViews.push({e,el,active:false})}
+  for(const e of list){const el=document.createElement('span');el.className='fx-chip'+(A_SIDE.has(e.type)?' t-a':'');el.textContent=FX_LABEL[e.type](p,e)+' · '+seconds(e.start)+' – '+seconds(e.end);target.append(el);fxViews.push({e,el,active:false})}
 }
 const HTIER={identical:'identiques',relative:'relatives',adjacent:'voisines',energy:'à deux crans',diagonal:'en diagonale',clash:'éloignées'};
 function harmonyPart(p,a,b){const hm=p.harmony;if(!hm)return '';return ' · '+(hm.known&&a?.analysis?.key&&b?.analysis?.key?'tonalités '+a.analysis.key.camelot+' → '+b.analysis.key.camelot+' ('+HTIER[hm.tier]+')':'tonalité incertaine')}
