@@ -222,14 +222,19 @@ function stemFromMemo(e){const f=x=>{const o=new Float32Array(x.length);for(let 
 let stemsRuns=0; // séparations lancées depuis l'ouverture : permet de voir tout de suite une répétition anormale
 // Une transition demande 2 séparations : l'extrait du titre en cours (1/2), puis celui du titre suivant (2/2).
 // gen : si la préparation est remplacée (titre changé, réglage modifié), la séparation suivante n'est pas lancée.
+let stemsSec=0,stemsAudioSec=0;
 const stemSepFor=gen=>{let k=0;return async(L,R,sr)=>{
   if(gen!==P.gen)throw new Error('préparation remplacée');
   const m=await loadStems(),t0=performance.now(),part=++k,label='Séparation IA '+part+'/2 ('+(part===1?'titre en cours':'titre suivant')+') · ';
   const fp=stemFp(L,R,sr),hit=STEM_MEMO.get(fp);
   if(hit){STEM_MEMO.delete(fp);STEM_MEMO.set(fp,hit);stemMsg('Pistes déjà séparées ('+part+'/2) : réutilisées sans recalcul');return stemFromMemo(hit)}
+  // téléphone chaud (état thermique « chaud » ou « critique » donné par l'application) : pas de nouvelle séparation, transition normale
+  const th=m.thermal?await m.thermal():null;
+  if(th!=null&&th>=2){stemMsg('Séparation IA en pause : téléphone '+(th>=3?'très chaud':'chaud')+'. Les transitions restent normales jusqu’à ce qu’il refroidisse.');throw new Error('en pause, téléphone '+(th>=3?'très chaud':'chaud'))}
   stemsRuns++;ls('stemsBusy','1');
   const r=await Promise.race([m.separate(L,R,sr,t=>stemMsg(label+t.replace(/^Séparation IA : /,''))),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]).catch(e=>{ls('stemsBusy','0');throw e});
-  ls('stemsBusy','0');stemToMemo(fp,r);stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s ('+part+'/2) · '+(m.info.backend||'')+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture');
+  const dt=(performance.now()-t0)/1000;stemsSec+=dt;stemsAudioSec+=L.length/sr;
+  ls('stemsBusy','0');stemToMemo(fp,r);stemMsg('Dernière séparation : '+dt.toFixed(1).replace('.',',')+' s pour '+(L.length/sr).toFixed(0)+' s de son ('+part+'/2) · '+(m.info.backend||'')+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture, '+Math.round(stemsSec)+' s de calcul au total'+(m.info.thermal!=null?' · température : '+['normale','tiède','chaude','critique'][m.info.thermal]:''));
   return r}};
 async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
   if(!on){stemMsg('Désactivée. La prochaine transition sera préparée sans séparation.');rePrep('séparation désactivée');return}
@@ -638,6 +643,7 @@ function waveOverlay(plan,side){
   const sample=tau=>{const t=toClip(tau),g=side==='A'&&t<0?1:at(gain,t,1),v=side==='A'&&t<0?1:side==='A'&&t>plan.Lo?0:at(vol,t,side==='A'?0:1);
     if(!sv||!vox)return {t,vol:v};
     const e=stemEnv(vox,side,t),q=(t-sv.t0)/Math.max(1e-6,sv.t1-sv.t0),bi=Math.max(0,Math.min(sv.peaks.vocals.length-1,Math.floor(q*sv.peaks.vocals.length))),st={};
+    if(!(sv.peaks.vocals[bi]>=0))return {t,vol:v}; // hors du passage séparé : onde normale
     for(const k of STEM_ORDER)st[k]={pk:Math.sqrt(sv.peaks[k][bi]/mx[k]),env:(side==='A'&&t>plan.Lo?0:e[k])*g};
     return {t,vol:v,stems:st}};
   return c[side]={from,to,sample,stems:!!(sv&&vox)};
@@ -792,9 +798,12 @@ function deckInfo(){
 /* ---------- Boucle d'affichage ---------- */
 const rateAtT=(pts,t)=>{let r=pts[pts.length-1][1];for(let k=1;k<pts.length;k++)if(t<=pts[k][0]){const a=pts[k-1],b=pts[k];r=a[1]+(b[1]-a[1])*(t-a[0])/Math.max(1e-9,b[0]-a[0]);break}return r};
 let lastDeck=0;
+let lastPaint=0;
 function frame(){
   requestAnimationFrame(frame);
   if(ctx&&P.sched&&ctx.currentTime>=P.sched.tSwap+0.03)handoff();
+  // affichage limité : 30 images/s pendant le mélange, 10 pendant la lecture, 4 à l'arrêt (moins de calcul, moins de chaleur)
+  {const nowP=performance.now(),every=inMixSafe()?33:S.playing?100:250;if(nowP-lastPaint<every-4)return;lastPaint=nowP}
   const a=S.tracks[S.cur],sc=P.sched,inside=inMixSafe();
   const lock=inside||S.loading;if(lock!==lastLock){lastLock=lock;buttons();for(const el of document.querySelectorAll('.track-option'))el.disabled=lock}
   $('mixEnabled').disabled=lock;$('repeatPlaylist').disabled=lock;
@@ -817,7 +826,7 @@ function frame(){
   for(const v of fxViews){const act=inside&&!paused&&dt>=v.e.start&&dt<v.e.end;if(act!==v.active){v.active=act;v.el.classList.toggle('active',act);v.el.setAttribute('aria-current',String(act))}}
   $('gainA').style.width=Math.round(100*clamp(va,0,1))+'%';$('gainB').style.width=Math.round(100*clamp(vb,0,1))+'%';
   $('deckA').style.setProperty('--level',String(clamp(va,0,1)));$('deckB').style.setProperty('--level',String(clamp(vb,0,1)));
-  $('deckA').style.setProperty('--rotation',(pos*33.333*6)%360+'deg');$('deckB').style.setProperty('--rotation',(bPos*33.333*6)%360+'deg');
+  $('deckA').style.setProperty('--rotation',(pos*33.333*6).toFixed(1)+'deg');$('deckB').style.setProperty('--rotation',(bPos*33.333*6).toFixed(1)+'deg'); // sans modulo : pas de retour en arrière avec la transition CSS
   const d=a.duration||1;if(+$('seek').max!==d)$('seek').max=d;if(document.activeElement!==$('seek')&&!S.seeking)$('seek').value=pos;
   $('elapsed').textContent=time(pos);$('duration').textContent=time(d);
   const ovA=pl&&m.i===S.cur?waveOverlay(pl,'A'):null,ovB=pl&&nxt&&m.j===S.nextIdx?waveOverlay(pl,'B'):null;

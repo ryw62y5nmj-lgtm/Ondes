@@ -81,7 +81,7 @@ opacity:.86;
 width:88%; aspect-ratio:1; border-radius:50%; display:grid; place-items:center; position:relative;
 background:repeating-radial-gradient(circle,#13192200 0px,#4c5a6e32 1px,#12182300 2px,#111620 3px,#161c27 7px),conic-gradient(from 25deg,#151b26,#35404f,#171f2b,#252f40,#171f2a,#35404f,#151b26);
 border:1px solid #0a0d14; box-shadow:inset 0 3px 12px #080b13,0 1px 2px #717c8a77;
-transform:rotate(var(--rotation));
+transform:rotate(var(--rotation)); will-change:transform; transition:transform .1s linear; /* mis à jour 10 fois/s : la transition lisse la rotation */
 }
 .groove { position:absolute; inset:10%; border:1px solid #8199b323; border-radius:50% }
 .groove:nth-child(2) { inset:16% }.groove:nth-child(3) { inset:22% }.groove:nth-child(4) { inset:28% }

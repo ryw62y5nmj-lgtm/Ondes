@@ -3,7 +3,7 @@
 
 import {stemGains} from './dsp.js';
 
-export const CONFIG={exitLeadSec:9.5,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
+export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
   minTransitionSec:3,        // aucune transition, repli compris, en dessous
   minPlayedFrac:0.40,
@@ -535,12 +535,26 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
   // séparation IA (expérimental) : seulement si le plan règle les médiums ou les bandes, c'est-à-dire si les deux titres se superposent
   let stemsA=null,stemsB=null,stemTr=[];
   let view=null;
-  if(sep&&(autoOf(plan,'A.gMid')||autoOf(plan,'B.gMid'))){stemsA=await sep(aL,aR,sr);stemsB=await sep(bL,bR,sr);
+  if(sep&&(autoOf(plan,'A.gMid')||autoOf(plan,'B.gMid'))){
+    // On ne sépare que le passage où les pistes sont réglées différemment (plus une marge de 2 s de contexte pour le modèle) :
+    // ailleurs, les 4 pistes ont le même volume, le rendu vaut alors exactement le son d'origine et la séparation ne sert à rien.
+    // Environ deux fois moins de calcul (et de chaleur) par transition.
+    const vx=plan.vox,M=CONFIG.stemMarginSec,offA=Aprep?Aprep.off:a0-s0;
+    const winOf=(side,len,off,tEnd)=>{if(!vx)return [0,len];let f=null,l=null;const t1=Math.min(tEnd,(len-off)/sr);
+      for(let t=-off/sr;t<=t1;t+=0.01){const g=stemGains(vx,side,t),mx=Math.max(g.vocals,g.other,g.drums,g.bass),mn=Math.min(g.vocals,g.other,g.drums,g.bass);if(mx-mn>1e-3){if(f==null)f=t;l=t}}
+      return f==null?null:[Math.max(0,off+Math.floor((f-M)*sr)),Math.min(len,off+Math.ceil((l+M)*sr))]};
+    const sepWin=async(L,R,w)=>{const z=()=>({L:new Float32Array(L.length),R:new Float32Array(L.length)}),o={vocals:z(),other:z(),drums:z(),bass:z()};
+      if(!w||w[1]-w[0]<sr)return o;const s=await sep(L.slice(w[0],w[1]),R.slice(w[0],w[1]),sr);
+      for(const k in o){o[k].L.set(s[k].L.subarray(0,w[1]-w[0]),w[0]);o[k].R.set(s[k].R.subarray(0,w[1]-w[0]),w[0])}return o};
+    const wA=winOf('A',aL.length,offA,plan.Lo+0.2),wB=winOf('B',bL.length,0,T);
+    stemsA=await sepWin(aL,aR,wA);stemsB=await sepWin(bL,bR,wB);
     // aperçu des 4 pistes pour l'affichage dans les ondes A et B (calculé avant l'envoi au module de rendu)
-    const bins=240,peaksOf=st=>Object.fromEntries(['vocals','other','drums','bass'].map(k=>{const L=st[k].L,R=st[k].R,len=L.length,o=new Array(bins);
-      for(let b=0;b<bins;b++){let m=0;const i1=Math.floor((b+1)*len/bins);for(let i=Math.floor(b*len/bins);i<i1;i+=3){const v=Math.abs(L[i])+Math.abs(R[i]);if(v>m)m=v}o[b]=+(m/2).toFixed(4)}return [k,o]}));
+    const bins=240,peaksOf=(st,w)=>Object.fromEntries(['vocals','other','drums','bass'].map(k=>{const L=st[k].L,R=st[k].R,len=L.length,o=new Array(bins);
+      for(let b=0;b<bins;b++){const c=(b+0.5)*len/bins;if(!w||c<w[0]||c>=w[1]){o[b]=-1;continue} // hors du passage séparé : le titre joue tel quel
+        let m=0;const i1=Math.floor((b+1)*len/bins);for(let i=Math.floor(b*len/bins);i<i1;i+=3){const v=Math.abs(L[i])+Math.abs(R[i]);if(v>m)m=v}o[b]=+(m/2).toFixed(4)}return [k,o]}));
     const aT0=-(Aprep?Aprep.off:a0-s0)/sr;
-    view={A:{t0:+aT0.toFixed(4),t1:+(aT0+aL.length/sr).toFixed(4),peaks:peaksOf(stemsA)},B:{t0:0,t1:+(bL.length/sr).toFixed(4),peaks:peaksOf(stemsB)}};
+    view={A:{t0:+aT0.toFixed(4),t1:+(aT0+aL.length/sr).toFixed(4),peaks:peaksOf(stemsA,wA)},B:{t0:0,t1:+(bL.length/sr).toFixed(4),peaks:peaksOf(stemsB,wB)},
+      sepSec:{A:wA?+((wA[1]-wA[0])/sr).toFixed(1):0,B:wB?+((wB[1]-wB[0])/sr).toFixed(1):0,fullA:+(aL.length/sr).toFixed(1),fullB:+(bL.length/sr).toFixed(1)}};
     // énergie de chaque piste sur la grille du vérificateur (fenêtres de 400 ms tous les 0,1 s, comme la mesure « momentary »)
     const enOf=(st,off,len)=>{const hop=Math.round(0.1*sr),win=Math.round(0.4*sr),nh=Math.ceil(len/hop)+1,o={};
       for(const k of ['vocals','other','drums','bass']){const L=st[k].L,R=st[k].R,a=new Float32Array(nh);
@@ -673,7 +687,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     // chaque piste pesant son énergie réelle ; le vérificateur juge donc l'écart au plan, et la profondeur des pauses à part
     const en=decks.view&&decks.view.energy&&plan.vox?decks.view.energy:null,keep=(side,i)=>{if(!en)return 1;const E=en[side];let a=0,b=0;
       for(const k of ['vocals','other','drums','bass']){const e=E[k][Math.min(i,E[k].length-1)];if(!e)continue;let g2=0;for(let q=0;q<4;q++){const g=stemGains(plan.vox,side,i*hop+0.05+q*0.1);g2+=g[k]*g[k]}a+=e*g2/4;b+=e}
-      return b>0?a/b:1};
+      if(b>0)return a/b;const g=stemGains(plan.vox,side,i*hop+0.2);return g.vocals*g.vocals}; // hors du passage séparé : les 4 pistes ont le même volume
     const mixPlan=new Array(m);
     for(let i=0;i<m;i++){const w=clamp(i*hop/Math.max(0.1,plan.Lo)),ea=isFinite(la[i])?10**(la[i]/10):0,eb=isFinite(lb[i])?10**(lb[i]/10):0;mix[i]=10*Math.log10((1-w)*ea+w*eb+1e-12);
       mixPlan[i]=en?10*Math.log10((1-w)*ea*(i*hop<=plan.Lo+0.05?keep('A',i):1)+w*eb*keep('B',i)+1e-12):mix[i]}

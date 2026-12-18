@@ -7,7 +7,7 @@ import {DemucsProcessor,CONSTANTS} from './vendor/demucs-web/index.js';
 const ORT_VER='1.31.1',ORT_BASE='https://cdn.jsdelivr.net/npm/onnxruntime-web@'+ORT_VER+'/dist/';
 const MODEL_URL=CONSTANTS.DEFAULT_MODEL_URL,CACHE='ondes-modeles-v1',SR=CONSTANTS.SAMPLE_RATE;
 let proc=null,loading=null;
-export const info={backend:null,loadMs:null,status:'non chargé',native:false};
+export const info={backend:null,loadMs:null,status:'non chargé',native:false,thermal:null};
 
 // Dans l'application iPhone / Android (Capacitor), la séparation passe par le module natif « OndesStems » : le calcul se fait dans
 // l'application elle-même (ONNX Runtime natif, Core ML sur iPhone), hors de la page web, ce qui évite la fermeture de Safari par manque de mémoire.
@@ -26,8 +26,8 @@ const fromB64=b=>{const s=atob(b),n=s.length>>2,L=new Float32Array(n),R=new Floa
   return [L,R]};
 let nativeStatus=null;
 const memTxt=e=>e&&e.memMB>=0?' · mémoire libre '+e.memMB+' Mo':'';
-if(NATIVE)NATIVE.addListener('progress',e=>nativeStatus?.(e.phase==='download'?'Téléchargement du modèle IA : '+Math.round(100*e.value)+' %'+memTxt(e)
-  :'Séparation IA : '+(e.segments?'tranche '+e.segment+'/'+e.segments+' · ':'')+Math.min(100,Math.round(100*e.value))+' %'+memTxt(e)));
+if(NATIVE)NATIVE.addListener('progress',e=>(e&&e.thermal!=null&&(info.thermal=e.thermal),nativeStatus?.(e.phase==='download'?'Téléchargement du modèle IA : '+Math.round(100*e.value)+' %'+memTxt(e)
+  :'Séparation IA : '+(e.segments?'tranche '+e.segment+'/'+e.segments+' · ':'')+Math.min(100,Math.round(100*e.value))+' %'+memTxt(e))));
 
 // Une seule copie du modèle en mémoire : le téléchargement remplit directement un tableau de la bonne taille (Safari sur iPhone ferme la page
 // au-delà d'environ 1 Go ; l'ancienne version gardait jusqu'à 3 copies de 172 Mo). La mise en cache se fait ensuite, par un second
@@ -82,12 +82,17 @@ async function resample(L,R,from,to){
 }
 const fit=(x,n)=>{if(x.length===n)return x;const y=new Float32Array(n);y.set(x.subarray(0,Math.min(n,x.length)));return y};
 
+// État thermique du téléphone (0 normal, 1 tiède, 2 chaud, 3 critique) ; null si l'application ne le donne pas (ancienne version, navigateur)
+export async function thermal(){
+  if(!NATIVE||typeof NATIVE.status!=='function')return info.thermal;
+  try{const r=await NATIVE.status();if(r&&r.thermal!=null)info.thermal=r.thermal;return info.thermal}catch{return info.thermal}}
+
 // Sépare un extrait stéréo (Float32Array, fréquence sr quelconque) en 4 pistes de même longueur et même fréquence.
 export async function separate(L,R,sr,onStatus,opts={}){
   const p=await ready(onStatus,opts);
   const [l,r]=await resample(L,R,sr,SR);
   if(p==='native'){
-    nativeStatus=onStatus;const out=await NATIVE.separate({pcm:toB64(l,r)}),res={};
+    nativeStatus=onStatus;const out=await NATIVE.separate({pcm:toB64(l,r)}),res={};if(out&&out.thermal!=null)info.thermal=out.thermal;
     for(const k of ['vocals','drums','bass','other']){const [a0,b0]=fromB64(out[k]);const [a,b]=await resample(a0,b0,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
     return res;
   }
