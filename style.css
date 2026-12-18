@@ -311,3 +311,6 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .client-preview[hidden]{display:none}
 .client-preview button{border:0;border-radius:10px;padding:8px 12px;background:#8a7cf6;color:#0b0820;font-weight:700}
 .admin-view{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:.4rem 0 .8rem}
+
+/* menus de la carte Transition : jamais plus larges que la carte */
+#playOrder,#pairPick{width:100%;max-width:100%;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}

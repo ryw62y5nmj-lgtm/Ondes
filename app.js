@@ -446,7 +446,7 @@ function setCycle(t){
 function resetPlanView(label,reason){
   $('strategyName').textContent=label;$('overlapDuration').textContent='—';$('loopCount').textContent='—';
   $('mixReason').textContent=reason;$('tempoRoute').textContent=S.nextIdx>=0?'Tempos natifs conservés':'Importe deux titres pour afficher le tempo commun';
-  $('stemStatus').textContent='Signal original';$('stemStatus').className='stem-status';
+  $('stemStatus').textContent='Signal original';$('stemStatus').className='stem-status admin-only';
   $('planDetail').textContent=S.tracks.filter(t=>t.status==='ok').length<2?'':reason;
   $('graphLabel').textContent='Gains du plan';$('transitionClock').textContent='—';$('transitionPhase').textContent='En attente du plan';
   setFx(null);$('exportClip').disabled=true;graphCache.plan=undefined;drawGraph(null,0);
@@ -513,7 +513,7 @@ function renderMix(){
   const parts=[];
   if(al.measured)parts.push('calage kick/clap '+frNum(al.firstHalfMs)+' / '+frNum(al.secondHalfMs)+' ms');else parts.push('calage non applicable');
   parts.push('chevauchement des basses '+frNum(v.stems.bassOverlapSec)+' s');parts.push('volume ±'+frNum(v.loudness.maxDevAfterLU)+' LU');parts.push('pic '+frNum(v.truePeakDb)+' dB');
-  const el=$('stemStatus');el.className='stem-status '+(viol.length?'warn':'ok');el.textContent=(viol.length?'Réserves : '+viol.join(' ; ')+' — ':'Vérifié sur le clip rendu · ')+parts.join(' · ');
+  const el=$('stemStatus');el.className='stem-status admin-only '+(viol.length?'warn':'ok');el.textContent=(viol.length?'Réserves : '+viol.join(' ; ')+' — ':'Vérifié sur le clip rendu · ')+parts.join(' · ');
   const lines=p.explanation.map(frText);
   lines.push('Sortie de « '+a.name+' » à la mesure '+p.exit.bar+' ('+time(p.exit.time)+'), entrée de « '+b.name+' » à la mesure '+p.entry.bar+' ('+time(p.entry.time)+'). Score du plan '+p.scores.total+'.');
   lines.push('Mesures sur le clip : décalage moyen avant recalage '+frNum(al.beforeMs)+' ms, tempo de B '+(v.tempo.errPct==null?'non mesuré':'à '+frNum(v.tempo.errPct,3)+' % de la cible')+', écart de volume avant correction '+frNum(v.loudness.maxDevBeforeLU)+' LU, calcul '+(v.buildMs/1000).toFixed(1)+' s'+(p.attempts>1?' ('+p.attempts+' essais, '+((p.buildTotalMs||0)/1000).toFixed(1)+' s au total)':'')+'.');
@@ -628,7 +628,7 @@ function updatePairPick(){
   S.tracks.forEach((t,i)=>{
     if(i===S.cur||!ready(i))return;
     const sc=cur&&ready(S.cur)?pairScore(cur.analysis,t.analysis):null,o=document.createElement('option');
-    o.value=String(t.id);o.textContent=t.name+(S.played.has(t.id)?' · déjà joué':orderMode()==='smart'&&sc!=null?' · '+sc+'/100':'');o.selected=i===S.nextIdx;sel.append(o);
+    o.value=String(t.id);o.textContent=t.name+(S.played.has(t.id)?' · déjà joué':orderMode()==='smart'&&sc!=null&&isAdminView()?' · '+sc+'/100':'');o.selected=i===S.nextIdx;sel.append(o);
   });
   const k=cur&&S.nextIdx>=0?pairKey(S.cur,S.nextIdx):null;
   const ts=$('technique'),want=k&&S.pairTech[k]||'';
