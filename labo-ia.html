@@ -6,7 +6,10 @@
 <script type="module">
 import {separate,ready,info} from './stems.js';
 const out=document.getElementById('o'),log=t=>{out.textContent+=t+'\n'},etat=document.getElementById('etat');let phase='Démarrage',tStart=performance.now();
-const tick=setInterval(()=>{etat.textContent=phase+' · '+Math.round((performance.now()-tStart)/1000)+' s'},500);const st=m=>{phase=m;document.title=m};
+const prev=(()=>{try{return JSON.parse(localStorage.getItem('labo-ia-etape')||'null')}catch{return null}})();
+if(prev&&!prev.fini)log('⚠ Au dernier essai, la page s’est arrêtée pendant : « '+prev.etape+' » (après '+prev.s+' s). C’est là que Safari a manqué de mémoire.\n');
+const save=(etape,fini=false)=>{try{localStorage.setItem('labo-ia-etape',JSON.stringify({etape,s:Math.round((performance.now()-tStart)/1000),fini}))}catch{}};
+const tick=setInterval(()=>{etat.textContent=phase+' · '+Math.round((performance.now()-tStart)/1000)+' s'},500);const st=m=>{phase=m;document.title=m;save(m.replace(/ : \d+ %$/,''))};
 window.__done=false;window.__res=null;
 // signal synthétique de 12 s à 48 kHz (comme un iPhone) : « voix » (son harmonique à vibrato, par syllabes), batterie (kick + caisse claire), basse
 const sr=48000,n=sr*12,L=new Float32Array(n),R=new Float32Array(n),parts={voix:new Float32Array(n),batterie:new Float32Array(n),basse:new Float32Array(n)};
@@ -32,8 +35,8 @@ try{
     niveaux_dB:Object.fromEntries(Object.entries(r).map(([k,v])=>[k,+(20*Math.log10(rms(v.L)/rms(L)+1e-9)).toFixed(1)])),
     ressemblance:{voix_vs_pisteVoix:+corr(parts.voix,r.vocals.L).toFixed(2),batterie_vs_pisteBatterie:+corr(parts.batterie,r.drums.L).toFixed(2),basse_vs_pisteBasse:+corr(parts.basse,r.bass.L).toFixed(2)},
     reconstruction_dB:+(10*Math.log10(err/n/(rms(L)**2))).toFixed(1)};
-  window.__res=res;clearInterval(tick);etat.textContent='Terminé ✓';
+  window.__res=res;clearInterval(tick);etat.textContent='Terminé ✓';save('terminé',true);
   log('\nRÉSULTAT\nMoteur : '+res.moteur+'\nChargement du modèle : '+res.chargementModele_s+' s\nSéparation de 12 s : '+res.separation_s+' s ('+res.vitesse+')\nRessemblance basse '+res.ressemblance.basse_vs_pisteBasse+' · batterie '+res.ressemblance.batterie_vs_pisteBatterie+' · voix de synthèse '+res.ressemblance.voix_vs_pisteVoix+'\nReconstruction : '+res.reconstruction_dB+' dB');
-}catch(e){clearInterval(tick);etat.textContent='Erreur ✗';log('ERREUR : '+(e&&e.stack||e));window.__res={erreur:String(e&&e.message||e)}}
+}catch(e){clearInterval(tick);etat.textContent='Erreur ✗';save('erreur : '+String(e&&e.message||e).slice(0,80),true);log('ERREUR : '+(e&&e.stack||e));window.__res={erreur:String(e&&e.message||e)}}
 window.__done=true;
 </script></body></html>

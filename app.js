@@ -207,11 +207,11 @@ let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js'));
 const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
 const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t};
 const STEM_BUDGET_MS=90000;
-const stemSep=async(L,R,sr)=>{const m=await loadStems(),t0=performance.now();const r=await Promise.race([m.separate(L,R,sr,stemMsg),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]);stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s · '+(m.info.backend||''));return r};
+const stemSep=async(L,R,sr)=>{const m=await loadStems(),t0=performance.now();ls('stemsBusy','1');const r=await Promise.race([m.separate(L,R,sr,stemMsg),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]).catch(e=>{ls('stemsBusy','0');throw e});ls('stemsBusy','0');stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s · '+(m.info.backend||''));return r};
 async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
   if(!on){stemMsg('Désactivée. La prochaine transition sera préparée sans séparation.');rePrep();return}
-  try{const m=await loadStems();await m.ready(stemMsg);stemMsg('Modèle prêt ('+m.info.backend+', chargé en '+(m.info.loadMs/1000).toFixed(1).replace('.',',')+' s). La prochaine transition utilisera la séparation.');rePrep()}
-  catch(e){stemMsg('Impossible de charger le modèle : '+String(e&&e.message||e).slice(0,160));$('stemsExp').checked=false;ls('stemsExp','0')}}
+  try{const m=await loadStems();ls('stemsBusy','1');await m.ready(stemMsg);ls('stemsBusy','0');stemMsg('Modèle prêt ('+m.info.backend+', chargé en '+(m.info.loadMs/1000).toFixed(1).replace('.',',')+' s). La prochaine transition utilisera la séparation.');rePrep()}
+  catch(e){ls('stemsBusy','0');stemMsg('Impossible de charger le modèle : '+String(e&&e.message||e).slice(0,160));$('stemsExp').checked=false;ls('stemsExp','0')}}
 function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
   document.body.classList.toggle('vue-client',!adm||asClient);$('adminPanel').hidden=!adm||asClient;$('clientPreview').hidden=!(adm&&asClient);
   $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';if(typeof renderAll==='function')try{renderAll()}catch{}}
@@ -285,8 +285,10 @@ function bindAccount(){
   const out=async()=>{await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];renderAccount();showGate('login');gateMsg('Déconnecté.')};
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
+  // si un chargement ou une séparation a fait fermer la page (mémoire), l'option est coupée automatiquement au rechargement
+  if(ls('stemsBusy')==='1'){ls('stemsBusy','0');ls('stemsExp','0');setTimeout(()=>stemMsg('Désactivée automatiquement : au dernier essai, Safari a fermé la page pendant la séparation IA (mémoire insuffisante).'),0)}
   $('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;
-  if(ls('stemsExp')==='1')loadStems().then(m=>m.ready(stemMsg)).then(()=>stemMsg('Modèle prêt. Les transitions utilisent la séparation IA.')).catch(e=>stemMsg('Modèle indisponible : '+String(e&&e.message||e).slice(0,160)));
+  if(ls('stemsExp')==='1')loadStems().then(m=>{ls('stemsBusy','1');return m.ready(stemMsg)}).then(()=>ls('stemsBusy','0')).then(()=>stemMsg('Modèle prêt. Les transitions utilisent la séparation IA.')).catch(e=>{ls('stemsBusy','0');stemMsg('Modèle indisponible : '+String(e&&e.message||e).slice(0,160))});
   $('viewAsClient').onclick=()=>{ls('asClient',ls('asClient')==='1'?'0':'1');applyView();if(ls('asClient')==='1')window.scrollTo({top:0,behavior:'smooth'})};
   $('backToAdmin').onclick=()=>{ls('asClient','0');applyView()};
   A.onAuth((event)=>{ // pas d'appel réseau dans le rappel lui-même (recommandation de supabase-js)
