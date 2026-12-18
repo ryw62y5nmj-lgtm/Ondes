@@ -11,7 +11,7 @@ window.__done=false;window.__res=null;
 const sr=48000,n=sr*12,L=new Float32Array(n),R=new Float32Array(n),parts={voix:new Float32Array(n),batterie:new Float32Array(n),basse:new Float32Array(n)};
 let seed=12345;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2147483648-1};
 for(let i=0;i<n;i++){const t=i/sr;
-  const f0=220*(1+0.02*Math.sin(2*Math.PI*5*t)),syl=(Math.floor(t*4)%4!==3)?1:0;let v=0;for(let k=1;k<=24;k++){const fk=k*f0,form=Math.exp(-((fk-700)/300)**2)+0.6*Math.exp(-((fk-1200)/400)**2)+0.3*Math.exp(-((fk-2600)/500)**2);v+=form*Math.sin(2*Math.PI*fk*t+k)/k}
+  const f0=220*(1+0.02*Math.sin(2*Math.PI*5*t)),syl=(Math.floor(t*4)%4!==3)?1:0;let v=0;for(let k=1;k<=24;k++){const fk=k*f0,form=Math.exp(-(((fk-700)/300)**2))+0.6*Math.exp(-(((fk-1200)/400)**2))+0.3*Math.exp(-(((fk-2600)/500)**2));v+=form*Math.sin(2*Math.PI*fk*t+k)/k}
   parts.voix[i]=0.25*v*syl*(0.6+0.4*Math.sin(Math.PI*((t*4)%1)));
   const tb=t%0.5,kick=tb<0.25?Math.sin(2*Math.PI*(50*tb+140*(1-Math.exp(-tb*30))/30))*Math.exp(-tb*14):0,ts=(t+0.25)%1,snare=ts<0.15?rnd()*Math.exp(-ts*30)*0.5:0;
   parts.batterie[i]=0.5*kick+snare;
