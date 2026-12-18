@@ -9,7 +9,8 @@ extern "C" {
 #define ONDES_SR 44100
 
 typedef struct OndesDemucs OndesDemucs;
-typedef void (*ondes_progress_fn)(double value, void *ctx);
+/* Appelée avant chaque tranche (done = tranches terminées, total) puis une dernière fois avec done == total. */
+typedef void (*ondes_progress_fn)(int done, int total, void *ctx);
 
 /* Ouvre le modèle. accel = 1 : essaie Core ML (puce du téléphone), puis le processeur en cas d'échec.
    Renvoie NULL en cas d'erreur (message dans err). */
@@ -25,6 +26,9 @@ int ondes_demucs_separate(OndesDemucs *d, const float *left, const float *right,
                           ondes_progress_fn progress, void *ctx, char *err, int errlen);
 
 void ondes_demucs_close(OndesDemucs *d);
+
+/* Mémoire encore disponible pour l'application avant que le système ne la ferme, en Mo (iPhone) ; -1 ailleurs. */
+long ondes_available_memory_mb(void);
 
 #ifdef __cplusplus
 }

@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #if defined(__APPLE__)
+#include <os/proc.h>
 #include <onnxruntime/onnxruntime_c_api.h>
 #include <onnxruntime/coreml_provider_factory.h>
 #else
@@ -151,6 +152,11 @@ OndesDemucs *ondes_demucs_open(const char *model_path, int accel, char *err, int
     ORT(d->api->CreateSessionOptions(&so), "options");
     ORT(d->api->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_BASIC), "optimisation");
     ORT(d->api->SetIntraOpNumThreads(so, threads), "fils de calcul");
+    /* Mémoire : sans « arène » ni « plan mémoire », ONNX Runtime rend la mémoire après chaque tranche.
+       Avec les réglages par défaut, il garde le pic du 1er passage et en réserve un nouveau bloc au 2e :
+       l'iPhone ferme alors l'application pendant la 2e tranche. */
+    ORT(d->api->DisableCpuMemArena(so), "arène mémoire");
+    ORT(d->api->DisableMemPattern(so), "plan mémoire");
     int coreml = 0;
 #if defined(__APPLE__)
     if (attempt == 0) {
@@ -197,7 +203,7 @@ OndesDemucs *ondes_demucs_open(const char *model_path, int accel, char *err, int
     OrtStatus *fs = d->api->AllocatorFree(alloc, nm);
     if (fs) d->api->ReleaseStatus(fs);
   }
-  ORT(d->api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &d->mem), "mémoire");
+  ORT(d->api->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &d->mem), "mémoire");
 
   d->segL = falloc(TS); d->segR = falloc(TS); d->pad1 = falloc(TS + 1536 + 1620); d->pad2 = falloc(PADLEN);
   d->specRe = falloc((size_t)NFR * NB); d->specIm = falloc((size_t)NFR * NB);
@@ -276,12 +282,12 @@ int ondes_demucs_separate(OndesDemucs *d, const float *left, const float *right,
                           ondes_progress_fn progress, void *ctx, char *err, int errlen) {
   if (!d || !d->sess) { snprintf(err, errlen, "modèle non chargé"); return 1; }
   const int stride = (int)(TS * (1 - 0.25));
-  long segs = n > TS ? (long)ceil((double)(n - TS) / stride) + 1 : 1;
   float *weights = falloc(n > 0 ? (size_t)n : 1);
   if (!weights) { snprintf(err, errlen, "mémoire insuffisante"); return 1; }
   memset(out, 0, sizeof(float) * 8 * (size_t)n);
-  long done = 0;
+  int done = 0, total = (int)((n + stride - 1) / stride); /* nombre exact de tranches de la boucle */
   for (long start = 0; start < n; start += stride) {
+    if (progress) progress(done, total, ctx);
     long end = start + TS < n ? start + TS : n, segLen = end - start;
     memset(d->segL, 0, sizeof(float) * TS); memset(d->segR, 0, sizeof(float) * TS);
     memcpy(d->segL, left + start, sizeof(float) * segLen);
@@ -296,11 +302,11 @@ int ondes_demucs_separate(OndesDemucs *d, const float *left, const float *right,
       weights[start + i] += w;
     }
     done++;
-    if (progress) progress(done >= segs ? 1.0 : (double)done / segs, ctx);
   }
   for (long i = 0; i < n; i++)
     if (weights[i] > 0) for (int k = 0; k < 8; k++) out[(long)k * n + i] /= weights[i];
   free(weights);
+  if (progress) progress(total, total, ctx);
   return 0;
 }
 
@@ -317,4 +323,12 @@ void ondes_demucs_close(OndesDemucs *d) {
   free(d->segL); free(d->segR); free(d->pad1); free(d->pad2); free(d->specRe); free(d->specIm); free(d->mag); free(d->wave);
   free(d->fr); free(d->fi); free(d->re); free(d->im); free(d->iout); free(d->wsum); free(d->tracks);
   free(d);
+}
+
+long ondes_available_memory_mb(void) {
+#if defined(__APPLE__)
+  return (long)(os_proc_available_memory() / (1024 * 1024));
+#else
+  return -1;
+#endif
 }

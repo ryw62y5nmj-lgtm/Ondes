@@ -38,6 +38,9 @@ final class DemucsSeparator {
         OrtSession.SessionOptions so = new OrtSession.SessionOptions();
         so.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT);
         so.setIntraOpNumThreads(Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+        // mémoire rendue après chaque tranche (sinon le pic du 1er passage reste réservé et un 2e bloc s'y ajoute)
+        so.setCPUArenaAllocator(false);
+        so.setMemoryPatternOptimization(false);
         String used = "processeur";
         try { so.addXnnpack(Collections.emptyMap()); used = "processeur optimisé (XNNPACK)"; } catch (Exception ignored) { }
         session = env.createSession(modelPath, so);

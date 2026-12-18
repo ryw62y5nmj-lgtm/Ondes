@@ -32,7 +32,7 @@ public class OndesStemsPlugin: CAPPlugin, CAPBridgedPlugin {
             let t0 = Date()
             do {
                 try self.ensure(accel: accel)
-                call.resolve(["backend": self.backend, "loadMs": Int(Date().timeIntervalSince(t0) * 1000)])
+                call.resolve(["backend": self.backend, "loadMs": Int(Date().timeIntervalSince(t0) * 1000), "memMB": ondes_available_memory_mb()])
             } catch { call.reject("Modèle IA indisponible : \(error.localizedDescription)") }
         }
     }
@@ -56,10 +56,13 @@ public class OndesStemsPlugin: CAPPlugin, CAPBridgedPlugin {
                 var out = [Float](repeating: 0, count: 8 * n)
                 var err = [CChar](repeating: 0, count: 512)
                 let ctx = Unmanaged.passUnretained(self).toOpaque()
-                let progress: ondes_progress_fn = { value, ctx in
+                let progress: ondes_progress_fn = { done, total, ctx in
                     guard let ctx = ctx else { return }
                     let plugin = Unmanaged<OndesStemsPlugin>.fromOpaque(ctx).takeUnretainedValue()
-                    plugin.notifyListeners("progress", data: ["phase": "separate", "value": value])
+                    let t = max(Int(total), 1), d = Int(done)
+                    plugin.notifyListeners("progress", data: ["phase": "separate", "value": Double(d) / Double(t),
+                                                              "segment": min(d + 1, t), "segments": t,
+                                                              "memMB": ondes_available_memory_mb()])
                 }
                 let rc = l.withUnsafeBufferPointer { lp in
                     r.withUnsafeBufferPointer { rp in
@@ -72,7 +75,7 @@ public class OndesStemsPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                 }
                 if rc != 0 { throw OndesStemsError.message(String(cString: err)) }
-                var res: [String: Any] = ["ms": Int(Date().timeIntervalSince(t0) * 1000), "backend": self.backend]
+                var res: [String: Any] = ["ms": Int(Date().timeIntervalSince(t0) * 1000), "backend": self.backend, "memMB": ondes_available_memory_mb()]
                 let names = ["drums", "bass", "other", "vocals"]
                 out.withUnsafeBufferPointer { op in
                     for t in 0..<4 { res[names[t]] = Self.encode(op, left: 2 * t * n, right: (2 * t + 1) * n, count: n) }
@@ -143,7 +146,8 @@ private final class Downloader: NSObject, URLSessionDownloadDelegate {
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard totalBytesExpectedToWrite > 0, Date().timeIntervalSince(lastReport) > 0.4 else { return }
         lastReport = Date()
-        plugin?.notifyListeners("progress", data: ["phase": "download", "value": Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)])
+        plugin?.notifyListeners("progress", data: ["phase": "download", "value": Double(totalBytesWritten) / Double(totalBytesExpectedToWrite),
+                                                   "memMB": ondes_available_memory_mb()])
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         // le fichier temporaire disparaît à la fin de cette fonction : on le déplace tout de suite
