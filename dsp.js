@@ -124,7 +124,7 @@ export function deckARaw(seg,off,sr,n,p){
 }
 
 /* Une platine : passe-haut → passe-bas (balayages) → 3 bandes éventuelles → gain. Renvoie aussi le signal avant gain (envoi d'écho/réverbération). */
-export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre){
+export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null){
   // Les filtres ne sont jamais neutres pour la phase (un passe-haut à 20 Hz ou la somme des 3 bandes décale les basses) :
   // tant que tous les réglages sont au neutre, le signal passe sans filtre ; on bascule vers la version filtrée en 150 ms avant le premier
   // mouvement, et on revient au signal direct 150 ms après le dernier. Les raccords avec la lecture native (début et fin du clip) sont ainsi exacts.
@@ -134,14 +134,21 @@ export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre){
   let first=-1,last=-1;const st=Math.max(1,Math.round(0.005*sr));for(let i=0;i<n;i+=st)if(active(i)){if(first<0)first=i;last=i}
   const X=Math.round(0.15*sr),mix=new Float32Array(n);
   if(first>=0){const a0=Math.max(0,first-X),b1=Math.min(n,last+st+X);for(let i=0;i<n;i++){let m=0;if(i>=first&&i<=last+st)m=1;else if(i<first&&i>=a0)m=0.5-0.5*Math.cos(Math.PI*(i-a0)/Math.max(1,first-a0));else if(i>last+st&&i<b1)m=0.5+0.5*Math.cos(Math.PI*(i-last-st)/Math.max(1,b1-last-st));mix[i]=m}}
-  const dry=[L,R],ch=[L,R].map(x=>Float32Array.from(x));
+  const dry=[L,R];let ch=[L,R].map(x=>Float32Array.from(x));
+  // Pistes séparées (expérimental) : la voix suit la courbe des médiums (passage des voix), les autres instruments la moitié de cette baisse (en dB),
+  // la basse la courbe des graves, la batterie celle des aigus ; la somme remplace le découpage en 3 bandes.
+  if(stems&&first>=0){
+    const g=f=>f?i=>f(i,sr):()=>1,gV=g(gm),gB=g(gl),gD=g(gh);
+    ch=[0,1].map(c=>{const k=c?'R':'L',v=stems.vocals[k],dr=stems.drums[k],b=stems.bass[k],o=stems.other[k],y=new Float32Array(n);
+      for(let i=0;i<n;i++){const m=gV(i);y[i]=v[i]*m+o[i]*Math.sqrt(m)+b[i]*gB(i)+dr[i]*gD(i)}return y});
+  }
   if(first>=0)for(const x of ch){
     if(fHp)svf(x,x,'highpass',i=>fHp(i,sr),sr);
     if(fLp)svf(x,x,'lowpass',i=>fLp(i,sr),sr);
   }
   let pre=null;
   if(wantPre){pre=ch.map((x,c)=>{const o=new Float32Array(n),d=dry[c];for(let i=0;i<n;i++)o[i]=d[i]+(x[i]-d[i])*mix[i];return o})}
-  if(bands&&first>=0){
+  if(bands&&first>=0&&!stems){
     const [F1,F2]=bandsHz||[250,2500],k=()=>F1,k2=()=>F2;
     for(const x of ch){
       const lo=svf(x,new Float32Array(n),'lowpass',k,sr),hi1=svf(x,new Float32Array(n),'highpass',k,sr),mid=svf(hi1,new Float32Array(n),'lowpass',k2,sr),hi=svf(x,new Float32Array(n),'highpass',k2,sr);

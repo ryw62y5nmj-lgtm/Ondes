@@ -117,9 +117,10 @@ self.onmessage=e=>{
     }else if(m.op==='decks'){
       // platines du clip, rendues ici plutôt que par des nœuds WebAudio automatisés (même résultat sur iPhone et sur ordinateur)
       const p=m.p,sr=m.sr,n=m.n,out={},tr=[];
-      if(m.A){const raw=deckARaw(m.A,m.A.off,sr,n,p),d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands,p.bandsHz,m.wantPre);
+      const rawStems=(st,f)=>st?Object.fromEntries(Object.entries(st).map(([k,v])=>[k,f(v)])):null;
+      if(m.A){const raw=deckARaw(m.A,m.A.off,sr,n,p),sA=rawStems(m.stemsA,v=>deckARaw(v,m.A.off,sr,n,p)),d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands,p.bandsHz,m.wantPre,sA);
         out.A={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer);if(d.pre){out.Apre={L:d.pre[0],R:d.pre[1]};tr.push(d.pre[0].buffer,d.pre[1].buffer)}}
-      if(m.B){const d=deckProcess(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,p.bands,p.bandsHz,false);out.B={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer)}
+      if(m.B){const d=deckProcess(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,p.bands,p.bandsHz,false,m.stemsB||null);out.B={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer)}
       self.postMessage({id:m.id,ok:true,...out},tr);
     }else if(m.op==='stems'){
       self.postMessage({id:m.id,ok:true,report:stemReport(m.A,m.B,m.sr,m.Lo)});

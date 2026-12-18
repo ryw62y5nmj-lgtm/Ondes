@@ -314,3 +314,7 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 
 /* menus de la carte Transition : jamais plus larges que la carte */
 #playOrder,#pairPick{width:100%;max-width:100%;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+
+.stems-exp{flex-direction:column;align-items:flex-start}
+.stems-exp label{display:flex;gap:.5rem;align-items:center;font-weight:600}
+.stems-exp input{width:1.1rem;height:1.1rem}

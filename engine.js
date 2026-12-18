@@ -486,16 +486,20 @@ function sampleCurve(points,T,hz=200){
 const autoOf=(plan,target)=>plan.automation.find(x=>x.target===target)?.points;
 // Platines du clip (lecture de A avec boucle/frein, balayages de filtres, 3 bandes, gains) calculées dans le worker (dsp.js) :
 // aucun BiquadFilterNode automatisé, donc un rendu identique sur Safari/iPhone et sur Chrome. Calculées une fois par essai, réutilisées par tous les rendus.
-async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null){
+async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
   const sr=ctx.sampleRate,T=plan.T,n=Math.ceil(T*sr),hz=200,cv=side=>{const o={};for(const k of ['gain','hpfHz','lpfHz','gLow','gMid','gHigh']){const pts=autoOf(plan,side+'.'+k);if(pts)o[k]=sampleCurve(pts,T,hz)}return o};
   const a0=Math.round(plan.exit.time*sr),pre=Math.round(((plan.loop?plan.loop.len:0)+0.06)*sr),s0=Math.max(0,a0-pre),s1=Math.min(A.buffer.length,a0+Math.ceil((plan.Lo+0.15)*sr));
   const aL=Aprep?Aprep.L.slice():A.buffer.getChannelData(0).slice(s0,s1),aR=Aprep?Aprep.R.slice():A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)).slice(s0,s1);
   const bL=Bclip.getChannelData(0).slice(),bR=Bclip.getChannelData(1).slice();
   const wantPre=!!(autoOf(plan,'A.echoSend')||(autoOf(plan,'A.reverbSend')&&plan.reverb));
+  // séparation IA (expérimental) : seulement si le plan règle les médiums ou les bandes, c'est-à-dire si les deux titres se superposent
+  let stemsA=null,stemsB=null,stemTr=[];
+  if(sep&&(autoOf(plan,'A.gMid')||autoOf(plan,'B.gMid'))){stemsA=await sep(aL,aR,sr);stemsB=await sep(bL,bR,sr);
+    for(const st of [stemsA,stemsB])for(const v of Object.values(st))stemTr.push(v.L.buffer,v.R.buffer)}
   const r=await engine.call({op:'decks',sr,n,hz,wantPre,A:{L:aL,R:aR,off:Aprep?Aprep.off:a0-s0},B:{L:bL,R:bR},cvA:cv('A'),cvB:cv('B'),
-    p:{Lo:plan.Lo,loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer]);
+    stemsA,stemsB,p:{Lo:plan.Lo,loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
   const buf=x=>{if(!x)return null;const b=ctx.createBuffer(2,x.L.length,sr);b.getChannelData(0).set(x.L);b.getChannelData(1).set(x.R);return b};
-  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B)};
+  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),stems:!!stemsA};
 }
 async function renderGraph({sr,plan,decks,solo=null,master=null}){
   const T=plan.T,len=Math.ceil(T*sr),off=new OfflineAudioContext(2,len,sr),BUT=-3.0103;
@@ -580,7 +584,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   }
   const Bclip=ctx.createBuffer(2,outLen,sr);Bclip.getChannelData(0).set(prep.L,bd);Bclip.getChannelData(1).set(prep.R,bd);
   const resume=(i0+prep.resume)/sr; // position exacte (en échantillons entiers) du titre B natif où reprend la lecture
-  const decks=await makeDecks(ctx,engine,A,plan,Bclip,Aprep);
+  const tSep=performance.now(),decks=await makeDecks(ctx,engine,A,plan,Bclip,Aprep,opts.stems||null),sepMs=Math.round(performance.now()-tSep);
   const rend=master=>renderGraph({sr,plan,decks,master});
   let mixBuf=await rend(null),viol=[],limitedDb=0;
   // volume : référence = niveau de A au début, niveau de B à la fin ; correction mesurée puis ré-rendu
@@ -660,7 +664,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   {const X=Math.round(0.03*sr),r=Math.round(resume*sr),gB=plan.gains.B,N=mixBuf.length;
    for(let c=0;c<2;c++){const y=mixBuf.getChannelData(c),x=B.buffer.getChannelData(Math.min(c,B.buffer.numberOfChannels-1));
      for(let j=0;j<X;j++){const i=N-X+j,k=r-X+j;if(i<0||k<0)continue;const w=0.5-0.5*Math.cos(Math.PI*(j+1)/X);y[i]=y[i]*(1-w)+x[k]*gB*w}}}
-  return {buffer:mixBuf,resume,plan:{...plan,verifier:v},T};
+  return {buffer:mixBuf,resume,plan:{...plan,verifier:v,stemsUsed:decks.stems,stemsMs:decks.stems?sepMs:null},T};
 }
 /* Essaie les plans dans l'ordre et joue le premier qui passe la vérification.
    - un échec de calage ou de tempo tient au point de mix (même étirement pour toutes les techniques) : les autres plans au même point sont sautés ;
@@ -675,7 +679,16 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
     if(p.align&&log.length&&performance.now()-t0>budget){log.push({technique:p.technique,skipped:'budget de calcul écoulé'});continue}
     const r=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache}),v=r.plan.verifier;
     log.push({technique:p.technique,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
-    if(v.passed){r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;return r}
+    if(v.passed){r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
+      // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
+      if(opts.separate){
+        try{const r2=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
+          if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0)});
+            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; seule la voix suit le passage des voix, les instruments ne baissent qu\'à moitié, la batterie reste continue.'];return r2}
+          r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification.':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
+        }catch(e){r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
+      }
+      return r}
     if(v.violations.some(x=>/^Calage|^Tempo|^Réanalyse/.test(x)))badPoints.add(pointOf(p));
   }
   const e=new Error('Aucune des '+log.filter(x=>!x.skipped).length+' transitions essayées n\'a passé la vérification audio.');e.attemptLog=log;throw e;

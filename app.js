@@ -202,6 +202,15 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Vue client / vue administrateur : seul l'administrateur voit la technique, les courbes, les effets et les explications des transitions.
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
+// Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js'));
+const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
+const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t};
+const stemSep=async(L,R,sr)=>{const m=await loadStems(),t0=performance.now();const r=await m.separate(L,R,sr,stemMsg);stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s · '+(m.info.backend||''));return r};
+async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
+  if(!on){stemMsg('Désactivée. La prochaine transition sera préparée sans séparation.');rePrep();return}
+  try{const m=await loadStems();await m.ready(stemMsg);stemMsg('Modèle prêt ('+m.info.backend+', chargé en '+(m.info.loadMs/1000).toFixed(1).replace('.',',')+' s). La prochaine transition utilisera la séparation.');rePrep()}
+  catch(e){stemMsg('Impossible de charger le modèle : '+String(e&&e.message||e).slice(0,160));$('stemsExp').checked=false;ls('stemsExp','0')}}
 function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
   document.body.classList.toggle('vue-client',!adm||asClient);$('adminPanel').hidden=!adm||asClient;$('clientPreview').hidden=!(adm&&asClient);
   $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';if(typeof renderAll==='function')try{renderAll()}catch{}}
@@ -275,6 +284,8 @@ function bindAccount(){
   const out=async()=>{await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];renderAccount();showGate('login');gateMsg('Déconnecté.')};
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
+  $('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;
+  if(ls('stemsExp')==='1')loadStems().then(m=>m.ready(stemMsg)).then(()=>stemMsg('Modèle prêt. Les transitions utilisent la séparation IA.')).catch(e=>stemMsg('Modèle indisponible : '+String(e&&e.message||e).slice(0,160)));
   $('viewAsClient').onclick=()=>{ls('asClient',ls('asClient')==='1'?'0':'1');applyView();if(ls('asClient')==='1')window.scrollTo({top:0,behavior:'smooth'})};
   $('backToAdmin').onclick=()=>{ls('asClient','0');applyView()};
   A.onAuth((event)=>{ // pas d'appel réseau dans le rappel lui-même (recommandation de supabase-js)
@@ -342,7 +353,7 @@ async function buildMix(i,j,planOpts={}){
   const A={analysis:S.tracks[i].analysis,buffer:bufA,name:S.tracks[i].name},B={analysis:S.tracks[j].analysis,buffer:bufB,name:S.tracks[j].name};
   const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j))});
   if(!pl.ok)return {none:pl.reason||pl.code};
-  return {res:await buildBest(c,getEngine(),A,B,pl.plans)};
+  return {res:await buildBest(c,getEngine(),A,B,pl.plans,stemsEnabled()?{separate:stemSep}:{})};
 }
 const BUILD_MARGIN={discret:6,equilibre:8,dj:12,long:22};
 async function prepareNext(o={}){
