@@ -1,11 +1,12 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Labo IA</title>
-<style>body{background:#0b1420;color:#e8f1f8;font:14px/1.5 monospace;padding:16px}</style></head>
-<body><pre id="o">Labo IA — test de la séparation en 4 pistes sur un signal synthétique (aucune musique)
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>body{background:#0b1420;color:#e8f1f8;font:15px/1.5 -apple-system,system-ui,sans-serif;padding:16px}pre{white-space:pre-wrap;word-break:break-word;font:13px/1.5 ui-monospace,monospace}#etat{font-size:1.2rem;font-weight:700;color:#8fe3ff;margin:12px 0}</style></head>
+<body><div id="etat">Démarrage…</div><pre id="o">Labo IA — test de la séparation en 4 pistes sur un signal synthétique (aucune musique)
 </pre>
 <script type="module">
-import {separate,info} from './stems.js';
-const out=document.getElementById('o'),log=t=>{out.textContent+=t+'\n'};
+import {separate,ready,info} from './stems.js';
+const out=document.getElementById('o'),log=t=>{out.textContent+=t+'\n'},etat=document.getElementById('etat');let phase='Démarrage',tStart=performance.now();
+const tick=setInterval(()=>{etat.textContent=phase+' · '+Math.round((performance.now()-tStart)/1000)+' s'},500);const st=m=>{phase=m;document.title=m};
 window.__done=false;window.__res=null;
 // signal synthétique de 12 s à 48 kHz (comme un iPhone) : « voix » (son harmonique à vibrato, par syllabes), batterie (kick + caisse claire), basse
 const sr=48000,n=sr*12,L=new Float32Array(n),R=new Float32Array(n),parts={voix:new Float32Array(n),batterie:new Float32Array(n),basse:new Float32Array(n)};
@@ -22,15 +23,17 @@ const corr=(a,b)=>{let x=0,y=0,z=0;for(let i=0;i<a.length;i++){x+=a[i]*b[i];y+=a
 log('navigateur : '+navigator.userAgent);log('WebGPU disponible : '+!!navigator.gpu);
 const t0=performance.now();
 try{
-  const r=await separate(L,R,sr,m=>{document.title=m;if(!/%/.test(m)||/100 %/.test(m))log(m)},{allowCpu:true});
-  const ms=performance.now()-t0,sum=new Float32Array(n);for(const k of Object.keys(r))for(let i=0;i<n;i++)sum[i]+=r[k].L[i];
+  st('Chargement du moteur et du modèle (172 Mo la première fois)');await ready(st,{allowCpu:true});log('Modèle prêt en '+(info.loadMs/1000).toFixed(1)+' s · moteur : '+info.backend);
+  const t1=performance.now();st('Séparation de 12 s de signal');const r=await separate(L,R,sr,st,{allowCpu:true});
+  const ms=performance.now()-t1,sum=new Float32Array(n);for(const k of Object.keys(r))for(let i=0;i<n;i++)sum[i]+=r[k].L[i];
   let err=0;for(let i=0;i<n;i++)err+=(sum[i]-L[i])**2;
-  const res={moteur:info.backend,chargementModele_s:+(info.loadMs/1000).toFixed(1),total_s:+(ms/1000).toFixed(1),
+  const res={moteur:info.backend,chargementModele_s:+(info.loadMs/1000).toFixed(1),separation_s:+(ms/1000).toFixed(1),vitesse:+(12/(ms/1000)).toFixed(2)+' × le temps réel',
     longueurs:Object.fromEntries(Object.entries(r).map(([k,v])=>[k,v.L.length])),
     niveaux_dB:Object.fromEntries(Object.entries(r).map(([k,v])=>[k,+(20*Math.log10(rms(v.L)/rms(L)+1e-9)).toFixed(1)])),
     ressemblance:{voix_vs_pisteVoix:+corr(parts.voix,r.vocals.L).toFixed(2),batterie_vs_pisteBatterie:+corr(parts.batterie,r.drums.L).toFixed(2),basse_vs_pisteBasse:+corr(parts.basse,r.bass.L).toFixed(2)},
     reconstruction_dB:+(10*Math.log10(err/n/(rms(L)**2))).toFixed(1)};
-  window.__res=res;log(JSON.stringify(res,null,1));
-}catch(e){log('ERREUR : '+(e&&e.stack||e));window.__res={erreur:String(e&&e.message||e)}}
+  window.__res=res;clearInterval(tick);etat.textContent='Terminé ✓';
+  log('\nRÉSULTAT\nMoteur : '+res.moteur+'\nChargement du modèle : '+res.chargementModele_s+' s\nSéparation de 12 s : '+res.separation_s+' s ('+res.vitesse+')\nRessemblance basse '+res.ressemblance.basse_vs_pisteBasse+' · batterie '+res.ressemblance.batterie_vs_pisteBatterie+' · voix de synthèse '+res.ressemblance.voix_vs_pisteVoix+'\nReconstruction : '+res.reconstruction_dB+' dB');
+}catch(e){clearInterval(tick);etat.textContent='Erreur ✗';log('ERREUR : '+(e&&e.stack||e));window.__res={erreur:String(e&&e.message||e)}}
 window.__done=true;
 </script></body></html>
