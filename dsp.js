@@ -1,0 +1,185 @@
+/* Ondes — traitements audio du worker, identiques sur tous les navigateurs (aucun nœud WebAudio automatisé) :
+   étirement WSOLA avec verrouillage des attaques, filtres à variable d'état, platines A/B, limiteur à anticipation. Aucun Math.random. */
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+/* ---------- Attaques fortes (kick, clap, caisse claire) ----------
+ Blocs de ~3 ms ; montée d'énergie (large bande et dérivée, qui accentue les aigus) d'au moins 6 dB sur la moyenne des 24 ms précédentes,
+ bloc à moins de 18 dB du maximum local (2 s). Écart minimal 90 ms : les roulements de charleston ne sont pas retenus. */
+export function strongOnsets(L,R,sr){
+  const B=Math.max(32,Math.round(0.003*sr)),nb=Math.floor(L.length/B),e0=new Float64Array(nb),e1=new Float64Array(nb);
+  let prev=0;
+  for(let b=0;b<nb;b++){let s0=0,s1=0;for(let i=b*B;i<(b+1)*B;i++){const x=0.5*(L[i]+R[i]);s0+=x*x;const d=x-prev;s1+=d*d;prev=x}e0[b]=s0/B+1e-12;e1[b]=s1/B+1e-12}
+  const W=Math.round(2/(B/sr)),loc=new Float64Array(nb);
+  { // maximum local sur ±1 s (par blocs de W/2, approximation suffisante)
+    const h=Math.max(1,W>>1),nc=Math.ceil(nb/h),cm=new Float64Array(nc);
+    for(let c=0;c<nc;c++){let m=0;for(let b=c*h;b<Math.min(nb,(c+1)*h);b++)if(e0[b]>m)m=e0[b];cm[c]=m}
+    for(let b=0;b<nb;b++){const c=(b/h)|0;loc[b]=Math.max(cm[c],c>0?cm[c-1]:0,c+1<nc?cm[c+1]:0)}
+  }
+  const out=[],strength=[],minGap=Math.round(0.09*sr/B);let last=-1e9;
+  for(let b=8;b<nb;b++){
+    let m0=0,m1=0;for(let k=b-8;k<b;k++){m0+=e0[k];m1+=e1[k]}m0/=8;m1/=8;
+    const rise=Math.max(10*Math.log10(e0[b]/m0),10*Math.log10(e1[b]/m1));
+    if(rise>=6&&10*Math.log10(e0[b]/loc[b])>-18){
+      if(b-last>=minGap){out.push(b*B);strength.push(rise);last=b}
+      else if(rise>strength[strength.length-1]){out[out.length-1]=b*B;strength[strength.length-1]=rise;last=b}
+    }
+  }
+  return Int32Array.from(out);
+}
+
+/* ---------- Étirement WSOLA à rapport variable ----------
+ Fenêtre 70 ms, recouvrement 75 %, tolérance ±12 ms ; le critère est la ressemblance avec la continuation naturelle du bloc précédent.
+ Verrouillage des attaques : quand une attaque forte entre dans la fenêtre, le bloc est placé pour qu'elle tombe exactement à son instant théorique,
+ puis les blocs suivants prolongent le même passage tant qu'ils la contiennent (toutes les copies de l'attaque coïncident : pas de « flam », pas d'attaque doublée). */
+export function stretch(inL,inR,sr,startIn,n,rateAt,onsets=null){
+  const N=2*Math.round(0.07*sr/2),Hs=N/4,tol=Math.round(0.012*sr),D=4,len=inL.length;
+  const win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=0.5-0.5*Math.cos(2*Math.PI*(i+0.5)/N);
+  const dl=Math.floor(len/D),m=new Float32Array(dl);
+  for(let i=0;i<dl;i++){let s=0;for(let j=0;j<D;j++)s+=inL[i*D+j]+inR[i*D+j];m[i]=s/(2*D)}
+  const outL=new Float32Array(n+N),outR=new Float32Array(n+N),ws=new Float32Array(n+N);
+  const add=(pos,o)=>{for(let i=0;i<N;i++){const k=pos+i;if(k<0||k>=len)continue;const w=win[i];outL[o+i]+=inL[k]*w;outR[o+i]+=inR[k]*w;ws[o+i]+=w}};
+  let nominal=startIn,prev=Math.round(startIn);add(prev,0);
+  const Nc=N>>1,Ncd=Nc/D|0;
+  let oi=0,lockTau=-1,locks=0,skipped=0;
+  const ons=onsets||new Int32Array(0);
+  for(let o=Hs;o<n;o+=Hs){
+    nominal+=Hs*rateAt((o-Hs/2)/sr);
+    const c0=Math.round(nominal),t0=prev+Hs;let chosen=c0,done=false;
+    if(lockTau>=0){
+      if(o<=lockTau+Hs&&t0>=0&&t0+N<len&&Math.abs(t0-c0)<=2*tol){chosen=t0;done=true}else lockTau=-1;
+    }
+    if(!done&&ons.length){
+      const r=Math.max(0.25,rateAt(o/sr));
+      while(oi<ons.length&&o+(ons[oi]-c0)/r<o)oi++; // attaques déjà passées
+      if(oi<ons.length){
+        const tau=o+(ons[oi]-c0)/r; // instant de sortie théorique de l'attaque
+        if(tau<o+N){
+          const c=Math.round(ons[oi]-(tau-o));
+          if(c>=0&&c+N<len&&Math.abs(c-c0)<=tol){chosen=c;done=true;lockTau=tau;locks++}else skipped++;
+          oi++;
+        }
+      }
+    }
+    if(!done){
+      if(t0+N<len&&c0-tol>0&&c0+tol+N<len){
+        const td=Math.round(t0/D);let et=0;for(let j=0;j<Ncd;j++)et+=m[td+j]*m[td+j];
+        let best=-2,bc=c0;
+        for(let c=c0-tol;c<=c0+tol;c+=D){const cd=Math.round(c/D);let num=0,ec=0;for(let j=0;j<Ncd;j++){const x=m[cd+j];num+=x*m[td+j];ec+=x*x}const r=num/Math.sqrt(et*ec+1e-12);if(r>best){best=r;bc=c}}
+        let bf=-2;chosen=bc;
+        let et2=0;for(let j=0;j<Nc;j++){const x=0.5*(inL[t0+j]+inR[t0+j]);et2+=x*x}
+        for(let c=bc-D;c<=bc+D;c++){let num=0,ec=0;for(let j=0;j<Nc;j+=2){const x=0.5*(inL[c+j]+inR[c+j]),y=0.5*(inL[t0+j]+inR[t0+j]);num+=x*y;ec+=x*x}const r=num/Math.sqrt(et2*ec/2+1e-12);if(r>bf){bf=r;chosen=c}}
+      }else chosen=clamp(c0,0,Math.max(0,len-N-1));
+    }
+    add(chosen,o);prev=chosen;
+  }
+  for(let i=0;i<n;i++){const w=Math.max(ws[i],1e-4);outL[i]/=w;outR[i]/=w}
+  return {L:outL.subarray(0,n),R:outR.subarray(0,n),locks,skipped};
+}
+
+/* ---------- Filtres à variable d'état (topologie TPT) ----------
+ Deux étages Butterworth en cascade = Linkwitz-Riley 24 dB/oct, comme avant. La fréquence peut changer à chaque échantillon sans « zipper » ni craquement,
+ à la différence des BiquadFilterNode automatisés, dont le comportement varie selon le moteur du navigateur (Safari/iPhone ≠ Chrome). */
+const K2=Math.SQRT2;
+function svf(x,y,type,fcAt,sr,stages=2){
+  const n=x.length,s1=new Float64Array(stages),s2=new Float64Array(stages),blk=32,ny=0.45*sr;
+  let gA=Math.tan(Math.PI*clamp(fcAt(0),10,ny)/sr);
+  for(let b=0;b<n;b+=blk){
+    const e=Math.min(n,b+blk),gB=Math.tan(Math.PI*clamp(fcAt(e),10,ny)/sr);
+    for(let i=b;i<e;i++){
+      const g=gA+(gB-gA)*(i-b)/blk,a1=1/(1+g*(g+K2)),a2=g*a1,a3=g*a2;let v=x[i];
+      for(let s=0;s<stages;s++){
+        const v3=v-s2[s],v1=a1*s1[s]+a2*v3,v2=s2[s]+a2*s1[s]+a3*v3;s1[s]=2*v1-s1[s];s2[s]=2*v2-s2[s];
+        v=type==='lowpass'?v2:v-K2*v1-v2;
+      }
+      y[i]=v;
+    }
+    gA=gB;
+  }
+  return y;
+}
+const curveAt=(c,hz)=>c?(i,sr)=>{const p=i/sr*hz,k=Math.floor(p);if(k<=0)return c[0];if(k>=c.length-1)return c[c.length-1];const q=p-k;return c[k]+(c[k+1]-c[k])*q}:null;
+function cubic(x,p){const i=Math.floor(p),t=p-i,x0=x[i-1]||0,x1=x[i]||0,x2=x[i+1]||0,x3=x[i+2]||0;return x1+0.5*t*(x2-x0+t*(2*x0-5*x1+4*x2-x3+t*(3*(x1-x2)+x3-x0)))}
+
+/* Matière brute de A dans le temps du clip : lecture simple, boucle (raccords en fondu de 12 ms qui finissent pile sur le point de bouclage), ou frein (vitesse variable, interpolation cubique). */
+export function deckARaw(seg,off,sr,n,p){
+  const L=new Float32Array(n),R=new Float32Array(n),endA=Math.round((p.Lo+0.02)*sr),fo=Math.round(0.005*sr);
+  if(p.loop){
+    const iS=Math.round(p.loop.start*sr),Ls=Math.max(1,Math.round(p.loop.len*sr)),L0=off+iS-Ls,xf=Math.min(Math.round(0.012*sr),Ls>>2);
+    for(let i=0;i<Math.min(n,endA);i++){const k=i<iS?off+i:L0+((i-iS)%Ls);L[i]=seg.L[k]||0;R[i]=seg.R[k]||0}
+    for(let sm=iS;sm<Math.min(n,endA);sm+=Ls){ // le passage qui précède chaque point de bouclage glisse vers ce qui précède le début de la boucle
+      for(let u=0;u<xf;u++){const i=sm-xf+u;if(i<0)continue;const w=0.5-0.5*Math.cos(Math.PI*(u+0.5)/xf),k=L0-xf+u;L[i]=L[i]*(1-w)+(seg.L[k]||0)*w;R[i]=R[i]*(1-w)+(seg.R[k]||0)*w}
+    }
+  }else if(p.brake){
+    const bs=p.brake.start,bd=p.brake.dur,cv=new Float32Array(128);for(let i=0;i<128;i++)cv[i]=Math.max(0.03,(1-i/127)**1.7);
+    const rate=t=>{if(t<=bs)return 1;const q=(t-bs)/bd*127;if(q>=127)return cv[127];const k=Math.floor(q);return cv[k]+(cv[k+1]-cv[k])*(q-k)};
+    let pos=0;
+    for(let i=0;i<n;i++){if(pos>=endA)break;L[i]=cubic(seg.L,off+pos);R[i]=cubic(seg.R,off+pos);pos+=rate((i+0.5)/sr)}
+  }else{
+    for(let i=0;i<Math.min(n,endA);i++){L[i]=seg.L[off+i]||0;R[i]=seg.R[off+i]||0}
+  }
+  // A est coupé à la fin de son rôle : 5 ms de fondu plutôt qu'une marche
+  let last=n-1;for(;last>=0;last--)if(L[last]!==0||R[last]!==0)break;
+  for(let j=0;j<fo&&last-j>=0;j++){const w=j/fo;L[last-j]*=w;R[last-j]*=w}
+  return {L,R};
+}
+
+/* Une platine : passe-haut → passe-bas (balayages) → 3 bandes éventuelles → gain. Renvoie aussi le signal avant gain (envoi d'écho/réverbération). */
+export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre){
+  const n=L.length,ch=[L,R].map(x=>Float32Array.from(x));
+  const fHp=curveAt(cv.hpfHz,hz),fLp=curveAt(cv.lpfHz,hz);
+  for(const x of ch){
+    if(fHp)svf(x,x,'highpass',i=>fHp(i,sr),sr);
+    if(fLp)svf(x,x,'lowpass',i=>fLp(i,sr),sr);
+  }
+  const pre=wantPre?ch.map(x=>Float32Array.from(x)):null;
+  const gc=curveAt(cv.gain,hz);
+  if(bands){
+    const [F1,F2]=bandsHz||[250,2500],gl=curveAt(cv.gLow,hz),gm=curveAt(cv.gMid,hz),gh=curveAt(cv.gHigh,hz),k=()=>F1,k2=()=>F2;
+    for(const x of ch){
+      const lo=svf(x,new Float32Array(n),'lowpass',k,sr),hi1=svf(x,new Float32Array(n),'highpass',k,sr),mid=svf(hi1,new Float32Array(n),'lowpass',k2,sr),hi=svf(x,new Float32Array(n),'highpass',k2,sr);
+      for(let i=0;i<n;i++)x[i]=(lo[i]*(gl?gl(i,sr):1)+mid[i]*(gm?gm(i,sr):1)+hi[i]*(gh?gh(i,sr):1))*(gc?gc(i,sr):1)*gain;
+    }
+  }else for(const x of ch)for(let i=0;i<n;i++)x[i]*=(gc?gc(i,sr):1)*gain;
+  return {L:ch[0],R:ch[1],pre};
+}
+
+/* ---------- Limiteur ----------
+ 1) étage lent : la moitié (en dB) de la réduction nécessaire, lissée sur ~1,2 s (le niveau descend doucement là où le mélange est trop chaud) ;
+ 2) étage rapide à anticipation 5 ms et retour 200 ms : le gain atteint sa valeur avant la crête et ne module pas l'onde des basses
+    (l'ancien limiteur, attaque 3 ms / retour 80 ms, suivait presque chaque coup de 808 et pouvait faire grésiller). */
+function slidingMin(a,w){ // minimum sur [i, i+w-1] (van Herk / Gil-Werman)
+  const n=a.length,f=new Float32Array(n),b=new Float32Array(n),out=new Float32Array(n);
+  for(let i=0;i<n;i++)f[i]=i%w===0?a[i]:Math.min(f[i-1],a[i]);
+  for(let i=n-1;i>=0;i--)b[i]=(i%w===w-1||i===n-1)?a[i]:Math.min(b[i+1],a[i]);
+  for(let i=0;i<n;i++){const j=Math.min(n-1,i+w-1);out[i]=Math.min(b[i],f[j])}
+  return out;
+}
+export function limit(L,R,sr,ceil){
+  const n=L.length,need=new Float32Array(n);
+  for(let i=0;i<n;i++){const pk=Math.max(Math.abs(L[i]),Math.abs(R[i]));need[i]=pk>ceil?ceil/pk:1}
+  // étage lent (blocs de 10 ms)
+  const B=Math.round(0.01*sr),nb=Math.ceil(n/B),blk=new Float32Array(nb);
+  for(let b=0;b<nb;b++){let m=1;for(let i=b*B;i<Math.min(n,(b+1)*B);i++)if(need[i]<m)m=need[i];blk[b]=Math.log(m)}
+  const H=60,mn=new Float32Array(nb);for(let b=0;b<nb;b++){let m=0;for(let k=Math.max(0,b-H);k<=Math.min(nb-1,b+H);k++)if(blk[k]<m)m=blk[k];mn[b]=m}
+  const slow=new Float32Array(nb);for(let b=0;b<nb;b++){let s=0,c=0;for(let k=Math.max(0,b-H);k<=Math.min(nb-1,b+H);k++){s+=mn[k];c++}slow[b]=Math.exp(0.5*s/c)}
+  const gs=i=>{const p=i/B-0.5,k=Math.floor(p);if(k<0)return slow[0];if(k>=nb-1)return slow[nb-1];return slow[k]+(slow[k+1]-slow[k])*(p-k)};
+  const req=new Float32Array(n);for(let i=0;i<n;i++){const g=gs(i);req[i]=Math.min(1,need[i]/g)}
+  // étage rapide
+  const la=Math.max(1,Math.round(0.005*sr)),w=la+1,mnf=slidingMin(req,w),rel=Math.exp(-1/(0.2*sr)),r=new Float32Array(n);
+  let g=1;for(let i=0;i<n;i++){g=Math.min(mnf[i],1-(1-g)*rel);r[i]=g}
+  let acc=0,maxRed=1;const q=new Float32Array(w);for(let i=0;i<w;i++)q[i]=1;acc=w;
+  for(let i=0;i<n;i++){acc+=r[i]-q[i%w];q[i%w]=r[i];const gf=Math.min(1,acc/w)*gs(i);L[i]*=gf;R[i]*=gf;if(gf<maxRed)maxRed=gf}
+  return maxRed;
+}
+
+/* ---------- Mesure de craquements ----------
+ Résidu d'un prédicteur linéaire d'ordre 2 (dérivée seconde) : un craquement est un pic très au-dessus du niveau local du résidu (fenêtre 20 ms),
+ isolé (moins de 0,6 ms) — une attaque de batterie, elle, élève le résidu sur plusieurs millisecondes. Renvoie le nombre de pics par seconde. */
+export function clickRate(L,R,sr,from=0,to=L.length){
+  const W=Math.round(0.02*sr),iso=Math.max(2,Math.round(0.0006*sr));let cnt=0;
+  const d=new Float32Array(to-from);for(let i=from+2;i<to;i++){const x=0.5*(L[i]+R[i]),x1=0.5*(L[i-1]+R[i-1]),x2=0.5*(L[i-2]+R[i-2]);d[i-from]=Math.abs(x-2*x1+x2)}
+  let e=0;for(let i=0;i<Math.min(W,d.length);i++)e+=d[i]*d[i];
+  for(let i=W;i<d.length-W;i++){e+=d[i]*d[i]-d[i-W]*d[i-W];const rms=Math.sqrt(Math.max(e,1e-20)/W);
+    if(d[i]>8*rms&&d[i]>1e-3){let wide=0;for(let k=i-3*iso;k<=i+3*iso;k++)if(k!==i&&Math.abs(k-i)>iso&&d[k]>4*rms)wide++;if(!wide){cnt++;i+=iso}}}
+  return cnt/((to-from)/sr);
+}

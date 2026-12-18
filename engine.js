@@ -72,7 +72,8 @@ function barInfo(a){
   return {db,barDur:median(d)};
 }
 const barTime=(info,i)=>i<info.db.length?info.db[i]:info.db[info.db.length-1]+(i-info.db.length+1)*info.barDur;
-export const normGain=(a,target=CONFIG.targetLUFS)=>clamp(10**((target-a.loudness.integratedLUFS)/20),0.25,2);
+// gain de normalisation : cible en LUFS, sans jamais porter la crête du titre au-dessus de −1 dBFS (0,891)
+export const normGain=(a,target=CONFIG.targetLUFS)=>{const g=clamp(10**((target-a.loudness.integratedLUFS)/20),0.25,2);return a.peak>0?Math.max(0.25,Math.min(g,0.891/a.peak)):g};
 
 function tempoMatch(a,b){
   const tA=a.grid.beatBPM,tB=b.grid.beatBPM;let best=null;
@@ -96,6 +97,27 @@ export function harmony(a,b){
 }
 /* Intensité automatique : règles explicites (pas d'apprentissage). La durée du recouvrement suit l'intro de B (ce qui jouera sous la fin de A)
    et la fin de A ; elle est raccourcie quand le tempo doit être beaucoup étiré ou que les tonalités se heurtent. */
+/* Dosage des effets, séparément pour la sortie (A) et l'entrée (B), d'après l'énergie réelle des mesures qui se superposent
+ (niveau de chaque mesure par rapport à la moyenne du titre), le tempo et l'harmonie. 1 = réglage d'origine de la technique ; 0,5 = léger ; 1,3 = marqué. */
+export function fxAmounts(a,b,c,tm,H){
+  const bl=(x,i0,n)=>{const v=(x.perBar?.barLUFS||[]).slice(i0,i0+Math.max(1,n)).filter(Number.isFinite);return v.length?v.reduce((s,y)=>s+y,0)/v.length-x.loudness.integratedLUFS:null};
+  const relA=bl(a,c.e,c.N),relB=bl(b,c.f,Math.min(c.N,4)),out={v:1,why:[]},inn={v:1,why:[]},f=x=>(x>0?'+':'')+x.toFixed(0)+' dB';
+  if(relA!=null){if(relA<=-6){out.v-=0.35;out.why.push('le sortant baisse déjà de lui-même ('+f(relA)+')')}else if(relA<=-3){out.v-=0.15;out.why.push('fin déjà allégée ('+f(relA)+')')}else if(relA>=-1.5){out.v+=0.15;out.why.push('le sortant est encore à pleine énergie')}}
+  if(relB!=null){if(relB<=-6){inn.v-=0.35;inn.why.push('intro calme, l\'entrant arrive doucement de lui-même ('+f(relB)+')')}else if(relB<=-3){inn.v-=0.15;inn.why.push('début plus léger que le reste du titre ('+f(relB)+')')}else if(relB>=-1.5){inn.v+=0.15;inn.why.push('l\'entrant démarre à pleine énergie')}}
+  if(relA!=null&&relB!=null){const d=relB-relA;if(d>=4){inn.v+=0.1;inn.why.push('nettement plus fort que la fin du sortant')}else if(d<=-4){out.v+=0.1;out.why.push('nettement plus fort que le début de l\'entrant')}}
+  if(tm.mode==='echo'){out.v+=0.2;out.why.push('tempos trop éloignés pour un calage : la sortie masque la bascule')}
+  if(H.tier==='clash'){out.v+=0.1;inn.v+=0.1;out.why.push('tonalités éloignées');inn.why.push('tonalités éloignées')}
+  if(tm.mode!=='echo'&&Math.abs(tm.gap)>CONFIG.gap.direct){inn.v+=0.05;inn.why.push('étirement de '+(Math.abs(tm.gap)*100).toFixed(0)+' %')}
+  out.v=clamp(out.v,0.5,1.3);inn.v=clamp(inn.v,0.5,1.3);return {out,in:inn,relA,relB};
+}
+function applyFx(automation,fx,floorHz,tech){
+  const kO=clamp(0.5+0.5*fx.out.v,0.75,1.15),kI=clamp(0.5+0.5*fx.in.v,0.75,1.15),send=Math.max(tech==='echo-out'?0.7:0.3,fx.out.v);
+  const map={
+    'A.echoSend':v=>Math.min(1,v*send),'A.reverbSend':v=>Math.min(1,v*send),
+    'A.lpfHz':v=>Math.max(120,20000*Math.pow(v/20000,kO)),'A.hpfHz':v=>Math.min(5000,20*Math.pow(Math.max(v,20)/20,kO)),
+    'B.hpfHz':v=>v<=floorHz?v:Math.min(5000,floorHz*Math.pow(v/floorHz,kI)),'B.lpfHz':v=>Math.max(250,20000*Math.pow(v/20000,kI))};
+  for(const o of automation){const m=map[o.target];if(m)o.points=o.points.map(p=>({...p,v:m(p.v)}))}
+}
 export function autoIntensity(a,b){
   const iA=barInfo(a),iB=barInfo(b);
   if(!iA||!iB)return {intensity:'equilibre',reason:'grille de mesures incomplète, réglage moyen'};
@@ -337,6 +359,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const mk=(tech,c)=>{
     const spec=SPEC[tech],sync=spec.sync,beat=c.barSec/4,hb=c.hold*c.barSec,rb=c.ramp*c.barSec;
     const {automation,effects,extra}=autoTech(tech,cfg,{...c,harm:H.known?H.score:undefined});
+    const fx=fxAmounts(a,b,c,{...tm,mode:sync?tm.mode:'echo'},H);applyFx(automation,fx,cfg.floorHz,tech);
     if(sync&&c.mode!=='echo')effects.push({type:'tempoBack',start:+(c.Lo+hb).toFixed(2),end:+(c.Lo+hb+rb).toFixed(2)});
     const ex=[];
     const why={
@@ -372,6 +395,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     else ex.push('Écart de tempo de '+(Math.abs(tm.gap)*100).toFixed(1)+' % : l\'entrant n\'est pas étiré, il garde son tempo d\'origine ('+tm.tB.toFixed(1)+' BPM) ; aucun calage kick/clap n\'est possible, la bascule se fait sur un temps fort.');
     ex.push('Phrasé : sortie au début de la mesure '+c.e+', bascule sur la mesure '+(c.e+c.N)+' ('+phraseWord(c.e+c.N)+'), entrée sur la mesure '+c.f+' de l\'entrant ('+phraseWord(c.f)+').');
     ex.push(H.text+(H.tier==='clash'&&sync?' Recouvrement limité à '+c.N+' mesures.':''));
+    {const lab=v=>v<0.8?'légers':v>1.1?'marqués':'moyens';
+     ex.push('Effets dosés pour cette paire : en sortie '+lab(fx.out.v)+(fx.out.why.length?' ('+fx.out.why.join(', ')+')':'')+' ; en entrée '+lab(fx.in.v)+(fx.in.why.length?' ('+fx.in.why.join(', ')+')':'')+'.')}
     for(const n of note)ex.push(n);
     if(!forced&&opts.learnBias){const v=opts.learnBias[tech]||0;
       if(v>=1)ex.push('Apprentissage : technique mise en avant par les avis et les mesures dans ce contexte, les tiens et ceux du modèle commun (score '+v.toFixed(1).replace('.',',')+').');
@@ -380,7 +405,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       exit:{bar:c.e,time:+c.t0.toFixed(3)},entry:{bar:c.f,time:+iB.db[c.f].toFixed(3)},overlapBars:c.N,Lo:+c.Lo.toFixed(3),barSec:+c.barSec.toFixed(4),beatSec:+beat.toFixed(4),
       holdBars:c.hold,rampBars:sync&&c.mode!=='echo'?c.ramp:0,T:+c.T.toFixed(3),inputSpan:+c.span.toFixed(3),rate:{points:c.rm,overlap:tm.rate},
       align:sync&&c.mode!=='echo',bDelay:0,...extra,loop:extra.loop||null,
-      automation,effects,gains:{A:normGain(a),B:normGain(b)},scores:{total:+c.score.toFixed(3),exit:+c.sExit.toFixed(3),entry:+c.sEntry.toFixed(3),level:+c.lvl.toFixed(3)},
+      automation,effects,fx:{out:+fx.out.v.toFixed(2),in:+fx.in.v.toFixed(2)},gains:{A:normGain(a),B:normGain(b)},scores:{total:+c.score.toFixed(3),exit:+c.sExit.toFixed(3),entry:+c.sEntry.toFixed(3),level:+c.lvl.toFixed(3)},
       explanation:ex,names:{a:a.id,b:b.id}};
   };
   const plans=[];
@@ -418,41 +443,34 @@ function sampleCurve(points,T,hz=200){
   return out;
 }
 const autoOf=(plan,target)=>plan.automation.find(x=>x.target===target)?.points;
-async function renderGraph({sr,plan,Abuf,Bclip,solo=null,master=null}){
-  const T=plan.T,len=Math.ceil(T*sr),off=new OfflineAudioContext(2,len,sr),BUT=-3.0103; // Q en dB : Butterworth 2e ordre ; deux filtres en cascade = Linkwitz-Riley 4 (24 dB/oct)
+// Platines du clip (lecture de A avec boucle/frein, balayages de filtres, 3 bandes, gains) calculées dans le worker (dsp.js) :
+// aucun BiquadFilterNode automatisé, donc un rendu identique sur Safari/iPhone et sur Chrome. Calculées une fois par essai, réutilisées par tous les rendus.
+async function makeDecks(ctx,engine,A,plan,Bclip){
+  const sr=ctx.sampleRate,T=plan.T,n=Math.ceil(T*sr),hz=200,cv=side=>{const o={};for(const k of ['gain','hpfHz','lpfHz','gLow','gMid','gHigh']){const pts=autoOf(plan,side+'.'+k);if(pts)o[k]=sampleCurve(pts,T,hz)}return o};
+  const a0=Math.round(plan.exit.time*sr),pre=Math.round(((plan.loop?plan.loop.len:0)+0.06)*sr),s0=Math.max(0,a0-pre),s1=Math.min(A.buffer.length,a0+Math.ceil((plan.Lo+0.15)*sr));
+  const aL=A.buffer.getChannelData(0).slice(s0,s1),aR=A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)).slice(s0,s1);
+  const bL=Bclip.getChannelData(0).slice(),bR=Bclip.getChannelData(1).slice();
+  const wantPre=!!(autoOf(plan,'A.echoSend')||(autoOf(plan,'A.reverbSend')&&plan.reverb));
+  const r=await engine.call({op:'decks',sr,n,hz,wantPre,A:{L:aL,R:aR,off:a0-s0},B:{L:bL,R:bR},cvA:cv('A'),cvB:cv('B'),
+    p:{Lo:plan.Lo,loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer]);
+  const buf=x=>{if(!x)return null;const b=ctx.createBuffer(2,x.L.length,sr);b.getChannelData(0).set(x.L);b.getChannelData(1).set(x.R);return b};
+  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B)};
+}
+async function renderGraph({sr,plan,decks,solo=null,master=null}){
+  const T=plan.T,len=Math.ceil(T*sr),off=new OfflineAudioContext(2,len,sr),BUT=-3.0103;
   const cur=t=>sampleCurve(autoOf(plan,t),T),has=t=>!!autoOf(plan,t);
   const mix=off.createGain(),mst=off.createGain();mix.connect(mst);mst.connect(off.destination);
   if(master){mst.gain.setValueCurveAtTime(master.curve,0,master.dur)}
-  const casc=(type,src,f)=>{const f1=off.createBiquadFilter(),f2=off.createBiquadFilter();for(const q of [f1,f2]){q.type=type;q.Q.value=BUT;if(typeof f==='number')q.frequency.value=f;else q.frequency.setValueCurveAtTime(f,0,T)}src.connect(f1);f1.connect(f2);return f2};
-  // chaîne d'un titre : passe-haut → passe-bas → (3 bandes) → gain → mélange. Retourne le nœud avant gain (envoi d'écho).
-  const deck=(side,input)=>{
-    let node=input;
-    if(has(side+'.hpfHz'))node=casc('highpass',node,cur(side+'.hpfHz'));
-    if(has(side+'.lpfHz'))node=casc('lowpass',node,cur(side+'.lpfHz'));
-    const pre=node,g=off.createGain();g.gain.setValueCurveAtTime(cur(side+'.gain').map(v=>v*plan.gains[side]),0,T);
-    if(plan.bands){
-      const [F1,F2]=plan.bandsHz||[250,2500],band=(n,gt)=>{const bg=off.createGain();bg.gain.setValueCurveAtTime(cur(side+'.'+gt),0,T);n.connect(bg);bg.connect(g)};
-      band(casc('lowpass',node,F1),'gLow');band(casc('lowpass',casc('highpass',node,F1),F2),'gMid');band(casc('highpass',node,F2),'gHigh');
-    }else node.connect(g);
-    g.connect(mix);return pre;
-  };
-  if(solo!=='B'){
-    const aIn=off.createGain(),endA=plan.Lo+0.02;
-    if(plan.loop){ // boucle : la mesure qui précède l'instant de bouclage est répétée jusqu'à la fin du recouvrement
-      const lp=plan.loop,s1=off.createBufferSource();s1.buffer=Abuf;s1.connect(aIn);s1.start(0,plan.exit.time,lp.start);
-      const s2=off.createBufferSource();s2.buffer=Abuf;s2.loop=true;s2.loopStart=plan.exit.time+lp.start-lp.len;s2.loopEnd=plan.exit.time+lp.start;s2.connect(aIn);s2.start(lp.start,s2.loopStart);s2.stop(endA);
-    }else{
-      const s=off.createBufferSource();s.buffer=Abuf;s.connect(aIn);
-      if(plan.brake){const n=128,c=new Float32Array(n);for(let i=0;i<n;i++)c[i]=Math.max(0.03,(1-i/(n-1))**1.7);s.playbackRate.setValueAtTime(1,0);s.playbackRate.setValueCurveAtTime(c,plan.brake.start,plan.brake.dur)}
-      s.start(0,plan.exit.time,endA);
-    }
-    const pre=deck('A',aIn);
-    if(has('A.echoSend')){
+  const play=b=>{const s=off.createBufferSource();s.buffer=b;s.start(0);return s};
+  if(solo!=='B'&&decks.A){
+    play(decks.A).connect(mix);
+    const pre=decks.Apre?play(decks.Apre):null;
+    if(pre&&has('A.echoSend')){ // écho : retard et filtre fixes (aucune automatisation de fréquence)
       const send=off.createGain();send.gain.setValueCurveAtTime(cur('A.echoSend').map(v=>v*plan.gains.A),0,T);pre.connect(send);
       const d=off.createDelay(4);d.delayTime.value=plan.beatSec*(plan.echoBeats||1);const fb=off.createGain();fb.gain.value=0.42;const hp=off.createBiquadFilter();hp.type='highpass';hp.frequency.value=500;hp.Q.value=BUT;
       send.connect(d);d.connect(hp);hp.connect(fb);fb.connect(d);const wet=off.createGain();wet.gain.value=0.8;hp.connect(wet);wet.connect(mix);
     }
-    if(has('A.reverbSend')&&plan.reverb){ // réverbération : réponse impulsionnelle synthétique (bruit décroissant, graines fixes), retour filtré sous 250 Hz
+    if(pre&&has('A.reverbSend')&&plan.reverb){ // réverbération : réponse impulsionnelle synthétique (bruit décroissant, graines fixes), retour filtré sous 250 Hz
       const send=off.createGain();send.gain.setValueCurveAtTime(cur('A.reverbSend').map(v=>v*plan.gains.A),0,T);pre.connect(send);
       const conv=off.createConvolver(),n=Math.round(plan.reverb.sec*sr),ir=off.createBuffer(2,n,sr);
       for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);let x=(0x9e3779b9^(ch*7919))>>>0,lp=0;for(let i=0;i<n;i++){x=(Math.imul(x,1664525)+1013904223)>>>0;const r=x/2147483648-1;lp+=0.55*(r-lp);d[i]=lp*Math.exp(-5*i/n)*(i<0.02*sr?i/(0.02*sr):1)}}
@@ -460,7 +478,7 @@ async function renderGraph({sr,plan,Abuf,Bclip,solo=null,master=null}){
       send.connect(conv);conv.connect(hp);hp.connect(wet);wet.connect(mix);
     }
   }
-  if(solo!=='A'){const s=off.createBufferSource();s.buffer=Bclip;deck('B',s);s.start(0)}
+  if(solo!=='A'&&decks.B)play(decks.B).connect(mix);
   return off.startRendering();
 }
 function truePeak(buf){ // estimation 4× (interpolation de Catmull-Rom)
@@ -510,7 +528,8 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   }
   const Bclip=ctx.createBuffer(2,outLen,sr);Bclip.getChannelData(0).set(prep.L,bd);Bclip.getChannelData(1).set(prep.R,bd);
   const resume=(i0+prep.resume)/sr; // position exacte (en échantillons entiers) du titre B natif où reprend la lecture
-  const rend=master=>renderGraph({sr,plan,Abuf:A.buffer,Bclip,master});
+  const decks=await makeDecks(ctx,engine,A,plan,Bclip);
+  const rend=master=>renderGraph({sr,plan,decks,master});
   let mixBuf=await rend(null),viol=[],limitedDb=0;
   // volume : référence = niveau de A au début, niveau de B à la fin ; correction mesurée puis ré-rendu
   const ml=async buf=>{const x=arrays(buf);return engine.call({op:'loudness',sr,L:x.L,R:x.R},[x.L.buffer,x.R.buffer])};
@@ -546,7 +565,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   {const x=arrays(mixBuf),r=await engine.call({op:'limit',sr,L:x.L,R:x.R,ceil:0.891},[x.L.buffer,x.R.buffer]);
    const nb=ctx.createBuffer(2,r.L.length,sr);nb.getChannelData(0).set(r.L);nb.getChannelData(1).set(r.R);mixBuf=nb;limitedDb=r.maxReductionDb}
   // mesures sur les pistes isolées : une seule basse, descente du spectre
-  const soloA=await renderGraph({sr,plan,Abuf:A.buffer,Bclip,solo:'A'}),soloB=await renderGraph({sr,plan,Abuf:A.buffer,Bclip,solo:'B'});
+  const soloA=await renderGraph({sr,plan,decks,solo:'A'}),soloB=await renderGraph({sr,plan,decks,solo:'B'});
   const sa=arrays(soloA),sb=arrays(soloB);
   const stems=(await engine.call({op:'stems',A:sa,B:sb,sr,Lo:plan.Lo},[sa.L.buffer,sa.R.buffer,sb.L.buffer,sb.R.buffer])).report;
   // tempo de B dans le recouvrement (mesuré sur le signal étiré)

@@ -31,7 +31,9 @@ function ensureCtx(){
   ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});
   ctx.onstatechange=()=>{if(ctx.state!=='running'&&ctx.state!=='closed'&&!paused&&S.playing&&document.hidden)status('Lecture suspendue par le système · reprise à ton retour')};
   masterIn=ctx.createGain();
-  const lim=ctx.createDynamicsCompressor();lim.threshold.value=-1.5;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=0.002;lim.release.value=0.08;
+  // filet de sécurité seulement : seuil −0,3 dBFS, au-dessus de tout ce que produit Ondes (titres et clips plafonnés à −1 dBFS). L'ancien réglage (−1,5 dBFS, 2 ms / 80 ms)
+  // agissait sur chaque crête des clips de transition et déformait l'onde des basses : une des causes des craquements.
+  const lim=ctx.createDynamicsCompressor();lim.threshold.value=-0.3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=0.003;lim.release.value=0.25;
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
@@ -66,7 +68,7 @@ async function addFiles(list){
       if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
       if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
-      t.analysis=r.analysis;t.analysis.id=t.name;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
+      t.analysis=r.analysis;t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
     }catch(e){console.error(e);t.status='err';t.err=String(e.message||e);bad.push(f.name);if(!S.tracks.includes(t)){S.tracks.push(t)}}
     renderAll();
   }
@@ -80,7 +82,10 @@ async function addFiles(list){
 }
 async function getBuffer(i){
   const t=S.tracks[i];if(t.buffer)return t.buffer;
-  const c=ensureCtx();t.buffer=await c.decodeAudioData(await t.file.arrayBuffer());return t.buffer;
+  const c=ensureCtx();t.buffer=await c.decodeAudioData(await t.file.arrayBuffer());
+  // crête d'échantillon : le gain de normalisation ne la fait jamais dépasser −1 dBFS (sinon le titre serait écrêté ou compressé en direct)
+  {let pk=0;for(let ch=0;ch<t.buffer.numberOfChannels;ch++){const x=t.buffer.getChannelData(ch);for(let k=0;k<x.length;k++){const v=x[k]<0?-x[k]:x[k];if(v>pk)pk=v}}if(t.analysis)t.analysis.peak=pk;t.peak=pk}
+  return t.buffer;
 }
 function evictBuffers(){const keep=new Set([S.cur,S.nextIdx,P.sched?.j]);S.tracks.forEach((t,i)=>{if(!keep.has(i))t.buffer=null})}
 

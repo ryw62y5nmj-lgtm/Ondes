@@ -1,38 +1,11 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js';
+import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
 
-/* ---------- Étirement WSOLA à rapport variable ----------
- rateAt(t) = vitesse de lecture de l'entrée (1 = tempo natif ; >1 = plus rapide). Fenêtre 70 ms, recouvrement 75 %, tolérance ±12 ms,
- recherche grossière sur signal décimé ×4 puis affinage à pleine fréquence. Le critère est la ressemblance avec la continuation naturelle du bloc précédent. */
-function stretch(inL,inR,sr,startIn,n,rateAt){
-  const N=2*Math.round(0.07*sr/2),Hs=N/4,tol=Math.round(0.012*sr),D=4,len=inL.length;
-  const win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=0.5-0.5*Math.cos(2*Math.PI*(i+0.5)/N);
-  const dl=Math.floor(len/D),m=new Float32Array(dl);
-  for(let i=0;i<dl;i++){let s=0;for(let j=0;j<D;j++)s+=inL[i*D+j]+inR[i*D+j];m[i]=s/(2*D)}
-  const outL=new Float32Array(n+N),outR=new Float32Array(n+N),ws=new Float32Array(n+N);
-  const add=(pos,o)=>{for(let i=0;i<N;i++){const k=pos+i;if(k<0||k>=len)continue;const w=win[i];outL[o+i]+=inL[k]*w;outR[o+i]+=inR[k]*w;ws[o+i]+=w}};
-  let nominal=startIn,prev=Math.round(startIn);add(prev,0);
-  const Nc=N>>1,Ncd=Nc/D|0;
-  for(let o=Hs;o<n;o+=Hs){
-    nominal+=Hs*rateAt((o-Hs/2)/sr);
-    const c0=Math.round(nominal),t0=prev+Hs;let chosen=c0;
-    if(t0+N<len&&c0-tol>0&&c0+tol+N<len){
-      const td=Math.round(t0/D);let et=0;for(let j=0;j<Ncd;j++)et+=m[td+j]*m[td+j];
-      let best=-2,bc=c0;
-      for(let c=c0-tol;c<=c0+tol;c+=D){const cd=Math.round(c/D);let num=0,ec=0;for(let j=0;j<Ncd;j++){const x=m[cd+j];num+=x*m[td+j];ec+=x*x}const r=num/Math.sqrt(et*ec+1e-12);if(r>best){best=r;bc=c}}
-      // affinage pleine fréquence autour du meilleur candidat grossier
-      let bf=-2;chosen=bc;
-      let et2=0;for(let j=0;j<Nc;j++){const x=0.5*(inL[t0+j]+inR[t0+j]);et2+=x*x}
-      for(let c=bc-D;c<=bc+D;c++){let num=0,ec=0;for(let j=0;j<Nc;j+=2){const x=0.5*(inL[c+j]+inR[c+j]),y=0.5*(inL[t0+j]+inR[t0+j]);num+=x*y;ec+=x*x}const r=num/Math.sqrt(et2*ec/2+1e-12);if(r>bf){bf=r;chosen=c}}
-    }else chosen=clamp(c0,0,Math.max(0,len-N-1));
-    add(chosen,o);prev=chosen;
-  }
-  for(let i=0;i<n;i++){const w=Math.max(ws[i],1e-4);outL[i]/=w;outR[i]/=w}
-  return {L:outL.subarray(0,n),R:outR.subarray(0,n)};
-}
+/* Étirement (WSOLA avec verrouillage des attaques), filtres et limiteur : voir dsp.js */
 function makeRate(points){ // points : [[t,rate],…] linéaire par morceaux
   return t=>{if(t<=points[0][0])return points[0][1];for(let i=1;i<points.length;i++){if(t<=points[i][0]){const a=points[i-1],b=points[i],q=(t-a[0])/Math.max(1e-9,b[0]-a[0]);return a[1]+(b[1]-a[1])*q}}return points[points.length-1][1]}
 }
@@ -97,12 +70,6 @@ function stemReport(A,B,sr,Lo){
 }
 
 /* Limiteur à anticipation, couplé aux deux canaux : plafond en dBFS, attaque 3 ms vers l'arrière, relâchement 80 ms. */
-function limit(L,R,sr,ceil){
-  const n=L.length,att=Math.exp(-1/(0.003*sr)),rel=Math.exp(-1/(0.08*sr)),env=new Float32Array(n);let g=1,maxRed=1;
-  for(let i=n-1;i>=0;i--){const pk=Math.max(Math.abs(L[i]),Math.abs(R[i])),t=pk>ceil?ceil/pk:1;g=Math.min(t,1-(1-g)*att);env[i]=g}
-  g=1;for(let i=0;i<n;i++){g=Math.min(env[i],1-(1-g)*rel);L[i]*=g;R[i]*=g;if(g<maxRed)maxRed=g}
-  return maxRed;
-}
 function peaksOf(L,R,n=1400){const p=new Float32Array(n),step=Math.max(1,Math.floor(L.length/n));for(let i=0;i<n;i++){let m=0;for(let j=i*step;j<Math.min(L.length,(i+1)*step);j++){const v=(Math.abs(L[j])+Math.abs(R[j]))/2;if(v>m)m=v}p[i]=m}return p}
 
 self.onmessage=e=>{
@@ -113,7 +80,7 @@ self.onmessage=e=>{
       self.postMessage({id:m.id,ok:true,analysis:a,peaks:peaksOf(m.L,m.R)});
     }else if(m.op==='prepare'){
       const sr=m.sr,n=m.outLen,pad=Math.round(0.08*sr),pts=m.rate,rateAt=makeRate(pts);
-      const st=stretch(m.B.L,m.B.R,sr,m.startIn,n+pad,rateAt);
+      const st=stretch(m.B.L,m.B.R,sr,m.startIn,n+pad,rateAt,strongOnsets(m.B.L,m.B.R,sr));
       // calage : retard de B sur A mesuré sur le signal réellement étiré, dans la zone de superposition
       const wFrom=0,wTo=Math.min(m.A.L.length,Math.round(m.Lo*sr),st.L.length);
       let align={ok:false,beforeMs:0,afterMs:0,firstHalfMs:0,secondHalfMs:0,r:0},adv=0;
@@ -146,6 +113,13 @@ self.onmessage=e=>{
     }else if(m.op==='limit'){
       const red=limit(m.L,m.R,m.sr,m.ceil);
       self.postMessage({id:m.id,ok:true,L:m.L,R:m.R,maxReductionDb:+(20*Math.log10(red)).toFixed(2)},[m.L.buffer,m.R.buffer]);
+    }else if(m.op==='decks'){
+      // platines du clip, rendues ici plutôt que par des nœuds WebAudio automatisés (même résultat sur iPhone et sur ordinateur)
+      const p=m.p,sr=m.sr,n=m.n,out={},tr=[];
+      if(m.A){const raw=deckARaw(m.A,m.A.off,sr,n,p),d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands,p.bandsHz,m.wantPre);
+        out.A={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer);if(d.pre){out.Apre={L:d.pre[0],R:d.pre[1]};tr.push(d.pre[0].buffer,d.pre[1].buffer)}}
+      if(m.B){const d=deckProcess(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,p.bands,p.bandsHz,false);out.B={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer)}
+      self.postMessage({id:m.id,ok:true,...out},tr);
     }else if(m.op==='stems'){
       self.postMessage({id:m.id,ok:true,report:stemReport(m.A,m.B,m.sr,m.Lo)});
     }else if(m.op==='loudness'){
