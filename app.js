@@ -206,6 +206,10 @@ const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
 let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js'));
 const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
+// Séparation dans le cloud (serveur Ondes sur Modal) : adresse dans config.js, remplaçable pour les essais (réglage « cloudUrl »)
+const cloudUrl=()=>String(ls('cloudUrl')||SITE.cloudStemsUrl||'').trim();
+const cloudOn=()=>ls('stemsCloud')==='1'&&!!cloudUrl();
+let cloudMB=0;
 // chaque étape est aussi notée : si l'app ou la page se ferme, on sait à quelle étape au relancement
 const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t;stemLive=/^Séparation IA \d\/2|^Préparation du modèle|^Téléchargement/.test(t)?'Pistes IA : '+t.replace(/^Séparation IA /,'séparation '):'';if(ls('stemsBusy')==='1')ls('stemsLast',new Date().toLocaleTimeString('fr-FR')+' · '+t)};
 const STEM_BUDGET_MS=window.Capacitor?.isNativePlatform?.()?150000:90000;  // dans l'application, le calcul natif ne bloque pas la page
@@ -228,18 +232,41 @@ const stemSepFor=gen=>{let k=0;return async(L,R,sr)=>{
   const m=await loadStems(),t0=performance.now(),part=++k,label='Séparation IA '+part+'/2 ('+(part===1?'titre en cours':'titre suivant')+') · ';
   const fp=stemFp(L,R,sr),hit=STEM_MEMO.get(fp);
   if(hit){STEM_MEMO.delete(fp);STEM_MEMO.set(fp,hit);stemMsg('Pistes déjà séparées ('+part+'/2) : réutilisées sans recalcul');return stemFromMemo(hit)}
+  const budget=()=>new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS));
+  let r=null,where='';
+  if(cloudOn()){ // calcul sur la carte graphique du serveur : le téléphone ne fait qu'envoyer et recevoir
+    try{const tok=A&&A.accessToken?await A.accessToken():null;
+      r=await Promise.race([m.cloudSeparate(L,R,sr,t=>stemMsg(label+t.replace(/^Séparation dans le cloud : /,'cloud · ')),{url:cloudUrl(),token:tok}),budget()]);
+      const c=m.info.cloud||{};cloudMB+=(c.up+c.down)/1e6;stemsRuns++;
+      where='cloud ('+(c.gpu||'serveur')+(c.cold?', démarrage à froid':'')+', calcul '+((c.msGpu||0)/1000).toFixed(1).replace('.',',')+' s, '+((c.up+c.down)/1e6).toFixed(1).replace('.',',')+' Mo échangés)';
+      prepLog('→ pistes '+part+'/2 calculées dans le cloud : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s');
+    }catch(e){if(gen!==P.gen)throw new Error('préparation remplacée');
+      const msg=String(e&&e.message||e).slice(0,140);r=null;prepLog('→ cloud indisponible : '+msg);stemMsg('Cloud indisponible ('+msg+') : calcul sur le téléphone')}
+  }
+  if(!r){
   // téléphone chaud (état thermique « chaud » ou « critique » donné par l'application) : pas de nouvelle séparation, transition normale
   const th=m.thermal?await m.thermal():null;
   if(th!=null&&th>=2){stemMsg('Séparation IA en pause : téléphone '+(th>=3?'très chaud':'chaud')+'. Les transitions restent normales jusqu’à ce qu’il refroidisse.');throw new Error('en pause, téléphone '+(th>=3?'très chaud':'chaud'))}
   stemsRuns++;ls('stemsBusy','1');
-  const r=await Promise.race([m.separate(L,R,sr,t=>stemMsg(label+t.replace(/^Séparation IA : /,''))),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]).catch(e=>{ls('stemsBusy','0');throw e});
+  r=await Promise.race([m.separate(L,R,sr,t=>stemMsg(label+t.replace(/^Séparation IA : /,''))),budget()]).catch(e=>{ls('stemsBusy','0');throw e});
+  ls('stemsBusy','0');where=m.info.backend||'';
+  }
   const dt=(performance.now()-t0)/1000;stemsSec+=dt;stemsAudioSec+=L.length/sr;
-  ls('stemsBusy','0');stemToMemo(fp,r);stemMsg('Dernière séparation : '+dt.toFixed(1).replace('.',',')+' s pour '+(L.length/sr).toFixed(0)+' s de son ('+part+'/2) · '+(m.info.backend||'')+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture, '+Math.round(stemsSec)+' s de calcul au total'+(m.info.thermal!=null?' · température : '+['normale','tiède','chaude','critique'][m.info.thermal]:''));
+  stemToMemo(fp,r);stemMsg('Dernière séparation : '+dt.toFixed(1).replace('.',',')+' s pour '+(L.length/sr).toFixed(0)+' s de son ('+part+'/2) · '+where+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture, '+Math.round(stemsSec)+' s au total'+(cloudMB?', '+cloudMB.toFixed(0)+' Mo échangés avec le cloud':'')+(m.info.thermal!=null?' · température : '+['normale','tiède','chaude','critique'][m.info.thermal]:''));
   return r}};
 async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
   if(!on){stemMsg('Désactivée. La prochaine transition sera préparée sans séparation.');rePrep('séparation désactivée');return}
   try{const m=await loadStems();ls('stemsBusy','1');await m.ready(stemMsg);ls('stemsBusy','0');stemMsg('Modèle prêt ('+m.info.backend+', chargé en '+(m.info.loadMs/1000).toFixed(1).replace('.',',')+' s). La prochaine transition utilisera la séparation.');rePrep('séparation activée')}
-  catch(e){ls('stemsBusy','0');stemMsg('Impossible de charger le modèle : '+String(e&&e.message||e).slice(0,160));$('stemsExp').checked=false;ls('stemsExp','0')}}
+  catch(e){ls('stemsBusy','0');const why=String(e&&e.message||e).slice(0,160);
+    if(cloudOn()){stemMsg('Modèle du téléphone indisponible ('+why+') : séparation dans le cloud uniquement.');rePrep('séparation activée');return}
+    stemMsg('Impossible de charger le modèle : '+why);$('stemsExp').checked=false;ls('stemsExp','0')}}
+const cloudMsg=t=>{const e=$('stemsCloudStatus');if(e)e.textContent=t};
+async function cloudCheck(){const url=cloudUrl();if(!url){cloudMsg('Adresse du serveur absente.');return false}
+  try{const m=await loadStems();await m.cloudPing(url);cloudMsg('Serveur joignable. Les séparations se font sur sa carte graphique ; en cas d’échec, sur le téléphone.');return true}
+  catch(e){cloudMsg('Serveur pas encore joignable ('+String(e&&e.message||e).slice(0,90)+') : calcul sur le téléphone en attendant.');return false}}
+async function cloudToggle(){const on=$('stemsCloud').checked;ls('stemsCloud',on?'1':'0');
+  if(!on){cloudMsg('Désactivé : la séparation se fait sur le téléphone.');rePrep('cloud désactivé');return}
+  cloudMsg('Connexion au serveur…');await cloudCheck();rePrep('cloud activé')}
 function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
   document.body.classList.toggle('vue-client',!adm||asClient);$('adminPanel').hidden=!adm||asClient;$('clientPreview').hidden=!(adm&&asClient);
   $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';if(typeof renderAll==='function')try{renderAll()}catch{}}
@@ -315,7 +342,7 @@ function bindAccount(){
   $('adminRefresh').onclick=loadAdmin;
   // si un chargement ou une séparation a fait fermer la page (mémoire), l'option est coupée automatiquement au rechargement
   if(ls('stemsBusy')==='1'){ls('stemsBusy','0');ls('stemsExp','0');const last=ls('stemsLast')||'';const who=window.Capacitor?.isNativePlatform?.()?'l’application s’est fermée':'Safari a fermé la page';setTimeout(()=>stemMsg('Désactivée automatiquement : au dernier essai, '+who+' pendant la séparation IA. Dernière étape notée : '+(last||'aucune')+'.'),0)}
-  $('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;
+  $('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;$('stemsCloud').checked=ls('stemsCloud')==='1';$('stemsCloud').onchange=cloudToggle;if(cloudOn())cloudCheck();
   if(ls('stemsExp')==='1')loadStems().then(m=>{ls('stemsBusy','1');return m.ready(stemMsg)}).then(()=>ls('stemsBusy','0')).then(()=>stemMsg('Modèle prêt. Les transitions utilisent la séparation IA.')).catch(e=>{ls('stemsBusy','0');stemMsg('Modèle indisponible : '+String(e&&e.message||e).slice(0,160))});
   $('viewAsClient').onclick=()=>{ls('asClient',ls('asClient')==='1'?'0':'1');applyView();if(ls('asClient')==='1')window.scrollTo({top:0,behavior:'smooth'})};
   $('backToAdmin').onclick=()=>{ls('asClient','0');applyView()};

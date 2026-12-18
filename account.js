@@ -18,6 +18,8 @@ export function frError(e) {
 }
 
 export async function currentUser() { const r = await sb.auth.getSession(); return r.data.session?.user || null; }
+// Jeton de session (renouvelé automatiquement par Supabase), envoyé au serveur de séparation dans le cloud
+export async function accessToken() { const r = await sb.auth.getSession(); return r.data.session?.access_token || null; }
 export const onAuth = (fn) => sb.auth.onAuthStateChange((event, session) => fn(event, session?.user || null));
 export async function signUp(email, password) {
   const r = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });

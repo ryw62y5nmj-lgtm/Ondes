@@ -9,5 +9,7 @@ export const SITE = {
   ipnUrl: 'https://nxujafnzmphabstohmab.supabase.co/functions/v1/paypal-ipn',
   price: 9.99,
   priceLabel: '9,99 € par mois',
-  trialDays: 3
+  trialDays: 3,
+  // Serveur de séparation IA dans le cloud (Modal, branche « cloud » du dépôt). Expérimental, compte administrateur seulement.
+  cloudStemsUrl: 'https://ryw62y5nmj-lgtm--ondes-stems.modal.run'
 };

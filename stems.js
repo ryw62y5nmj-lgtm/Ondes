@@ -7,7 +7,7 @@ import {DemucsProcessor,CONSTANTS} from './vendor/demucs-web/index.js';
 const ORT_VER='1.31.1',ORT_BASE='https://cdn.jsdelivr.net/npm/onnxruntime-web@'+ORT_VER+'/dist/';
 const MODEL_URL=CONSTANTS.DEFAULT_MODEL_URL,CACHE='ondes-modeles-v1',SR=CONSTANTS.SAMPLE_RATE;
 let proc=null,loading=null;
-export const info={backend:null,loadMs:null,status:'non chargé',native:false,thermal:null};
+export const info={backend:null,loadMs:null,status:'non chargé',native:false,thermal:null,cloud:null};
 
 // Dans l'application iPhone / Android (Capacitor), la séparation passe par le module natif « OndesStems » : le calcul se fait dans
 // l'application elle-même (ONNX Runtime natif, Core ML sur iPhone), hors de la page web, ce qui évite la fermeture de Safari par manque de mémoire.
@@ -99,5 +99,50 @@ export async function separate(L,R,sr,onStatus,opts={}){
   p.onProgress=({progress})=>onStatus?.('Séparation IA : '+Math.min(100,Math.round(progress*100))+' %');
   const out=await p.separate(l,r),res={};
   for(const k of ['vocals','drums','bass','other']){const [a,b]=await resample(out[k].left,out[k].right,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
+  return res;
+}
+
+// ---------- Séparation dans le cloud (serveur Ondes sur Modal, carte graphique Nvidia T4) ----------
+// Le téléphone envoie l'extrait à 44,1 kHz en entiers 16 bits ; il reçoit voix, batterie et basse en FLAC (sans perte)
+// et recalcule la 4e piste : son d'origine moins les trois autres. Aucun calcul lourd sur le téléphone, donc pas de chauffe.
+let cloudFmt='flac';
+const toPCM=(L,R)=>{const n=L.length,v=new DataView(new ArrayBuffer(n*4));
+  for(let i=0;i<n;i++){v.setInt16(4*i,Math.max(-32768,Math.min(32767,Math.round(L[i]*32768))),true);v.setInt16(4*i+2,Math.max(-32768,Math.min(32767,Math.round(R[i]*32768))),true)}
+  return new Uint8Array(v.buffer)};
+const fromPCM=u=>{const n=u.length>>2,v=new DataView(u.buffer,u.byteOffset,u.length),L=new Float32Array(n),R=new Float32Array(n);
+  for(let i=0;i<n;i++){L[i]=v.getInt16(4*i,true)/32768;R[i]=v.getInt16(4*i+2,true)/32768}return {L,R}};
+async function fromFLAC(u,n){const ctx=new OfflineAudioContext(2,Math.max(1,n),SR),ab=await ctx.decodeAudioData(u.slice().buffer);
+  if(ab.sampleRate!==SR||ab.length!==n)throw new Error('FLAC décodé à '+ab.length+' échantillons au lieu de '+n);
+  return {L:ab.getChannelData(0).slice(),R:ab.getChannelData(ab.numberOfChannels>1?1:0).slice()}}
+export async function cloudPing(url){const r=await fetch(url.replace(/\/+$/,'')+'/',{cache:'no-store'});if(!r.ok)throw new Error('serveur '+r.status);return r.json()}
+export async function cloudSeparate(L,R,sr,onStatus,{url,token,timeoutMs=120000}={}){
+  if(!url)throw new Error('adresse du serveur absente');
+  if(!token)throw new Error('connexion au compte requise');
+  const [l,r]=await resample(L,R,sr,SR),body=toPCM(l,r),t0=performance.now(),n=l.length;
+  const ask=async fmt=>{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),timeoutMs);
+    onStatus?.('Séparation dans le cloud : envoi de '+(body.length/1e6).toFixed(1).replace('.',',')+' Mo…');
+    try{const res=await fetch(url.replace(/\/+$/,'')+'/separate',{method:'POST',body,signal:ac.signal,cache:'no-store',
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Ondes-Format':fmt}});
+      if(!res.ok){let m='';try{m=(await res.json()).error||''}catch{}throw new Error('serveur '+res.status+(m?' : '+m:''))}
+      onStatus?.('Séparation dans le cloud : réception des pistes…');
+      return new Uint8Array(await res.arrayBuffer())}
+    catch(e){if(e&&e.name==='AbortError')throw new Error('pas de réponse du serveur en '+Math.round(timeoutMs/1000)+' s');throw e}
+    finally{clearTimeout(to)}};
+  const parse=async buf=>{if(buf.length<8||String.fromCharCode(buf[0],buf[1],buf[2],buf[3])!=='OND1')throw new Error('réponse inattendue du serveur');
+    const hl=new DataView(buf.buffer,buf.byteOffset+4,4).getUint32(0,true),head=JSON.parse(new TextDecoder().decode(buf.subarray(8,8+hl)));
+    let off=8+hl;const st={};
+    for(const s of head.stems){const u=buf.subarray(off,off+s.bytes);off+=s.bytes;st[s.name]=s.format==='flac'?await fromFLAC(u,head.n):fromPCM(u)}
+    if(head.n!==n||!st.vocals||!st.drums||!st.bass)throw new Error('réponse incomplète du serveur');
+    return {head,st}};
+  let buf=await ask(cloudFmt),got;
+  try{got=await parse(buf)}
+  catch(e){ // FLAC non lu par ce navigateur : on redemande le son brut, puis on garde ce format
+    if(cloudFmt!=='flac'||!/FLAC|EncodingError|decode/i.test(String(e&&e.message)+' '+String(e&&e.name)))throw e;
+    cloudFmt='pcm';buf=await ask('pcm');got=await parse(buf)}
+  const {head,st}=got,o={L:new Float32Array(n),R:new Float32Array(n)};
+  for(let i=0;i<n;i++){o.L[i]=l[i]-st.vocals.L[i]-st.drums.L[i]-st.bass.L[i];o.R[i]=r[i]-st.vocals.R[i]-st.drums.R[i]-st.bass.R[i]}
+  st.other=o;const res={};
+  for(const k of ['vocals','drums','bass','other']){const [a,b]=await resample(st[k].L,st[k].R,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
+  info.cloud={gpu:head.gpu||'',msGpu:head.ms_gpu||0,cold:!!head.cold,loadMs:head.load_ms||0,up:body.length,down:buf.length,fmt:cloudFmt,ms:Math.round(performance.now()-t0)};
   return res;
 }
