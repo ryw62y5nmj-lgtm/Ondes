@@ -124,6 +124,18 @@ export function deckARaw(seg,off,sr,n,p){
 }
 
 /* Une platine : passe-haut → passe-bas (balayages) → 3 bandes éventuelles → gain. Renvoie aussi le signal avant gain (envoi d'écho/réverbération). */
+/* Volume de chaque piste séparée (0 à 1) à l'instant t du clip, pour le sortant (A) ou l'entrant (B). v = plan des pistes :
+   tVa : la voix du sortant est partie (fondu d'un temps avant) → le sortant continue en instrumental ;
+   tP…tC : « percussions seules » (tonalités éloignées) : mélodies et basses coupées, seules les batteries jouent ;
+   tC : batterie et basse du sortant coupées net, basse (et mélodies si pause) de l'entrant ;
+   tVb : la voix de l'entrant arrive (fondu d'un temps) ; sans pause, les mélodies se croisent autour de Tm. */
+export function stemGains(v,side,t){
+  const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),up=(t,a,b)=>1-dn(t,a,b),A=side==='A',bt=v.beat||0.5,cut=0.015,xc=0.03;
+  const tVa=v.tVa??v.Tm,tVb=v.tVb??v.Tm,tC=v.tC,br=v.tP!=null;
+  const cl=v.clash&&!br; // tonalités éloignées sans pause : mélodies échangées net sur Tm, jamais superposées
+  if(A)return {vocals:dn(t,tVa-bt,tVa),other:br?dn(t,v.tP-xc,v.tP):cl?dn(t,v.Tm-xc,v.Tm):dn(t,v.Tm-v.r,v.Tm+v.r),drums:dn(t,tC,tC+cut),bass:br?dn(t,v.tP-xc,v.tP):dn(t,tC,tC+cut)};
+  return {vocals:up(t,tVb,tVb+bt),other:br?up(t,tC,tC+xc):cl?up(t,v.Tm,v.Tm+xc):up(t,v.Tm-v.r,v.Tm+v.r),drums:1,bass:up(t,tC,tC+cut)};
+}
 /* Platine. Avec les 4 pistes séparées et un plan de passage (vox.tC connu), « transition par pistes » ; sinon, découpage en 3 bandes. */
 export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null,vox=null){
   if(stems&&vox&&vox.tC!=null&&stems.vocals&&stems.drums&&stems.bass)return deckProcessStems(L,R,sr,cv,hz,gain,bandsHz,wantPre,stems,vox);
@@ -139,11 +151,13 @@ export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null,v
 function deckProcessStems(L,R,sr,cv,hz,gain,bandsHz,wantPre,stems,vox){
   const n=L.length,fHp=curveAt(cv.hpfHz,hz),fLp=curveAt(cv.lpfHz,hz),gc=curveAt(cv.gain,hz),isA=vox.side==='A';
   const gl=!isA?curveAt(cv.gLow,hz):null,leadLo=isA?curveAt(cv.leadLow,hz):null,leadHi=isA?curveAt(cv.leadHigh,hz):null;
-  const vs=Math.round(vox.off||0),Tm=vox.Tm,r=vox.r,tC=vox.tC,cut=0.015,hx=vox.clash?0.03:r;
-  const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),up=(t,a,b)=>1-dn(t,a,b),tt=i=>(i-vs)/sr;
-  const eV=i=>{const t=tt(i);return isA?dn(t,Tm-r,Tm):up(t,Tm,Tm+r)};
-  const eH=i=>{const t=tt(i);return isA?(vox.clash?dn(t,Tm-hx,Tm):dn(t,Tm-r,Tm+r)):(vox.clash?up(t,Tm,Tm+hx):up(t,Tm-r,Tm+r))};
-  const eD=i=>isA?dn(tt(i),tC,tC+cut):1,eB=i=>{const t=tt(i);return isA?dn(t,tC,tC+cut):up(t,tC,tC+cut)};
+  const vs=Math.round(vox.off||0),tC=vox.tC,cut=0.015,side=isA?'A':'B';
+  const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),tt=i=>(i-vs)/sr;
+  // enveloppes échantillonnées tous les 2 ms (identiques à stemGains, qui sert aussi à l'affichage)
+  const st2=Math.max(1,Math.round(0.002*sr)),nE=Math.ceil(n/st2)+1,E={vocals:new Float32Array(nE),other:new Float32Array(nE),drums:new Float32Array(nE),bass:new Float32Array(nE)};
+  for(let j=0;j<nE;j++){const g=stemGains(vox,side,tt(j*st2));E.vocals[j]=g.vocals;E.other[j]=g.other;E.drums[j]=g.drums;E.bass[j]=g.bass}
+  const at=(a,i)=>{const p=i/st2,j=Math.floor(p),q=p-j;return j>=nE-1?a[nE-1]:a[j]+(a[j+1]-a[j])*q};
+  const eV=i=>at(E.vocals,i),eH=i=>at(E.other,i),eD=i=>at(E.drums,i),eB=i=>at(E.bass,i);
   const active=i=>(fHp&&fHp(i,sr)>25)||(fLp&&fLp(i,sr)<18000)||(gl&&gl(i,sr)<0.999)||(isA&&tt(i)>=tC)||(leadLo&&leadLo(i,sr)<0.999)||(leadHi&&leadHi(i,sr)<0.999)||eV(i)<0.999||eH(i)<0.999||eD(i)<0.999||eB(i)<0.999;
   let first=-1,last=-1;const st=Math.max(1,Math.round(0.005*sr));for(let i=0;i<n;i+=st)if(active(i)){if(first<0)first=i;last=i}
   const X=Math.round(0.15*sr),mix=new Float32Array(n);

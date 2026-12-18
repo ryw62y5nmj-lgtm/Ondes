@@ -2,6 +2,7 @@
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
 import {SITE} from './config.js';
+import {stemGains} from './dsp.js';
 import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js';
 
 const $=id=>document.getElementById(id);
@@ -413,7 +414,7 @@ async function upgradeWithStems(base,gen){
   let r2=null;
   try{r2=await job()}catch(e){if(String(e&&e.message).includes('préparation remplacée'))return;base.plan.explanation=[...(base.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
   if(gen!==P.gen||!S.mix||S.mix.res!==base){return}
-  if(!r2){prepLog('→ séparation IA non retenue (voir le détail du plan)');renderAll();return}
+  if(!r2){const why=(base.plan.explanation||[]).filter(x=>/^Séparation IA (non|indispo)/.test(x)).pop()||'';prepLog('→ '+(why?why.replace(/^Séparation IA /,'séparation IA ').slice(0,220):'séparation IA non retenue'));renderAll();return}
   const sc=P.sched;
   if(!sc||sc.kind!=='mix'||!ctx||sc.tStart<ctx.currentTime+2){base.plan.explanation=[...(base.plan.explanation||[]),'Séparation IA prête trop tard pour cette transition : transition normale jouée.'];prepLog('→ séparation IA prête trop tard');renderAll();return}
   S.mix.res=r2;
@@ -521,10 +522,10 @@ function showNone(reason,cycle='—'){
   if(n<2){$('tempoRoute').textContent='Importe deux titres pour afficher le tempo commun';$('stemStatus').textContent='Séparation IA non disponible'}
   setCycle(cycle);
 }
-const FX_LABEL={voxOut:()=>'Voix du sortant coupée (IA), sa musique continue',voxIn:()=>'Voix de l\'entrant (IA)',exitPrep:(p,e)=>'Sortie travaillée, sortant seul ('+({hpf:'passe-haut qui monte',lpf:'passe-bas qui se referme',bands:'graves et aigus adoucis'}[e&&e.fam]||'effets')+')',midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
+const FX_LABEL={voxOut:()=>'Sortant en instrumental : sa voix part (IA)',voxIn:()=>'Voix de l\'entrant (IA)',percBreak:()=>'Percussions seules : mélodies et basses coupées (IA)',melX:()=>'Mélodies croisées (IA)',melCut:()=>'Mélodies échangées net, sans superposition (IA)',stemCut:()=>'Coupe : batterie et basse du sortant (IA)',exitPrep:(p,e)=>'Sortie travaillée, sortant seul ('+({hpf:'passe-haut qui monte',lpf:'passe-bas qui se referme',bands:'graves et aigus adoucis'}[e&&e.fam]||'effets')+')',midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
   eqHighOut:()=>'Aigus du sortant retirés',eqMidOut:()=>'Médiums du sortant retirés',eqHighIn:()=>'Aigus de l\'entrant ajoutés',eqMidIn:()=>'Médiums de l\'entrant ajoutés',
   highpassOut:()=>'Passe-haut du sortant qui monte',lowpassIn:()=>'Ouverture du filtre entrant (passe-bas)',loop:()=>'Boucle sur la dernière mesure',brake:()=>'Frein du sortant',teaser:()=>'Aperçu filtré de l\'entrant',cut:()=>'Bascule nette',reverb:()=>'Réverbération du sortant',crossfade:()=>'Fondu à puissance constante'};
-const A_SIDE=new Set(['voxOut','exitPrep','lowpassOut','bass','highpassOut','eqHighOut','eqMidOut','loop','brake','cut','reverb']);
+const A_SIDE=new Set(['voxOut','stemCut','exitPrep','lowpassOut','bass','highpassOut','eqHighOut','eqMidOut','loop','brake','cut','reverb']);
 function setFx(p){
   const target=$('effectsList');target.replaceChildren();fxViews=[];fxPlan=p;
   if(!p){const el=document.createElement('span');el.className='fx-empty';el.textContent='Effets calculés avec le plan';target.append(el);return}
@@ -621,10 +622,7 @@ function fit(cv){const d=Math.min(2,devicePixelRatio||1),w=Math.max(2,Math.round
 // Pistes séparées et volumes du mélange, dessinés dans les ondes A et B (zone de transition)
 const STEM_COL={vocals:'#f472b6',other:'#6ee7b7',drums:'#f5c26b',bass:'#fb7185'},STEM_ORDER=['vocals','other','drums','bass'];
 const STEM_NAME={vocals:'Voix',other:'Mélodies',drums:'Batterie',bass:'Basse'};
-function stemEnv(vox,side,t){ // même calcul que le rendu (dsp.js) : une voix à la fois, mélodies croisées ou coupées, rythmique coupée sur l'échange
-  const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),up=(t,a,b)=>1-dn(t,a,b),A=side==='A',{Tm,r,tC,clash}=vox,hx=clash?0.03:r;
-  return {vocals:A?dn(t,Tm-r,Tm):up(t,Tm,Tm+r),other:A?(clash?dn(t,Tm-hx,Tm):dn(t,Tm-r,Tm+r)):(clash?up(t,Tm,Tm+hx):up(t,Tm-r,Tm+r)),drums:A?dn(t,tC,tC+0.015):1,bass:A?dn(t,tC,tC+0.015):up(t,tC,tC+0.015)};
-}
+const stemEnv=stemGains; // exactement le calcul du rendu (dsp.js)
 const ovCache=new WeakMap();
 function waveOverlay(plan,side){
   if(!plan)return null;let c=ovCache.get(plan);if(!c){c={};ovCache.set(plan,c)}if(c[side])return c[side];
@@ -669,6 +667,21 @@ function drawWave(cv,tr,pos,accent,from,to,ov=null){
     const cx=Math.round(from/dur*w);g.fillStyle='#f5c26b';g.fillRect(cx-d,0,2*d,h);
     g.beginPath();g.moveTo(cx-5*d,0);g.lineTo(cx+5*d,0);g.lineTo(cx,7*d);g.closePath();g.fill();
   }
+}
+let meterBuilt=null;
+function stemMeter(p,dt,va,vb,on){ // jauges en direct : volume réel de chaque piste (enveloppe de la piste × volume du titre) pendant la transition
+  const el=$('stemMeter');if(!el)return;
+  if(!on||!p||!p.stemView||!p.vox){if(!el.hidden){el.hidden=true;meterBuilt=null}return}
+  if(meterBuilt!==p){meterBuilt=p;el.replaceChildren();el.hidden=false;
+    const sc=document.createElement('div');sc.id='smScene';el.append(sc);
+    const hd=document.createElement('div');hd.className='sm-head';hd.innerHTML='<span>En direct</span><span>A · sortant</span><span>B · entrant</span>';el.append(hd);
+    for(const k of STEM_ORDER){const r=document.createElement('div');r.className='sm-row';r.style.setProperty('--c',STEM_COL[k]);
+      const n=document.createElement('span');n.textContent=STEM_NAME[k];r.append(n);
+      for(const s of ['A','B']){const b=document.createElement('span');b.className='sm-bar';const f=document.createElement('i');f.id='sm'+s+k;b.append(f);r.append(b)}el.append(r)}}
+  const v=p.vox,gA=stemGains(v,'A',dt),gB=stemGains(v,'B',dt),aOn=dt<=p.Lo;
+  for(const k of STEM_ORDER){$('smA'+k).style.width=Math.round(100*clamp((aOn?gA[k]:0)*(dt<0?1:va),0,1))+'%';$('smB'+k).style.width=Math.round(100*clamp(dt<0?0:gB[k]*vb,0,1))+'%'}
+  const on1=x=>x>0.5,a=gA,b=gB,act=dt>=0;
+  $('smScene').textContent=!act&&!on1(a.vocals)?'Sortant en instrumental':!act?'Sortant seul':v.tP!=null&&dt>=v.tP&&dt<v.tC?'Percussions seules':dt<v.tC&&!on1(a.vocals)&&on1(b.vocals)?'Voix de l\'entrant sur l\'instrumental du sortant':dt<v.tC&&!on1(a.vocals)?'Sortant instrumental + entrant':dt<v.tC?'Les deux titres':!on1(b.vocals)?'L\'entrant prend la main':'Entrant complet';
 }
 let legendKey=null,stemLive='';
 function stemLegend(pl){
@@ -810,7 +823,7 @@ function frame(){
   const ovA=pl&&m.i===S.cur?waveOverlay(pl,'A'):null,ovB=pl&&nxt&&m.j===S.nextIdx?waveOverlay(pl,'B'):null;
   drawWave($('wave'),a,pos,'#76ddf8',pl&&m.i===S.cur?pl.exit.time:null,pl&&m.i===S.cur?pl.exit.time+pl.T:null,ovA);
   if(nxt)drawWave($('waveB'),nxt,inside?bPos:null,'#ad95fd',pl?pl.entry.time:null,pl?pl.entry.time+pl.inputSpan:null,ovB);else{const c=$('waveB');c.getContext('2d').clearRect(0,0,c.width,c.height)}
-  stemLegend(pl);
+  stemLegend(pl);stemMeter(inside?sc.plan:null,dt,va,vb,inside&&!paused);
   const now=performance.now();if(now-lastDeck>400){lastDeck=now;deckInfo()}
 }
 
