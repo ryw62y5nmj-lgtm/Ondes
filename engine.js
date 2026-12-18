@@ -681,6 +681,17 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
     log.push({technique:p.technique,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
     if(v.passed){r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
       // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
+      if(opts.separate&&opts.deferStems){
+        // version avec séparation calculée APRÈS coup : la transition normale est programmée tout de suite, l'application
+        // la remplace par la version séparée si celle-ci est prête à temps et passe la vérification
+        const base=r;
+        r.upgrade=async()=>{
+          const r2=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
+          if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:base.plan.attempts,attemptLog:log,buildTotalMs:base.plan.buildTotalMs});
+            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; seule la voix suit tout le passage des voix ; les instruments ne baissent qu\'à moitié dans les médiums ; graves, aigus et filtres restent ceux du mélange normal.'];return r2}
+          base.plan.explanation=[...(base.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
+          return null};
+        return r}
       if(opts.separate){
         try{const r2=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
           if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0)});

@@ -208,7 +208,16 @@ const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1')
 // chaque étape est aussi notée : si l'app ou la page se ferme, on sait à quelle étape au relancement
 const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t;if(ls('stemsBusy')==='1')ls('stemsLast',new Date().toLocaleTimeString('fr-FR')+' · '+t)};
 const STEM_BUDGET_MS=window.Capacitor?.isNativePlatform?.()?150000:90000;  // dans l'application, le calcul natif ne bloque pas la page
-const stemSep=async(L,R,sr)=>{const m=await loadStems(),t0=performance.now();ls('stemsBusy','1');const r=await Promise.race([m.separate(L,R,sr,stemMsg),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]).catch(e=>{ls('stemsBusy','0');throw e});ls('stemsBusy','0');stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s · '+(m.info.backend||''));return r};
+let stemsRuns=0; // séparations lancées depuis l'ouverture : permet de voir tout de suite une répétition anormale
+// Une transition demande 2 séparations : l'extrait du titre en cours (1/2), puis celui du titre suivant (2/2).
+// gen : si la préparation est remplacée (titre changé, réglage modifié), la séparation suivante n'est pas lancée.
+const stemSepFor=gen=>{let k=0;return async(L,R,sr)=>{
+  if(gen!==P.gen)throw new Error('préparation remplacée');
+  const m=await loadStems(),t0=performance.now(),part=++k,label='Séparation IA '+part+'/2 ('+(part===1?'titre en cours':'titre suivant')+') · ';
+  stemsRuns++;ls('stemsBusy','1');
+  const r=await Promise.race([m.separate(L,R,sr,t=>stemMsg(label+t.replace(/^Séparation IA : /,''))),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]).catch(e=>{ls('stemsBusy','0');throw e});
+  ls('stemsBusy','0');stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s ('+part+'/2) · '+(m.info.backend||'')+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture');
+  return r}};
 async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
   if(!on){stemMsg('Désactivée. La prochaine transition sera préparée sans séparation.');rePrep();return}
   try{const m=await loadStems();ls('stemsBusy','1');await m.ready(stemMsg);ls('stemsBusy','0');stemMsg('Modèle prêt ('+m.info.backend+', chargé en '+(m.info.loadMs/1000).toFixed(1).replace('.',',')+' s). La prochaine transition utilisera la séparation.');rePrep()}
@@ -351,13 +360,13 @@ function onNativeEnded(src){
 }
 
 /* Construit (sans programmer) la transition i → j. Retourne {res} ou {none:raison}. */
-async function buildMix(i,j,planOpts={}){
+async function buildMix(i,j,planOpts={},buildOpts={}){
   const c=ensureCtx();
   const [bufA,bufB]=await Promise.all([getBuffer(i),getBuffer(j)]);
   const A={analysis:S.tracks[i].analysis,buffer:bufA,name:S.tracks[i].name},B={analysis:S.tracks[j].analysis,buffer:bufB,name:S.tracks[j].name};
   const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j))});
   if(!pl.ok)return {none:pl.reason||pl.code};
-  return {res:await buildBest(c,getEngine(),A,B,pl.plans,stemsEnabled()?{separate:stemSep}:{})};
+  return {res:await buildBest(c,getEngine(),A,B,pl.plans,stemsEnabled()?{separate:stemSepFor(P.gen),deferStems:!!buildOpts.deferStems}:{})};
 }
 const BUILD_MARGIN={discret:6,equilibre:8,dj:12,long:22};
 async function prepareNext(o={}){
@@ -370,7 +379,7 @@ async function prepareNext(o={}){
   const inten=intensityFor(i,j);
   try{
     const minStart=o.minStart??(curPos()+BUILD_MARGIN[inten]);
-    const r=await buildMix(i,j,{minStart});
+    const r=await buildMix(i,j,{minStart},{deferStems:true});
     if(gen!==P.gen)return;
     if(r.none){showNone(r.none,'Sans mix');status('Transition indisponible · passage sans mélange');return scheduleGapless(j,gen)}
     recordAttempts(i,j,r.res.plan.attemptLog);
@@ -378,13 +387,27 @@ async function prepareNext(o={}){
     if(!scheduleMix()){
       if(!o.retry)return prepareNext({retry:1,minStart:curPos()+r.res.plan.verifier.buildMs/1000*1.6+4});
       showNone('Transition prête trop tard pour ce titre : enchaînement sans mélange.','Sans mix');scheduleGapless(j,gen);
-    }else status('Prochain mix prêt');
+    }else{status('Prochain mix prêt');if(r.res.upgrade)upgradeWithStems(r.res,gen)}
   }catch(e){(e&&e.attemptLog?console.warn:console.error)(e);if(gen===P.gen){
     const refused=!!e.attemptLog;if(refused)recordAttempts(i,j,e.attemptLog);
     showNone(refused?'Aucune transition n\'a passé la vérification : enchaînement direct sur la fin audible du titre.':'Échec de préparation : '+(e.message||e),'Sans mix');
     status(refused?'Transition refusée par le vérificateur · enchaînement direct':'Transition indisponible · '+(e.message||e),!refused);scheduleGapless(j,gen,{trimTail:true})}}
 }
 
+// La transition normale est déjà programmée ; la version avec séparation IA la remplace seulement si elle est prête
+// au moins 2 s avant le début du mélange et qu'elle a passé la vérification. Sinon, la transition normale est jouée.
+async function upgradeWithStems(base,gen){
+  const job=base.upgrade;base.upgrade=null;
+  let r2=null;
+  try{r2=await job()}catch(e){if(String(e&&e.message).includes('préparation remplacée'))return;base.plan.explanation=[...(base.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
+  if(gen!==P.gen||!S.mix||S.mix.res!==base){return}
+  if(!r2){renderAll();return}
+  const sc=P.sched;
+  if(!sc||sc.kind!=='mix'||!ctx||sc.tStart<ctx.currentTime+2){base.plan.explanation=[...(base.plan.explanation||[]),'Séparation IA prête trop tard pour cette transition : transition normale jouée.'];renderAll();return}
+  S.mix.res=r2;
+  if(scheduleMix())status('Prochain mix prêt · avec séparation IA');else S.mix.res=base;
+  renderAll();
+}
 function scheduleMix(){
   const m=S.mix;if(!m||!P.srcA||!ctx)return false;
   const res=m.res,plan=res.plan,t=ctx.currentTime,sr=ctx.sampleRate,a0=Math.round((plan.clipStart??plan.exit.time)*sr),tStart=grid(P.startedAt+(a0/sr-P.startPos)),tClip=tStart+(plan.preSec||0); // le clip commence par la rampe de tempo du sortant
