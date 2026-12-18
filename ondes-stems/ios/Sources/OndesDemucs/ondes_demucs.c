@@ -9,7 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 #if defined(__APPLE__)
+#include <pthread/qos.h>
 #include <os/proc.h>
 #include <onnxruntime/onnxruntime_c_api.h>
 #include <onnxruntime/coreml_provider_factory.h>
@@ -132,6 +134,35 @@ static int tensor_rank(const OrtApi *api, OrtSession *s, size_t i, size_t *rank)
   return 0;
 }
 
+/* Fils de calcul d'ONNX Runtime créés par nous : priorité « utilitaire » sur iPhone, que le système place de préférence
+   sur les cœurs économes (moins de chaleur, calcul plus lent). Sans effet ailleurs que sur Apple. */
+typedef struct { OrtThreadWorkerFn fn; void *param; } OndesThreadStart;
+static void *ondes_thread_main(void *a) {
+  OndesThreadStart s = *(OndesThreadStart *)a;
+  free(a);
+  s.fn(s.param);
+  return NULL;
+}
+static OrtCustomThreadHandle ondes_create_thread(void *opts, OrtThreadWorkerFn fn, void *param) {
+  (void)opts;
+  OndesThreadStart *s = (OndesThreadStart *)malloc(sizeof *s);
+  if (!s) return NULL;
+  s->fn = fn; s->param = param;
+  pthread_attr_t at;
+  pthread_attr_init(&at);
+#if defined(__APPLE__)
+  pthread_attr_set_qos_class_np(&at, QOS_CLASS_UTILITY, 0);
+#endif
+  pthread_t th;
+  int rc = pthread_create(&th, &at, ondes_thread_main, s);
+  pthread_attr_destroy(&at);
+  if (rc) { free(s); return NULL; }
+  return (OrtCustomThreadHandle)th;
+}
+static void ondes_join_thread(OrtCustomThreadHandle h) {
+  if (h) pthread_join((pthread_t)h, NULL);
+}
+
 static float *falloc(size_t n) { return (float *)calloc(n, sizeof(float)); }
 
 OndesDemucs *ondes_demucs_open(const char *model_path, int accel, char *err, int errlen) {
@@ -147,11 +178,20 @@ OndesDemucs *ondes_demucs_open(const char *model_path, int accel, char *err, int
 
   ORT(d->api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "ondes", &d->env), "environnement");
   long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
-  int threads = ncpu > 2 ? (int)ncpu - 1 : 1;
+  /* 2 fils au plus (au lieu de tous les cœurs moins un) et pas d'attente active entre deux calculs :
+     le téléphone chauffait beaucoup ; la séparation tourne en arrière-plan pendant la lecture, la vitesse compte moins. */
+#ifndef ONDES_THREADS
+#define ONDES_THREADS 2
+#endif
+  int threads = ncpu > 2 ? ONDES_THREADS : 1;
   for (int attempt = accel ? 0 : 1; attempt < 2 && !d->sess; attempt++) {
     ORT(d->api->CreateSessionOptions(&so), "options");
     ORT(d->api->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_BASIC), "optimisation");
     ORT(d->api->SetIntraOpNumThreads(so, threads), "fils de calcul");
+    ORT(d->api->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0"), "attente active");
+    ORT(d->api->AddSessionConfigEntry(so, "session.inter_op.allow_spinning", "0"), "attente active");
+    ORT(d->api->SessionOptionsSetCustomCreateThreadFn(so, ondes_create_thread), "création des fils");
+    ORT(d->api->SessionOptionsSetCustomJoinThreadFn(so, ondes_join_thread), "fin des fils");
     /* Mémoire : sans « arène » ni « plan mémoire », ONNX Runtime rend la mémoire après chaque tranche.
        Avec les réglages par défaut, il garde le pic du 1er passage et en réserve un nouveau bloc au 2e :
        l'iPhone ferme alors l'application pendant la 2e tranche. */
@@ -172,7 +212,7 @@ OndesDemucs *ondes_demucs_open(const char *model_path, int accel, char *err, int
       fail(d->api, st, err, errlen, "ouverture du modèle");
       goto bad;
     }
-    snprintf(d->backend, sizeof d->backend, coreml ? "Core ML (puce du téléphone)" : "processeur, %d fils", threads);
+    snprintf(d->backend, sizeof d->backend, coreml ? "Core ML (puce du téléphone)" : "processeur, %d fils, mode économe", threads);
   }
   if (!d->sess) { snprintf(err, errlen, "modèle impossible à ouvrir"); goto bad; }
 

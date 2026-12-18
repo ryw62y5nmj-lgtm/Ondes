@@ -37,12 +37,15 @@ final class DemucsSeparator {
         env = OrtEnvironment.getEnvironment();
         OrtSession.SessionOptions so = new OrtSession.SessionOptions();
         so.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT);
-        so.setIntraOpNumThreads(Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+        // 2 fils au plus et pas d'attente active : moins de chaleur, la séparation tourne en arrière-plan pendant la lecture
+        so.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors() > 2 ? 2 : 1);
+        so.addConfigEntry("session.intra_op.allow_spinning", "0");
+        so.addConfigEntry("session.inter_op.allow_spinning", "0");
         // mémoire rendue après chaque tranche (sinon le pic du 1er passage reste réservé et un 2e bloc s'y ajoute)
         so.setCPUArenaAllocator(false);
         so.setMemoryPatternOptimization(false);
-        String used = "processeur";
-        try { so.addXnnpack(Collections.emptyMap()); used = "processeur optimisé (XNNPACK)"; } catch (Exception ignored) { }
+        String used = "processeur, mode économe";
+        try { so.addXnnpack(Collections.emptyMap()); used = "processeur optimisé (XNNPACK), mode économe"; } catch (Exception ignored) { }
         session = env.createSession(modelPath, so);
         backend = used;
         Map<String, NodeInfo> in = session.getInputInfo();
