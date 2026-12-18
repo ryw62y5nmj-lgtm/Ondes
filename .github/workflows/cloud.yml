@@ -1,0 +1,42 @@
+# Ondes — mise en ligne du serveur de séparation IA sur Modal, puis vérification sur la vraie carte graphique.
+# Le jeton Modal n'apparaît nulle part dans le dépôt : il est lu dans les secrets GitHub MODAL_TOKEN_ID et MODAL_TOKEN_SECRET
+# (Settings > Secrets and variables > Actions). Le résultat (journal, adresse du serveur, mesures) est déposé sur la branche « sortie-cloud ».
+name: Serveur de séparation (Modal)
+on:
+  push:
+    branches: [cloud]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: serveur-cloud
+  cancel-in-progress: false
+jobs:
+  deploiement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Déploiement et vérification
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          mkdir -p sortie
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "Secrets MODAL_TOKEN_ID et MODAL_TOKEN_SECRET absents : à ajouter dans GitHub (Settings > Secrets and variables > Actions)." | tee sortie/erreurs.txt
+            exit 0
+          fi
+          pip install -q "modal==1.7.1" "numpy==1.26.4" "soundfile==0.14.0" 2>&1 | tail -3
+          set -o pipefail
+          if ! modal deploy serveur/ondes_stems.py 2>&1 | tee sortie/deploiement.txt; then echo "échec du déploiement" >> sortie/erreurs.txt; exit 0; fi
+          python serveur/autotest.py 2>&1 | tee sortie/autotest.txt || echo "échec de la vérification" >> sortie/erreurs.txt
+      - name: Publication du résultat
+        if: always()
+        run: |
+          cd sortie && touch erreurs.txt && echo "${GITHUB_SHA}" > commit.txt && date -u > date.txt
+          git init -q && git checkout -q -b sortie-cloud && git add -A
+          git -c user.name=ondes-ci -c user.email=ondes-ci@users.noreply.github.com commit -qm "Cloud ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" sortie-cloud
