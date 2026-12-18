@@ -17,10 +17,11 @@ Ce dossier contient le projet complet des deux applications. Rien n'a été publ
 | Module Android complet (base64 → séparation → base64) | Testé de bout en bout avec le faux modèle : −85 dB par rapport à la référence, ce qui correspond à l'arrondi sur 16 bits. |
 | Échange de son entre la page et le module | Aller-retour testé : écart maximal de 1,5·10⁻⁵. |
 | Projet Capacitor (installation propre + synchronisation) | Réussi : le module est trouvé et branché sur iPhone et sur Android. |
-| Compilation Swift (iPhone) et Gradle (Android) | **Non faite ici.** Il n'y a ni Xcode ni SDK Android sur ce serveur. La première compilation en ligne le vérifiera. |
+| Compilation iPhone (Xcode 26.6) et Android (Gradle) | Réussie en ligne sur GitHub, le 18 décembre 2026. |
+| Cœur iPhone en C (`OndesDemucs`) | Testé avec la vraie bibliothèque ONNX Runtime 1.24.2 et un modèle factice : écart de −141 dB par rapport au JavaScript d'origine, aucune erreur mémoire (AddressSanitizer). |
 | Vrai modèle sur un vrai téléphone (temps, mémoire, Core ML) | **Non mesuré.** Ce sont les chiffres à relever au premier essai. |
 
-Le code Swift reprend ligne par ligne le code Java vérifié. Une erreur de compilation reste toutefois possible au premier passage.
+Sur iPhone, ONNX Runtime 1.24.2 est inclus dans `ondes-stems/ios/vendor/`. Microsoft a retiré son paquet Swift en novembre 2026. L'archive gardée ici est l'originale, vérifiée par son empreinte SHA-256.
 
 ## Compiler sans Mac
 
@@ -41,7 +42,13 @@ Le projet se trouve sur la branche `app-mobile` du dépôt Ondes. Le site, lui, 
 ## Installer
 
 - **Android.** Télécharge l'APK sur le téléphone, puis ouvre-le et autorise l'installation depuis cette source. Aucun compte Google n'est nécessaire.
-- **iPhone.** Apple n'autorise pas l'installation d'un fichier comme sur Android. Il faut l'Apple Developer Program (99 $ par an), puis TestFlight avec la recette `ios-testflight`. Sans Mac, il n'y a pas d'autre voie.
+- **iPhone, gratuit, avec un PC Windows (Sideloadly).**
+  1. Sur le PC, installe iTunes et iCloud depuis le site d'Apple (pas ceux du Microsoft Store), puis Sideloadly (sideloadly.io).
+  2. Branche l'iPhone en USB et accepte « Faire confiance à cet ordinateur ».
+  3. Glisse `Ondes iPhone.ipa` dans Sideloadly, indique ton identifiant Apple, puis clique sur Start. Un identifiant Apple secondaire est conseillé.
+  4. Sur l'iPhone, ouvre Réglages > Confidentialité et sécurité > Mode développeur et active-le (l'iPhone redémarre). Ouvre ensuite Réglages > Général > VPN et gestion de l'appareil, et fais confiance à ton identifiant.
+  5. Avec un identifiant gratuit, l'app s'arrête après 7 jours. Relance Sideloadly avec le même fichier, sans supprimer l'app.
+- **iPhone, sans ordinateur.** Il faut l'Apple Developer Program (99 $ par an) et TestFlight (recette `ios-testflight`).
 
 ## Premier essai : ce qu'il faut relever
 
