@@ -124,13 +124,63 @@ export function deckARaw(seg,off,sr,n,p){
 }
 
 /* Une platine : passe-haut → passe-bas (balayages) → 3 bandes éventuelles → gain. Renvoie aussi le signal avant gain (envoi d'écho/réverbération). */
-export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null){
+/* Platine. Avec les 4 pistes séparées et un plan de passage (vox.tC connu), « transition par pistes » ; sinon, découpage en 3 bandes. */
+export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null,vox=null){
+  if(stems&&vox&&vox.tC!=null&&stems.vocals&&stems.drums&&stems.bass)return deckProcessStems(L,R,sr,cv,hz,gain,bandsHz,wantPre,stems,vox);
+  return deckProcessBands(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems,vox);
+}
+/* Transition par pistes (séparation IA) : chaque piste a sa propre enveloppe, les bandes d'égalisation de la technique ne servent plus
+   (elles imitaient une séparation), sauf le grave de l'entrant qui reste fermé jusqu'à l'échange des basses (kick et basse : une seule à la fois).
+   - voix : une seule à la fois (le sortant s'éteint juste avant le passage, l'entrant apparaît juste après) ;
+   - mélodies (« autres » + reste exact = original − voix − batterie − basse) : croisées, ou coupe nette si les tonalités sont éloignées ;
+   - batterie : celle de l'entrant arrive en avance (sans son grave), celle du sortant est coupée net sur le temps de l'échange ;
+   - basse : coupe nette du sortant et arrivée de l'entrant au même instant.
+   Les filtres (passe-haut, passe-bas), le gain et la sortie travaillée du sortant s'appliquent à la somme. Hors des zones actives : signal d'origine exact. */
+function deckProcessStems(L,R,sr,cv,hz,gain,bandsHz,wantPre,stems,vox){
+  const n=L.length,fHp=curveAt(cv.hpfHz,hz),fLp=curveAt(cv.lpfHz,hz),gc=curveAt(cv.gain,hz),isA=vox.side==='A';
+  const gl=!isA?curveAt(cv.gLow,hz):null,leadLo=isA?curveAt(cv.leadLow,hz):null,leadHi=isA?curveAt(cv.leadHigh,hz):null;
+  const vs=Math.round(vox.off||0),Tm=vox.Tm,r=vox.r,tC=vox.tC,cut=0.015,hx=vox.clash?0.03:r;
+  const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),up=(t,a,b)=>1-dn(t,a,b),tt=i=>(i-vs)/sr;
+  const eV=i=>{const t=tt(i);return isA?dn(t,Tm-r,Tm):up(t,Tm,Tm+r)};
+  const eH=i=>{const t=tt(i);return isA?(vox.clash?dn(t,Tm-hx,Tm):dn(t,Tm-r,Tm+r)):(vox.clash?up(t,Tm,Tm+hx):up(t,Tm-r,Tm+r))};
+  const eD=i=>isA?dn(tt(i),tC,tC+cut):1,eB=i=>{const t=tt(i);return isA?dn(t,tC,tC+cut):up(t,tC,tC+cut)};
+  const active=i=>(fHp&&fHp(i,sr)>25)||(fLp&&fLp(i,sr)<18000)||(gl&&gl(i,sr)<0.999)||(isA&&tt(i)>=tC)||(leadLo&&leadLo(i,sr)<0.999)||(leadHi&&leadHi(i,sr)<0.999)||eV(i)<0.999||eH(i)<0.999||eD(i)<0.999||eB(i)<0.999;
+  let first=-1,last=-1;const st=Math.max(1,Math.round(0.005*sr));for(let i=0;i<n;i+=st)if(active(i)){if(first<0)first=i;last=i}
+  const X=Math.round(0.15*sr),mix=new Float32Array(n);
+  if(first>=0){const a0=Math.max(0,first-X),b1=Math.min(n,last+st+X);for(let i=0;i<n;i++){let m=0;if(i>=first&&i<=last+st)m=1;else if(i<first&&i>=a0)m=0.5-0.5*Math.cos(Math.PI*(i-a0)/Math.max(1,first-a0));else if(i>last+st&&i<b1)m=0.5+0.5*Math.cos(Math.PI*(i-last-st)/Math.max(1,b1-last-st));mix[i]=m}}
+  const dry=[L,R],[F1,F2]=bandsHz||[250,2500];
+  const ch=[0,1].map(c=>{
+    const k=c?'R':'L',x=dry[c],v=stems.vocals[k],d=stems.drums[k],b=stems.bass[k],y=Float32Array.from(x);
+    if(first<0)return y;
+    for(let i=0;i<n;i++){const h=x[i]-v[i]-d[i]-b[i];y[i]=v[i]*eV(i)+h*eH(i)+d[i]*eD(i)+b[i]*eB(i)}
+    // une seule basse à la fois, quelle que soit la piste qui porte du grave (kick, basse, nappes, reste de séparation) :
+    // graves du sortant coupés à l'échange, graves de l'entrant selon la courbe d'échange de la technique
+    // séparation des graves à 4 pôles (Linkwitz-Riley : les deux moitiés se recomposent sans creux) — le kick à 60 Hz est atténué d'environ 50 dB
+    const lp=svf(svf(y,new Float32Array(n),'lowpass',()=>F1,sr),new Float32Array(n),'lowpass',()=>F1,sr),hp=svf(svf(y,new Float32Array(n),'highpass',()=>F1,sr),new Float32Array(n),'highpass',()=>F1,sr);
+    for(let i=0;i<n;i++){const g=isA?dn(tt(i),tC,tC+cut):(gl?gl(i,sr):1);y[i]=lp[i]*g+hp[i]}
+    if(fHp)svf(y,y,'highpass',i=>fHp(i,sr),sr);
+    if(fLp)svf(y,y,'lowpass',i=>fLp(i,sr),sr);
+    return y});
+  let pre=null;
+  if(wantPre)pre=ch.map((x,c)=>{const o=new Float32Array(n),d=dry[c];for(let i=0;i<n;i++)o[i]=d[i]+(x[i]-d[i])*mix[i];return o});
+  if(first>=0&&(leadLo||leadHi))for(const x of ch){ // sortie travaillée par bandes (graves et aigus adoucis), sur la somme
+    const lo=svf(x,new Float32Array(n),'lowpass',()=>F1,sr),hi=svf(x,new Float32Array(n),'highpass',()=>F2,sr);
+    for(let i=0;i<n;i++){const md=x[i]-lo[i]-hi[i];x[i]=lo[i]*(leadLo?leadLo(i,sr):1)+md+hi[i]*(leadHi?leadHi(i,sr):1)}
+  }
+  for(let c=0;c<2;c++){const x=ch[c],d=dry[c];for(let i=0;i<n;i++){const m=mix[i];x[i]=(d[i]+(x[i]-d[i])*m)*(gc?gc(i,sr):1)*gain}}
+  return {L:ch[0],R:ch[1],pre};
+}
+function deckProcessBands(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null,vox=null){
   // Les filtres ne sont jamais neutres pour la phase (un passe-haut à 20 Hz ou la somme des 3 bandes décale les basses) :
   // tant que tous les réglages sont au neutre, le signal passe sans filtre ; on bascule vers la version filtrée en 150 ms avant le premier
   // mouvement, et on revient au signal direct 150 ms après le dernier. Les raccords avec la lecture native (début et fin du clip) sont ainsi exacts.
   const n=L.length,fHp=curveAt(cv.hpfHz,hz),fLp=curveAt(cv.lpfHz,hz),gc=curveAt(cv.gain,hz);
   const gl=bands?curveAt(cv.gLow,hz):null,gm=bands?curveAt(cv.gMid,hz):null,gh=bands?curveAt(cv.gHigh,hz):null;
-  const active=i=>(fHp&&fHp(i,sr)>25)||(fLp&&fLp(i,sr)<18000)||(gl&&gl(i,sr)<0.999)||(gm&&gm(i,sr)<0.999)||(gh&&gh(i,sr)<0.999);
+  const gmBase=bands&&cv.gMidBase?curveAt(cv.gMidBase,hz):null;
+  // fondu de la voix séparée (une seule voix à la fois) : compte comme un réglage actif
+  const vs=vox?Math.round(vox.off||0):0,T0=vox?vox.Tm-vox.r:0,T1=vox?vox.Tm:0,T2=vox?vox.Tm+vox.r:0;
+  const voxG=vox&&stems?(i=>{const t=(i-vs)/sr;if(vox.side==='A')return t<=T0?1:t>=T1?0:0.5+0.5*Math.cos(Math.PI*(t-T0)/(T1-T0));return t<=T1?0:t>=T2?1:0.5-0.5*Math.cos(Math.PI*(t-T1)/(T2-T1))}):null;
+  const active=i=>(fHp&&fHp(i,sr)>25)||(fLp&&fLp(i,sr)<18000)||(gl&&gl(i,sr)<0.999)||(gm&&gm(i,sr)<0.999)||(gh&&gh(i,sr)<0.999)||(voxG&&voxG(i)<0.999);
   let first=-1,last=-1;const st=Math.max(1,Math.round(0.005*sr));for(let i=0;i<n;i+=st)if(active(i)){if(first<0)first=i;last=i}
   const X=Math.round(0.15*sr),mix=new Float32Array(n);
   if(first>=0){const a0=Math.max(0,first-X),b1=Math.min(n,last+st+X);for(let i=0;i<n;i++){let m=0;if(i>=first&&i<=last+st)m=1;else if(i<first&&i>=a0)m=0.5-0.5*Math.cos(Math.PI*(i-a0)/Math.max(1,first-a0));else if(i>last+st&&i<b1)m=0.5+0.5*Math.cos(Math.PI*(i-last-st)/Math.max(1,b1-last-st));mix[i]=m}}
@@ -153,11 +203,16 @@ export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null){
   if(wantPre){pre=[0,1].map(c=>{const o=new Float32Array(n),d=dry[c],x=ch[c],v=voc?voc[c]:null;for(let i=0;i<n;i++){const y=v?x[i]+v[i]:x[i];o[i]=d[i]+(y-d[i])*mix[i]}return o})}
   if(bands&&first>=0){
     const [F1,F2]=bandsHz||[250,2500],k=()=>F1,k2=()=>F2;
+    // Une seule voix à la fois (pistes séparées) : les instruments gardent les médiums « de base » de la technique (sans le passage des voix) ;
+    // la voix suit les mêmes bandes, multipliées par son propre fondu : celle du sortant s'éteint juste avant le passage, celle de l'entrant
+    // n'apparaît qu'après. Sans information de passage, ancien réglage : voix = courbe complète, instruments = moitié de la baisse.
+    const baseMid=gmBase?i=>gmBase(i,sr):vox?()=>1:null;
     parts.forEach((P,pi)=>{
-      const mid=pi===0&&useStems?(gm?i=>Math.sqrt(gm(i,sr)):null):(gm?i=>gm(i,sr):null);
+      const mid=useStems&&vox?(pi===0?baseMid:(i=>(baseMid?baseMid(i):1)*voxG(i))):pi===0&&useStems?(gm?i=>Math.sqrt(gm(i,sr)):null):(gm?i=>gm(i,sr):null);
+      const lowG=useStems&&vox&&pi===1?(i=>(gl?gl(i,sr):1)*voxG(i)):(gl?i=>gl(i,sr):null),highG=useStems&&vox&&pi===1?(i=>(gh?gh(i,sr):1)*voxG(i)):(gh?i=>gh(i,sr):null);
       for(const x of P){
         const lo=svf(x,new Float32Array(n),'lowpass',k,sr),hi1=svf(x,new Float32Array(n),'highpass',k,sr),md=svf(hi1,new Float32Array(n),'lowpass',k2,sr),hi=svf(x,new Float32Array(n),'highpass',k2,sr);
-        for(let i=0;i<n;i++)x[i]=lo[i]*(gl?gl(i,sr):1)+md[i]*(mid?mid(i):1)+hi[i]*(gh?gh(i,sr):1);
+        for(let i=0;i<n;i++)x[i]=lo[i]*(lowG?lowG(i):1)+md[i]*(mid?mid(i):1)+hi[i]*(highG?highG(i):1);
       }
     });
     if(useStems)for(let c=0;c<2;c++){const x=ch[c],v=voc[c];for(let i=0;i<n;i++)x[i]+=v[i]}

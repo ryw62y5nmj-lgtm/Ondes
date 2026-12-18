@@ -118,9 +118,15 @@ self.onmessage=e=>{
       // platines du clip, rendues ici plutôt que par des nœuds WebAudio automatisés (même résultat sur iPhone et sur ordinateur)
       const p=m.p,sr=m.sr,n=m.n,out={},tr=[];
       const rawStems=(st,f)=>st?Object.fromEntries(Object.entries(st).map(([k,v])=>[k,f(v)])):null;
-      if(m.A){const raw=deckARaw(m.A,m.A.off,sr,n,p),sA=rawStems(m.stemsA,v=>deckARaw(v,m.A.off,sr,n,p)),d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands,p.bandsHz,m.wantPre,sA);
-        out.A={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer);if(d.pre){out.Apre={L:d.pre[0],R:d.pre[1]};tr.push(d.pre[0].buffer,d.pre[1].buffer)}}
-      if(m.B){const d=deckProcess(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,p.bands,p.bandsHz,false,m.stemsB||null);out.B={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer)}
+      if(m.A){
+        // sortie travaillée : les « lead » échantillons qui précèdent le clip sont traités dans la même passe, puis séparés
+        const lead=m.A.lead|0,withLead=(x,y)=>{if(!lead)return y;const o={L:new Float32Array(lead+y.L.length),R:new Float32Array(lead+y.R.length)};o.L.set(x.L.subarray(0,lead));o.R.set(x.R.subarray(0,lead));o.L.set(y.L,lead);o.R.set(y.R,lead);return o};
+        const raw=withLead(m.A,deckARaw(m.A,m.A.off,sr,n,p)),sA=rawStems(m.stemsA,v=>withLead(v,deckARaw(v,m.A.off,sr,n,p))),d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands||!!lead&&!!(m.cvA.gLow||m.cvA.gMid||m.cvA.gHigh),p.bandsHz,m.wantPre,sA,m.vox&&sA?{...m.vox,side:'A',off:lead}:null);
+        const cut=x=>x.slice(lead);
+        out.A={L:cut(d.L),R:cut(d.R)};tr.push(out.A.L.buffer,out.A.R.buffer);
+        if(lead){out.Alead={L:d.L.slice(0,lead),R:d.R.slice(0,lead)};tr.push(out.Alead.L.buffer,out.Alead.R.buffer)}
+        if(d.pre){out.Apre={L:cut(d.pre[0]),R:cut(d.pre[1])};tr.push(out.Apre.L.buffer,out.Apre.R.buffer)}}
+      if(m.B){const d=deckProcess(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,p.bands,p.bandsHz,false,m.stemsB||null,m.vox&&m.stemsB?{...m.vox,side:'B',off:0}:null);out.B={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer)}
       self.postMessage({id:m.id,ok:true,...out},tr);
     }else if(m.op==='stems'){
       self.postMessage({id:m.id,ok:true,report:stemReport(m.A,m.B,m.sr,m.Lo)});

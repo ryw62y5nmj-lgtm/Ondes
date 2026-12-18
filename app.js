@@ -512,10 +512,10 @@ function showNone(reason,cycle='—'){
   if(n<2){$('tempoRoute').textContent='Importe deux titres pour afficher le tempo commun';$('stemStatus').textContent='Séparation IA non disponible'}
   setCycle(cycle);
 }
-const FX_LABEL={midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
+const FX_LABEL={voxOut:()=>'Voix du sortant coupée (IA), sa musique continue',voxIn:()=>'Voix de l\'entrant (IA)',exitPrep:(p,e)=>'Sortie travaillée, sortant seul ('+({hpf:'passe-haut qui monte',lpf:'passe-bas qui se referme',bands:'graves et aigus adoucis'}[e&&e.fam]||'effets')+')',midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
   eqHighOut:()=>'Aigus du sortant retirés',eqMidOut:()=>'Médiums du sortant retirés',eqHighIn:()=>'Aigus de l\'entrant ajoutés',eqMidIn:()=>'Médiums de l\'entrant ajoutés',
   highpassOut:()=>'Passe-haut du sortant qui monte',lowpassIn:()=>'Ouverture du filtre entrant (passe-bas)',loop:()=>'Boucle sur la dernière mesure',brake:()=>'Frein du sortant',teaser:()=>'Aperçu filtré de l\'entrant',cut:()=>'Bascule nette',reverb:()=>'Réverbération du sortant',crossfade:()=>'Fondu à puissance constante'};
-const A_SIDE=new Set(['lowpassOut','bass','highpassOut','eqHighOut','eqMidOut','loop','brake','cut','reverb']);
+const A_SIDE=new Set(['voxOut','exitPrep','lowpassOut','bass','highpassOut','eqHighOut','eqMidOut','loop','brake','cut','reverb']);
 function setFx(p){
   const target=$('effectsList');target.replaceChildren();fxViews=[];fxPlan=p;
   if(!p){const el=document.createElement('span');el.className='fx-empty';el.textContent='Effets calculés avec le plan';target.append(el);return}
@@ -529,8 +529,11 @@ function tempoSummary(p){
   const tm=p.tempo;
   if(!p.align)return 'Écart de tempo '+frNum(Math.abs(tm.gapPct))+' %, sans étirement';
   if(Math.abs(tm.gapPct)<0.3)return 'Tempos identiques · '+frNum(tm.tA)+' BPM';
-  return 'Tempo commun '+frNum(tm.tA)+' BPM';
+  return 'Tempo commun '+frNum(commonBPM(p))+' BPM';
 }
+// tempo réellement joué pendant le mélange : avec le partage, le sortant y va aussi (jamais l'entrant seul)
+const commonBPM=p=>p.aRate&&p.aRate.tempo?p.aRate.tempo:p.tempo.tA;
+const pctTxt=(from,to)=>frNum(Math.abs(to/from-1)*100)+' %';
 const previewMemo=new Map();
 function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calculé : mêmes règles que le rendu
   const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode()].join('|');
@@ -541,7 +544,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   resetPlanView(techLabel(p.technique)+' (prévu)',frText(p.explanation[0]));
   $('overlapDuration').textContent=seconds(p.Lo)+' ('+p.overlapBars+' mes.)';
   $('mixReason').textContent=tempoSummary(p)+harmonyPart(p,S.tracks[S.cur],S.tracks[S.nextIdx]);
-  $('tempoRoute').textContent=!p.align?'A : '+frNum(tm.tA)+' BPM · B : '+frNum(tm.tB)+' BPM · pas d\'étirement':'A : '+frNum(tm.tA)+' BPM · B : '+frNum(tm.tB*tm.k)+' BPM'+(Math.abs(tm.gapPct)<0.3?' · tempos identiques':' · B calé sur '+frNum(tm.tA)+' BPM pendant le mélange');
+  $('tempoRoute').textContent=!p.align?'A : '+frNum(tm.tA)+' BPM · B : '+frNum(tm.tB)+' BPM · pas d\'étirement':'A : '+frNum(tm.tA)+' BPM · B : '+frNum(tm.tB*tm.k)+' BPM'+(Math.abs(tm.gapPct)<0.3?' · tempos identiques':' · les deux calés sur '+frNum(commonBPM(p))+' BPM pendant le mélange');
   $('stemStatus').textContent='Plan estimé · les mesures sont prises sur le clip rendu pendant la lecture';
   $('planDetail').innerHTML=p.explanation.map(x=>'<span class="line">'+esc(frText(x))+'</span>').join('');
   setCycle(S.playing?'Calcul à venir':'Prévu');
@@ -564,7 +567,7 @@ function renderMix(){
   $('mixReason').textContent=tempoSummary(p)+keyPart;
   $('graphLabel').textContent='Gains du plan · coupures en pointillés';
   if(!p.align)$('tempoRoute').textContent='A : '+frNum(tm.tA)+' BPM · B : '+frNum(tm.tB)+' BPM · pas d\'étirement, l\'entrant garde son tempo';
-  else{const bNat=tm.tB*tm.k;$('tempoRoute').textContent=Math.abs(tm.gapPct)<0.3?'A : '+frNum(tm.tA)+' BPM · B : '+frNum(bNat)+' BPM · tempos identiques, calage des temps seulement':'A : '+frNum(tm.tA)+' BPM · B : '+frNum(tm.tA)+' → '+frNum(bNat)+' BPM (ralenti/accéléré de '+frNum(Math.abs(tm.gapPct))+' % puis retour après '+p.holdBars+' + '+p.rampBars+' mesures)'}
+  else{const bNat=tm.tB*tm.k;$('tempoRoute').textContent=Math.abs(tm.gapPct)<0.3?'A : '+frNum(tm.tA)+' BPM · B : '+frNum(bNat)+' BPM · tempos identiques, calage des temps seulement':(()=>{const C=commonBPM(p),aMoves=Math.abs(C/tm.tA-1)>0.0005,bMoves=Math.abs(C/bNat-1)>0.0005;return 'A : '+frNum(tm.tA)+(aMoves?' → '+frNum(C)+' BPM ('+pctTxt(tm.tA,C)+', avant le mélange)':' BPM')+' · B : '+(bMoves?frNum(C)+' → '+frNum(bNat)+' BPM ('+pctTxt(bNat,C)+' pendant le mélange, retour après '+p.holdBars+' + '+p.rampBars+' mesures)':frNum(bNat)+' BPM, tempo d\'origine')})()}
   const parts=[];
   if(al.measured)parts.push('calage kick/clap '+frNum(al.firstHalfMs)+' / '+frNum(al.secondHalfMs)+' ms');else parts.push('calage non applicable');
   parts.push('chevauchement des basses '+frNum(v.stems.bassOverlapSec)+' s');parts.push('volume ±'+frNum(v.loudness.maxDevAfterLU)+' LU');parts.push('pic '+frNum(v.truePeakDb)+' dB');

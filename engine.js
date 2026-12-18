@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-export const CONFIG={
+export const CONFIG={exitLeadSec:9.5,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
   minTransitionSec:3,        // aucune transition, repli compris, en dessous
   minPlayedFrac:0.40,
@@ -271,6 +271,28 @@ function autoTech(tech,cfg,c){
   return {automation:out,effects:fx,extra};
 }
 
+/* Sortie travaillée : courbes du sortant SEUL pendant la section qui précède le mélange (durée P, temps du clip, avant 0).
+   Les effets démarrent au quart de cette section puis se prolongent sans saut dans le mélange : les courbes du mélange
+   partent de la valeur atteinte (filtres : jamais moins appuyés ; bandes : gains multipliés). */
+function exitLead(tech,automation,effects,P,extra){
+  if(!(P>=2))return null;
+  const fam=['percussion-bridge','highpass-release','filter-sweep'].includes(tech)?'hpf':['bass-down','loop','foreshadow','filter-blend'].includes(tech)?'lpf':extra.bands?'bands':null;
+  if(!fam)return null;
+  const t0=+(0.25*P).toFixed(3),Pr=+P.toFixed(3),curves=[],get=t=>automation.find(o=>o.target===t);
+  const merge=(target,end,mode)=>{const o=get(target);if(!o){automation.push({target,points:[Pt(0,end),Pt(1,end)]});return}
+    o.points=o.points.map(q=>({...q,v:mode==='max'?Math.max(q.v,end):mode==='min'?Math.min(q.v,end):+(q.v*end).toFixed(4)}))};
+  let text;
+  if(fam==='hpf'){const end=CONFIG.exitLead.hpfHz;curves.push({target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(t0,20,'exp'),Pt(Pr,end,'exp')]});merge('A.hpfHz',end,'max');
+    text='Sortie travaillée : pendant les '+Pr.toFixed(1).replace('.',',')+' s qui précèdent le mélange, le sortant joue seul et un passe-haut monte doucement (20 → '+end+' Hz) ; il continue dans le mélange.'}
+  else if(fam==='lpf'){const end=CONFIG.exitLead.lpfHz;curves.push({target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(t0,20000,'exp'),Pt(Pr,end,'exp')]});merge('A.lpfHz',end,'min');
+    text='Sortie travaillée : pendant les '+Pr.toFixed(1).replace('.',',')+' s qui précèdent le mélange, le sortant joue seul et un passe-bas se referme doucement (20 kHz → '+(end/1000).toLocaleString('fr-FR')+' kHz) ; il continue dans le mélange.'}
+  else{const gl=CONFIG.exitLead.lowGain,gh=CONFIG.exitLead.highGain;
+    curves.push({target:'A.gLow',points:[Pt(0,1),Pt(t0,1),Pt(Pr,gl,'sin')]},{target:'A.gHigh',points:[Pt(0,1),Pt(t0,1),Pt(Pr,gh,'sin')]});merge('A.gLow',gl,'mul');merge('A.gHigh',gh,'mul');
+    text='Sortie travaillée : pendant les '+Pr.toFixed(1).replace('.',',')+' s qui précèdent le mélange, le sortant joue seul et perd peu à peu '+Math.round(-20*Math.log10(gl))+' dB de graves et '+Math.round(-20*Math.log10(gh))+' dB d\'aigus (mesuré sur l\'AutoMix d\'Apple) ; le mélange repart de là.'}
+  effects.unshift({type:'exitPrep',start:+(-Pr+t0).toFixed(2),end:0,fam});
+  return {P:Pr,curves,text};
+}
+
 /* ---------------- Planificateur ---------------- */
 const PHR=x=>x%8===0?1:x%4===0?0.65:x%2===0?0.3:0.12;
 const phraseWord=x=>x%8===0?'début de phrase de 8 mesures':x%4===0?'début de phrase de 4 mesures':'début de mesure';
@@ -330,7 +352,10 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   // le titre le plus « tonal » (tonalité nette) est le plus protégé, car l'étirement s'entend davantage sur des notes tenues que sur des percussions.
   const share=(()=>{if(tm.mode==='echo')return null;const R=tm.rate,g=Math.abs(Math.log(R))*100;let w=g<=3?1:g<=8?0.65:0.5;
     if(w<1)w=clamp(w+0.15*((b.key?.conf??0.5)-(a.key?.conf??0.5)),0.35,1);
-    const rA=Math.pow(R,-w);return {w,rA,R,preBars:Math.max(2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)))}})();
+    // Sortie travaillée : le sortant joue seul pendant au moins ~9,5 s (2 à 6 mesures) avant l'arrivée de l'entrant, et ses effets commencent là.
+    // Aucun risque de dissonance (l'entrant n'est pas encore là) : on entend le sortant se transformer, comme dans l'AutoMix d'Apple (~15 s).
+    const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6);
+    const rA=Math.pow(R,-w);return {w,rA,R,leadBars,preBars:Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)))}})();
   const gen=tech=>{
     const spec=SPEC[tech],sync=spec.sync,mode=sync?tm.mode:'echo';
     const hold=sync?cfg.holdBars:0,ramp=sync?cfg.rampBars+(Math.abs(tm.gap)>CONFIG.gap.direct?2:0):0;
@@ -391,14 +416,18 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
        const low=0.18,sw=(t,side)=>{const q=t<=Tm-r?0:t>=Tm?1:0.5-0.5*Math.cos(Math.PI*(t-(Tm-r))/r);return side==='B'?low+(1-low)*q:1-(1-low)*q};
        for(const side of ['A','B']){ // le passage des voix s'ajoute aux réglages de bandes que la technique avait déjà
          const tgt=side+'.gMid',o=automation.find(x=>x.target===tgt),base=o?sampleCurve(o.points,c.T,10):null,n=Math.ceil(c.T*10),pts=[];
+         if(o)automation.push({target:side+'.gMidBase',points:o.points.map(q=>({...q}))}); // médiums sans le passage des voix : servent aux instruments quand la voix est séparée
          for(let i=0;i<=n;i++){const t=Math.min(c.T,i/10);pts.push(Pt(+t.toFixed(2),+(((base?base[Math.min(i,base.length-1)]:1))*sw(t,side)).toFixed(4)))}
          if(o)o.points=pts;else automation.push({target:tgt,points:pts});
        }
        effects.push({type:'midSwap',start:+(Tm-r).toFixed(2),end:+Tm.toFixed(2)});
        if(!extra.bands){extra.bands=true;extra.bandsHz=[250,3500]}
-       midSwap={bar:sync?k:null,t:Tm};
+       midSwap={bar:sync?k:null,t:Tm};extra.vox={Tm:+Tm.toFixed(4),r:+r.toFixed(4),clash:H.tier==='clash'};
      }}
     if(sync&&c.mode!=='echo')effects.push({type:'tempoBack',start:+(c.Lo+hb).toFixed(2),end:+(c.Lo+hb+rb).toFixed(2)});
+    if(extra.vox){const bf=effects.find(e=>e.type==='bass'),bandFam=['clean-blend','bass-swap','long-blend','percussion-bridge','filter-blend','highpass-release'].includes(tech);
+      extra.vox.tC=+(bf&&bandFam?(bf.start+bf.end)/2:bf&&tech==='filter-sweep'?bf.start:c.Lo).toFixed(4)} // techniques à fondu : coupe à la fin du fondu du sortant, quand l'entrant ouvre ses graves // coupe de la rythmique du sortant (pistes séparées) : sur l'échange des basses
+    const lead=c.aRate?exitLead(tech,automation,effects,c.aRate.P,extra):null;
     const ex=[];
     const why={
       'bass-down':'Le titre sortant garde tout son spectre pendant 60 % du mélange, puis perd ses aigus (filtre passe-bas de 20 kHz à 1,5 kHz) pendant que le suivant arrive par le haut (passe-haut qui s\'ouvre).',
@@ -419,6 +448,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       'foreshadow':'Foreshadowing : un aperçu filtré de l\'entrant (une mesure, passe-haut à 2,5 kHz, niveau réduit) est glissé sur la fin du sortant, avant son arrivée pour de bon.'
     };
     ex.push(why[tech]);
+    if(lead)ex.push(lead.text);
     if(opts.autoReason){const LL={discret:'courte',equilibre:'moyenne',dj:'longue',long:'très longue'},ln=opts.length&&CONFIG.intensities[opts.length];ex.push('Style DJ ; durée choisie par Ondes : '+(ln?LL[opts.length]+' ('+ln.sec[0]+' à '+ln.sec[1]+' s)':'standard')+' — '+opts.autoReason+'.')}
     const bfx=effects.find(e=>e.type==='bass');
     if(tech==='filter-sweep')ex.push('Une seule basse à la fois : le passe-haut retire les graves du sortant à partir de '+(bfx?bfx.start.toFixed(1):'')+' s du clip, avant que l\'entrant ne devienne audible ; l\'entrant prend alors la basse sur un temps.');
@@ -445,7 +475,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       exit:{bar:c.e,time:+c.t0.toFixed(3)},clipStart:c.aRate?+(c.t0-c.aRate.preSrc).toFixed(4):null,preSec:c.aRate?+c.aRate.P.toFixed(4):0,
       aRate:c.aRate?{w:+c.aRate.w.toFixed(2),rA:+c.aRate.rA.toFixed(5),preBars:c.aRate.preBars,preSrc:+c.aRate.preSrc.toFixed(4),tempo:+(tm.tA*c.aRate.rA).toFixed(2)}:null,entry:{bar:c.f,time:+iB.db[c.f].toFixed(3)},overlapBars:c.N,Lo:+c.Lo.toFixed(3),barSec:+c.barSec.toFixed(4),beatSec:+beat.toFixed(4),
       holdBars:c.hold,rampBars:sync&&c.mode!=='echo'?c.ramp:0,T:+c.T.toFixed(3),inputSpan:+c.span.toFixed(3),rate:{points:c.rm,overlap:tm.rate},
-      align:sync&&c.mode!=='echo',bDelay:0,...extra,loop:extra.loop||null,
+      align:sync&&c.mode!=='echo',bDelay:0,...extra,loop:extra.loop||null,lead:lead?{P:lead.P,curves:lead.curves}:null,
       automation,effects,fx:{out:+fx.out.v.toFixed(2),in:+fx.in.v.toFixed(2)},gains:{A:normGain(a),B:normGain(b)},scores:{total:+c.score.toFixed(3),exit:+c.sExit.toFixed(3),entry:+c.sEntry.toFixed(3),level:+c.lvl.toFixed(3)},
       explanation:ex,names:{a:a.id,b:b.id}};
   };
@@ -487,7 +517,7 @@ const autoOf=(plan,target)=>plan.automation.find(x=>x.target===target)?.points;
 // Platines du clip (lecture de A avec boucle/frein, balayages de filtres, 3 bandes, gains) calculées dans le worker (dsp.js) :
 // aucun BiquadFilterNode automatisé, donc un rendu identique sur Safari/iPhone et sur Chrome. Calculées une fois par essai, réutilisées par tous les rendus.
 async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
-  const sr=ctx.sampleRate,T=plan.T,n=Math.ceil(T*sr),hz=200,cv=side=>{const o={};for(const k of ['gain','hpfHz','lpfHz','gLow','gMid','gHigh']){const pts=autoOf(plan,side+'.'+k);if(pts)o[k]=sampleCurve(pts,T,hz)}return o};
+  const sr=ctx.sampleRate,T=plan.T,n=Math.ceil(T*sr),hz=200,cv=side=>{const o={};for(const k of ['gain','hpfHz','lpfHz','gLow','gMid','gHigh','gMidBase']){const pts=autoOf(plan,side+'.'+k);if(pts)o[k]=sampleCurve(pts,T,hz)}return o};
   const a0=Math.round(plan.exit.time*sr),pre=Math.round(((plan.loop?plan.loop.len:0)+0.06)*sr),s0=Math.max(0,a0-pre),s1=Math.min(A.buffer.length,a0+Math.ceil((plan.Lo+0.15)*sr));
   const aL=Aprep?Aprep.L.slice():A.buffer.getChannelData(0).slice(s0,s1),aR=Aprep?Aprep.R.slice():A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)).slice(s0,s1);
   const bL=Bclip.getChannelData(0).slice(),bR=Bclip.getChannelData(1).slice();
@@ -496,10 +526,23 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
   let stemsA=null,stemsB=null,stemTr=[];
   if(sep&&(autoOf(plan,'A.gMid')||autoOf(plan,'B.gMid'))){stemsA=await sep(aL,aR,sr);stemsB=await sep(bL,bR,sr);
     for(const st of [stemsA,stemsB])for(const v of Object.values(st))stemTr.push(v.L.buffer,v.R.buffer)}
-  const r=await engine.call({op:'decks',sr,n,hz,wantPre,A:{L:aL,R:aR,off:Aprep?Aprep.off:a0-s0},B:{L:bL,R:bR},cvA:cv('A'),cvB:cv('B'),
-    stemsA,stemsB,p:{Lo:plan.Lo,loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
+  // sortie travaillée : la section « sortant seul » (devant le clip) passe dans la même platine que le mélange, avec des courbes
+  // prolongées vers l'avant ; un seul traitement continu, donc aucun saut de filtre au début du mélange
+  const lead=plan.lead&&Aprep&&Aprep.off>0?Aprep.off:0;
+  let cvA=cv('A');
+  if(lead){const nl=Math.round(lead/sr*hz),Pl=plan.lead.P,out={};
+    const keys=new Set([...Object.keys(cvA),...plan.lead.curves.map(c=>c.target.slice(2))]);
+    for(const k of keys){const lc=plan.lead.curves.find(c=>c.target==='A.'+k),la=lc?sampleCurve(lc.points,Pl,hz):null,ca=cvA[k];
+      const head=new Float32Array(nl);for(let i=0;i<nl;i++){const t=i/hz*(Pl/(nl/hz||1));head[i]=la?la[Math.min(la.length-1,Math.round(t*hz))]:(ca?ca[0]:(k==='lpfHz'?20000:k==='hpfHz'?20:1))}
+      const tail=ca||new Float32Array(Math.ceil(T*hz)+1).fill(la?la[la.length-1]:1);
+      const arr=new Float32Array(nl+tail.length);arr.set(head,0);arr.set(tail,nl);out[k]=arr}
+    for(const [tg,key] of [['A.gLow','leadLow'],['A.gHigh','leadHigh']]){const lc=plan.lead.curves.find(c=>c.target===tg);if(!lc)continue;
+      const la=sampleCurve(lc.points,Pl,hz),arr=new Float32Array(nl+Math.ceil(T*hz)+1).fill(la[la.length-1]);for(let i=0;i<nl;i++)arr[i]=la[Math.min(la.length-1,Math.round(i/hz*hz))];out[key]=arr}
+    cvA=out}
+  const r=await engine.call({op:'decks',sr,n,hz,wantPre,A:{L:aL,R:aR,off:Aprep?Aprep.off:a0-s0,lead},B:{L:bL,R:bR},cvA,cvB:cv('B'),
+    stemsA,stemsB,vox:plan.vox||null,p:{Lo:plan.Lo,loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
   const buf=x=>{if(!x)return null;const b=ctx.createBuffer(2,x.L.length,sr);b.getChannelData(0).set(x.L);b.getChannelData(1).set(x.R);return b};
-  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),stems:!!stemsA};
+  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),Alead:r.Alead||null,stems:!!stemsA};
 }
 async function renderGraph({sr,plan,decks,solo=null,master=null}){
   const T=plan.T,len=Math.ceil(T*sr),off=new OfflineAudioContext(2,len,sr),BUT=-3.0103;
@@ -654,7 +697,9 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   v.passed=!viol.length;v.violations=viol;
   // rampe du sortant placée devant le clip vérifié (A seul, même gain que sa lecture native)
   if(Aprep&&Aprep.off>0){
-    const off=Aprep.off,gA=plan.gains.A,pL=new Float32Array(off),pR=new Float32Array(off);for(let i=0;i<off;i++){pL[i]=Aprep.L[i]*gA;pR[i]=Aprep.R[i]*gA}
+    const off=Aprep.off,gA=plan.gains.A,pL=new Float32Array(off),pR=new Float32Array(off);
+    if(decks.Alead&&decks.Alead.L.length===off){pL.set(decks.Alead.L);pR.set(decks.Alead.R)} // sortie travaillée (gain déjà appliqué par la platine)
+    else for(let i=0;i<off;i++){pL[i]=Aprep.L[i]*gA;pR[i]=Aprep.R[i]*gA}
     const lr=await engine.call({op:'limit',sr,L:pL,R:pR,ceil:0.891},[pL.buffer,pR.buffer]);
     const full=ctx.createBuffer(2,off+mixBuf.length,sr);full.getChannelData(0).set(lr.L);full.getChannelData(1).set(lr.R);full.getChannelData(0).set(mixBuf.getChannelData(0),off);full.getChannelData(1).set(mixBuf.getChannelData(1),off);
     mixBuf=full;
@@ -664,7 +709,8 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   {const X=Math.round(0.03*sr),r=Math.round(resume*sr),gB=plan.gains.B,N=mixBuf.length;
    for(let c=0;c<2;c++){const y=mixBuf.getChannelData(c),x=B.buffer.getChannelData(Math.min(c,B.buffer.numberOfChannels-1));
      for(let j=0;j<X;j++){const i=N-X+j,k=r-X+j;if(i<0||k<0)continue;const w=0.5-0.5*Math.cos(Math.PI*(j+1)/X);y[i]=y[i]*(1-w)+x[k]*gB*w}}}
-  return {buffer:mixBuf,resume,plan:{...plan,verifier:v,stemsUsed:decks.stems,stemsMs:decks.stems?sepMs:null},T};
+  const effects=decks.stems&&plan.vox?[...(plan.effects||[]),{type:'voxOut',start:+(plan.vox.Tm-plan.vox.r).toFixed(2),end:+plan.vox.Tm.toFixed(2)},{type:'voxIn',start:+plan.vox.Tm.toFixed(2),end:+(plan.vox.Tm+plan.vox.r).toFixed(2)},...(plan.vox.tC!=null?[{type:'stemCut',start:+plan.vox.tC.toFixed(2),end:+(plan.vox.tC+0.02).toFixed(2)}]:[]),...(plan.vox.clash?[{type:'harmCut',start:+plan.vox.Tm.toFixed(2),end:+(plan.vox.Tm+0.03).toFixed(2)}]:[])]:plan.effects;
+  return {buffer:mixBuf,resume,plan:{...plan,effects,verifier:v,stemsUsed:decks.stems,stemsMs:decks.stems?sepMs:null},T};
 }
 /* Essaie les plans dans l'ordre et joue le premier qui passe la vérification.
    - un échec de calage ou de tempo tient au point de mix (même étirement pour toutes les techniques) : les autres plans au même point sont sautés ;
@@ -688,14 +734,14 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
         r.upgrade=async()=>{
           const r2=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
           if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:base.plan.attempts,attemptLog:log,buildTotalMs:base.plan.buildTotalMs});
-            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; seule la voix suit tout le passage des voix ; les instruments ne baissent qu\'à moitié dans les médiums ; graves, aigus et filtres restent ceux du mélange normal.'];return r2}
+            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; transition par pistes : la batterie de l\'entrant arrive en avance (sans le grave du kick) ; une seule voix à la fois ; '+(r2.plan.vox&&r2.plan.vox.clash?'les mélodies ne se superposent jamais (coupe nette, tonalités éloignées)':'les mélodies se croisent')+' ; batterie et basse du sortant coupées net sur le temps de l\'échange des basses, celles de l\'entrant prennent le relais ; filtres et sortie travaillée conservés.'];return r2}
           base.plan.explanation=[...(base.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
           return null};
         return r}
       if(opts.separate){
         try{const r2=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
           if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0)});
-            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; seule la voix suit tout le passage des voix ; les instruments ne baissent qu\'à moitié dans les médiums ; graves, aigus et filtres restent ceux du mélange normal.'];return r2}
+            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; transition par pistes : la batterie de l\'entrant arrive en avance (sans le grave du kick) ; une seule voix à la fois ; '+(r2.plan.vox&&r2.plan.vox.clash?'les mélodies ne se superposent jamais (coupe nette, tonalités éloignées)':'les mélodies se croisent')+' ; batterie et basse du sortant coupées net sur le temps de l\'échange des basses, celles de l\'entrant prennent le relais ; filtres et sortie travaillée conservés.'];return r2}
           r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
         }catch(e){r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
       }
