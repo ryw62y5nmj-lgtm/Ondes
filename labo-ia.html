@@ -22,7 +22,7 @@ const corr=(a,b)=>{let x=0,y=0,z=0;for(let i=0;i<a.length;i++){x+=a[i]*b[i];y+=a
 log('navigateur : '+navigator.userAgent);log('WebGPU disponible : '+!!navigator.gpu);
 const t0=performance.now();
 try{
-  const r=await separate(L,R,sr,m=>{document.title=m;if(!/%/.test(m)||/100 %/.test(m))log(m)});
+  const r=await separate(L,R,sr,m=>{document.title=m;if(!/%/.test(m)||/100 %/.test(m))log(m)},{allowCpu:true});
   const ms=performance.now()-t0,sum=new Float32Array(n);for(const k of Object.keys(r))for(let i=0;i<n;i++)sum[i]+=r[k].L[i];
   let err=0;for(let i=0;i<n;i++)err+=(sum[i]-L[i])**2;
   const res={moteur:info.backend,chargementModele_s:+(info.loadMs/1000).toFixed(1),total_s:+(ms/1000).toFixed(1),

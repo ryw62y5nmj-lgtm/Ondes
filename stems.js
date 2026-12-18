@@ -20,7 +20,7 @@ async function modelBuffer(onStatus){
   return buf.buffer;
 }
 
-export function ready(onStatus){
+export function ready(onStatus,opts={}){
   if(proc)return Promise.resolve(proc);
   if(loading)return loading;
   loading=(async()=>{
@@ -28,6 +28,9 @@ export function ready(onStatus){
     const ort=await import(ORT_BASE+'ort.webgpu.min.mjs');
     ort.env.wasm.wasmPaths=ORT_BASE;ort.env.wasm.numThreads=1;
     let gpu=false;try{gpu=!!(navigator.gpu&&await navigator.gpu.requestAdapter())}catch{}
+    // sans carte graphique, le calcul passe sur le processeur, sur le fil principal : environ 30 s par tranche de 7,8 s mesurés sur un serveur,
+    // ce qui bloquerait la page et la programmation des transitions. Réservé à la page de laboratoire.
+    if(!gpu&&!opts.allowCpu)throw new Error('WebGPU indisponible sur cet appareil : la séparation sur le processeur serait trop lente');
     const buf=await modelBuffer(onStatus);
     onStatus?.('Préparation du modèle IA…');
     const p=new DemucsProcessor({ort,sessionOptions:{executionProviders:gpu?['webgpu','wasm']:['wasm'],graphOptimizationLevel:'basic',enableCpuMemArena:false}});
@@ -47,10 +50,10 @@ async function resample(L,R,from,to){
 const fit=(x,n)=>{if(x.length===n)return x;const y=new Float32Array(n);y.set(x.subarray(0,Math.min(n,x.length)));return y};
 
 // Sépare un extrait stéréo (Float32Array, fréquence sr quelconque) en 4 pistes de même longueur et même fréquence.
-export async function separate(L,R,sr,onStatus){
-  const p=await ready(onStatus);
+export async function separate(L,R,sr,onStatus,opts={}){
+  const p=await ready(onStatus,opts);
   const [l,r]=await resample(L,R,sr,SR);
-  p.onProgress=({progress})=>onStatus?.('Séparation IA : '+Math.round(progress*100)+' %');
+  p.onProgress=({progress})=>onStatus?.('Séparation IA : '+Math.min(100,Math.round(progress*100))+' %');
   const out=await p.separate(l,r),res={};
   for(const k of ['vocals','drums','bass','other']){const [a,b]=await resample(out[k].left,out[k].right,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
   return res;

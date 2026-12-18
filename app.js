@@ -206,7 +206,8 @@ const isAdminView=()=>!document.body.classList.contains('vue-client');
 let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js'));
 const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
 const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t};
-const stemSep=async(L,R,sr)=>{const m=await loadStems(),t0=performance.now();const r=await m.separate(L,R,sr,stemMsg);stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s · '+(m.info.backend||''));return r};
+const STEM_BUDGET_MS=90000;
+const stemSep=async(L,R,sr)=>{const m=await loadStems(),t0=performance.now();const r=await Promise.race([m.separate(L,R,sr,stemMsg),new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS))]);stemMsg('Dernière séparation : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s · '+(m.info.backend||''));return r};
 async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
   if(!on){stemMsg('Désactivée. La prochaine transition sera préparée sans séparation.');rePrep();return}
   try{const m=await loadStems();await m.ready(stemMsg);stemMsg('Modèle prêt ('+m.info.backend+', chargé en '+(m.info.loadMs/1000).toFixed(1).replace('.',',')+' s). La prochaine transition utilisera la séparation.');rePrep()}
