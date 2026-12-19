@@ -1,6 +1,6 @@
 /* Comptes, accès (essai / abonnement / administrateur), apprentissage partagé et cache d'analyses, via Supabase. */
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
-import { SITE } from './config.js?v=2612190205';
+import { SITE } from './config.js?v=2612190216';
 
 export const sb = createClient(SITE.supabaseUrl, SITE.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, HEX64 = /^[0-9a-f]{64}$/;
