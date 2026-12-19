@@ -142,6 +142,15 @@ export function stemGains(v,side,t){
     if(A){const m=dn(t,v.sO,v.sOe),ko=v.keepOther||0;return {vocals:(v.keepVox===false?m:1)*k,other:(ko+(1-ko)*m)*k,drums:k,bass:dn(t,v.sB,v.sB+xc)*k}}
     const rs=v.bRun||'other';return {vocals:rel,other:rs==='other'?Math.max(k,rel):rel,drums:rs==='drums'?Math.max(k,rel):rel,bass:rel};
   }
+  if(v.script==='vocal'){
+    // Voix de l'entrant en avance : le sortant passe en instrumental (sa voix s'éteint en fin de phrase), puis la voix de l'entrant
+    // arrive seule par-dessus (sur l'instrumental du sortant, ou sur sa seule batterie si les tonalités s'opposent) ; à la fin du
+    // recouvrement, tout l'entrant d'un coup sur le temps fort. Si l'entrant n'a pas de voix à cet endroit, sa piste d'appel est
+    // ses mélodies ou sa batterie (choisi d'après les pistes séparées).
+    const k=dn(t,v.Lo,v.Lo+cut),rel=up(t,v.Lo,v.Lo+cut),lead=v.bLead||'vocals',vin=up(t,v.tVo-0.06,v.tVo+0.06);
+    if(A){const m=v.clash?dn(t,v.tVo-xc,v.tVo):1;return {vocals:dn(t,v.tVa-Math.min(bt/2,0.2),v.tVa)*k,other:m*k,drums:k,bass:m*k}}
+    return {vocals:lead==='vocals'?Math.max(vin,rel):rel,other:lead==='other'?Math.max(vin,rel):rel,drums:lead==='drums'?Math.max(vin,rel):rel,bass:rel};
+  }
   const tVa=v.tVa??v.Tm,tVb=v.tVb??v.Tm,tC=v.tC,br=v.tP!=null;
   const cl=v.clash&&!br; // tonalités éloignées sans pause : mélodies échangées net sur Tm, jamais superposées
   if(A)return {vocals:dn(t,tVa-bt,tVa),other:br?dn(t,v.tP-xc,v.tP):cl?dn(t,v.Tm-xc,v.Tm):dn(t,v.Tm-v.r,v.Tm+v.r),drums:dn(t,tC,tC+cut),bass:br?dn(t,v.tP-xc,v.tP):dn(t,tC,tC+cut)};
