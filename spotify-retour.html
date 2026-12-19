@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Ondes · Spotify</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f17;color:#e5e7eb;font:16px/1.5 system-ui,-apple-system,sans-serif;text-align:center;padding:24px}</style></head>
+<body><p id="m">Connexion à Spotify…</p>
+<script type="module">
+import {handleRedirect} from './spotify.js?v=2612190920';
+const m = document.getElementById('m');
+let r;
+try { r = await handleRedirect() || {error: 'aucune réponse de Spotify'}; } catch (e) { r = {error: 'échange impossible : ' + (e && e.message || e)}; }
+if (window.opener && !window.opener.closed) {
+  window.opener.postMessage({ondesSpotify: r}, location.origin);
+  m.textContent = r.ok ? 'Connecté. Tu peux fermer cette fenêtre.' : r.error;
+  setTimeout(() => window.close(), r.ok ? 300 : 4000);
+} else {
+  location.replace('./?import=spotify' + (r.ok ? '&spotify=ok' : '&spotify=' + encodeURIComponent(r.error)));
+}
+</script></body></html>

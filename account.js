@@ -1,6 +1,6 @@
 /* Comptes, accès (essai / abonnement / administrateur), apprentissage partagé et cache d'analyses, via Supabase. */
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/+esm';
-import { SITE } from './config.js?v=2612190321';
+import { SITE } from './config.js?v=2612190920';
 
 export const sb = createClient(SITE.supabaseUrl, SITE.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, HEX64 = /^[0-9a-f]{64}$/;
@@ -56,6 +56,13 @@ export async function writeAnalysis(hash, payload) {
 }
 
 /* Administration (refusée par la base à tout autre compte que l'administrateur). */
+// Playlists importées (titres et ordre), propres à chaque compte
+export async function listPlaylists() { return fail(await sb.from('playlists').select('id,source,external_id,name,url,tracks,imported_at').order('imported_at', { ascending: false })) || []; }
+export async function savePlaylist(p) {
+  const u = await currentUser(); if (!u) throw new Error('connexion requise');
+  return fail(await sb.from('playlists').upsert({ user_id: u.id, source: p.source, external_id: p.external_id, name: p.name, url: p.url || null, tracks: p.tracks, imported_at: new Date().toISOString() }, { onConflict: 'user_id,source,external_id' }));
+}
+export async function deletePlaylist(id) { return fail(await sb.from('playlists').delete().eq('id', id)); }
 export async function adminUsers() { return fail(await sb.rpc('admin_list_users')) || []; }
 export async function adminSetPremium(uid, months) { return fail(await sb.rpc('admin_set_premium', { target: uid, months })); }
 export async function adminPayments() { return fail(await sb.from('payments').select('created_at,txn_type,payment_status,amount,currency,payer_email,applied').order('created_at', { ascending: false }).limit(40)) || []; }

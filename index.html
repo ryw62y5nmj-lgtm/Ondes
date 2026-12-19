@@ -11,7 +11,7 @@
 <link rel="icon" type="image/png" href="assets/icone-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ondes">
-<link rel="stylesheet" href="style.css?v=2612190321">
+<link rel="stylesheet" href="style.css?v=2612190920">
 </head>
 <body class="vue-client">
 <main>
@@ -86,6 +86,13 @@
 <section class="library" aria-label="Bibliothèque musicale">
 <div class="row section-heading"><div><h2>Ta bibliothèque</h2><span id="count" class="muted">0 titres</span></div><button id="reset" class="reset" type="button">Repartir du début</button></div>
 <div class="library-import"><button id="import" class="primary import" type="button">＋ Ajouter des titres</button></div>
+<div id="spotifyBox" class="spotify-box admin-view">
+<div class="spotify-head"><strong>Playlists Spotify</strong><span class="muted">Titres et ordre seulement : le son vient de tes propres fichiers.</span></div>
+<div class="spotify-actions"><button id="spotifyConnect" type="button">Importer une playlist Spotify</button><input id="spotifyClient" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="Client ID de l’appli Spotify" hidden></div>
+<ul id="spotifyPick" class="spotify-list" hidden></ul>
+<ul id="myPlaylists" class="spotify-list"></ul>
+<p id="spotifyMsg" class="muted" role="status"></p>
+</div>
 <div id="emptyLibrary" class="empty-library"><p>Ta bibliothèque est vide.</p><p class="muted">Ajoute au moins deux fichiers audio depuis ton appareil pour tester une transition. Aucun morceau n’est hébergé sur le site.</p></div>
 <ul id="queue"></ul>
 </section>
@@ -148,6 +155,6 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612190321"></script>
+<script type="module" src="app.js?v=2612190920"></script>
 </body>
 </html>

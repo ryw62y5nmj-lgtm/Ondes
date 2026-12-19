@@ -337,3 +337,13 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .sm-row span:first-child::before{content:'';width:8px;height:8px;border-radius:3px;background:var(--c)}
 .sm-bar{height:7px;border-radius:4px;background:#ffffff14;overflow:hidden}
 .sm-bar i{display:block;height:100%;width:0;border-radius:4px;background:var(--c)}
+
+.spotify-box{margin:10px 0 14px;padding:12px;border:1px solid #ffffff1a;border-radius:12px;display:grid;gap:8px}
+.spotify-head{display:grid;gap:2px}
+.spotify-actions{display:flex;gap:8px;flex-wrap:wrap}
+.spotify-actions input{flex:1 1 200px;min-width:0}
+.spotify-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.spotify-list li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;border-radius:10px;background:#ffffff0a}
+.spotify-list .pl-name{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.spotify-list .pl-meta{font-size:12px;color:var(--muted,#94a3b8)}
+.spotify-list a{color:#1ed760;font-size:12.5px;text-decoration:none}

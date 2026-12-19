@@ -11,5 +11,9 @@ export const SITE = {
   priceLabel: '9,99 € par mois',
   trialDays: 3,
   // Serveur de séparation IA dans le cloud (Modal, branche « cloud » du dépôt). Expérimental, compte administrateur seulement.
-  cloudStemsUrl: 'https://jk593--ondes-stems.us-east.modal.run'
+  cloudStemsUrl: 'https://jk593--ondes-stems.us-east.modal.run',
+  // Import de playlists Spotify (titres et ordre seulement). Identifiant public de l'appli créée sur developer.spotify.com
+  // (pas de secret : connexion PKCE) et adresse de retour enregistrée dans cette appli.
+  spotifyClientId: '',
+  spotifyRedirect: 'https://ryw62y5nmj-lgtm.github.io/Ondes/spotify-retour.html'
 };
