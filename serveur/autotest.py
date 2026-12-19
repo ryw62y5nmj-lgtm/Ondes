@@ -51,10 +51,23 @@ body = S.float_to_pcm16(x).tobytes()
 Sep = modal.Cls.from_name(S.APP_NAME, "Separator")
 
 t0 = time.time()
-h1, a = S.unpack(Sep().separate.remote(body, "flac"))
+h1, a = S.unpack(Sep().separate.remote(body, "flac", "rapide"))
 t1 = time.time()
-h2, b = S.unpack(Sep().separate.remote(body, "pcm"))
+h2, b = S.unpack(Sep().separate.remote(body, "pcm", "rapide"))
 t2 = time.time()
+# les trois niveaux de qualité sur la vraie carte : premier appel (chargement des modèles) puis appel à chaud
+niveaux = {}
+for q in ("pro", "pro", "haute", "rapide"):
+    tq = time.time()
+    hq, sq = S.unpack(Sep().separate.remote(body, "flac", q))
+    niveaux.setdefault(q, []).append({"aller_retour_s": round(time.time() - tq, 1), "calcul_ms": hq.get("ms_gpu"),
+                                      "niveau_utilise": hq.get("qualite"), "chargement_ms": hq.get("load_ms")})
+    if q == "pro":
+        pro = sq
+report["niveaux"] = niveaux
+check(all(x["niveau_utilise"] == "pro" for x in niveaux["pro"]), "niveau pro calculé sans repli : " + str([x["niveau_utilise"] for x in niveaux["pro"]]))
+e_pro = {k: float(np.mean(v ** 2)) for k, v in pro.items()}
+print("     pro, part d'énergie :", {k: round(v / max(1e-12, float(np.mean(x ** 2))), 3) for k, v in e_pro.items()}, flush=True)
 report["carte"] = h1.get("gpu")
 report["premier_appel_s"] = round(t1 - t0, 1)
 report["second_appel_s"] = round(t2 - t1, 1)

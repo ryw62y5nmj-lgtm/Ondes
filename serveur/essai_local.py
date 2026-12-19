@@ -57,9 +57,9 @@ async def fake_quota(uid):
     return calls["n"] <= 3
 
 
-async def fake_sep(body, fmt):
+async def fake_sep(body, fmt, qual="rapide"):
     x = S.pcm_to_float(body)
-    return S.pack({"vocals": x * 0.5, "drums": x * 0.25, "bass": x * 0.125}, fmt, {"n": int(x.shape[1]), "gpu": "essai"})
+    return S.pack({"vocals": x * 0.5, "drums": x * 0.25, "bass": x * 0.125}, fmt, {"n": int(x.shape[1]), "gpu": "essai", "qualite": qual})
 
 
 cli = TestClient(S.make_web(fake_sep, fake_access, fake_quota, origins=["https://ryw62y5nmj-lgtm.github.io"]))
@@ -77,8 +77,12 @@ check(calls["n"] == 0, "les extraits refusés ne comptent pas dans la limite hor
 codes = [cli.post("/separate", content=body, headers={"Authorization": "Bearer admin"}).status_code for _ in range(4)]
 check(codes == [200, 200, 200, 429], "limite d'essai à 3 par heure : 3 acceptés puis refus 429")
 calls["n"] = 0
-r = cli.post("/separate", content=body, headers={"Authorization": "Bearer admin", "X-Ondes-Format": "flac"})
+r = cli.post("/separate", content=body, headers={"Authorization": "Bearer admin", "X-Ondes-Format": "flac", "X-Ondes-Qualite": "pro"})
 head, out = S.unpack(r.content)
+check(head.get("qualite") == "pro", "niveau de qualité transmis au calcul")
+calls["n"] = 0
+r2 = cli.post("/separate", content=body, headers={"Authorization": "Bearer admin", "X-Ondes-Qualite": "nimporte"})
+check(S.unpack(r2.content)[0].get("qualite") == "rapide", "niveau inconnu : rapide")
 check(r.status_code == 200 and head["n"] == S.SR and set(out) == set(S.KEEP), "administrateur : 3 pistes renvoyées")
 check(np.max(np.abs(out["vocals"] - np.round(x * 0.5 * 32768) / 32768)) < 2 / 32768, "contenu de la piste exact")
 pre = cli.options("/separate", headers={"Origin": "https://ryw62y5nmj-lgtm.github.io", "Access-Control-Request-Method": "POST",
@@ -103,6 +107,35 @@ check(set(res) == {"drums", "bass", "other", "vocals"} and all(v.shape == sig.sh
       f"HTDemucs (processeur) : 4 pistes de 12 s, formes correctes ({dt:.1f} s)")
 silence = S.separate_array(model, np.zeros((2, S.SR * 2), np.float32), "cpu")
 check(all(np.isfinite(v).all() for v in silence.values()), "silence : pas de division par zéro")
+
+# 5. Niveau « pro » : voix RoFormer réelle (si le modèle est présent sur la machine d'essai), puis batterie et basse
+MODELES = os.environ.get("ONDES_MODELES", "/tmp/rof/modeles")
+try:
+    import audio_separator  # noqa: F401
+    have_voice = os.path.exists(os.path.join(MODELES, S.VOICE_MODEL))
+except ImportError:
+    have_voice = False
+if have_voice:
+    import logging
+    import soundfile as sf
+    from audio_separator.separator import Separator as AS
+
+    vsep = AS(log_level=logging.WARNING, model_file_dir=MODELES, output_dir="/tmp")
+    vsep.load_model(model_filename=S.VOICE_MODEL)
+    ext, sr = sf.read(os.environ.get("ONDES_EXTRAIT", "/tmp/rof/extrait.wav"), dtype="float32", always_2d=True)
+    xm = ext[: 6 * S.SR].T.copy()
+    t0 = time.time()
+    v1 = S.voice_roformer(vsep, xm)
+    dt = time.time() - t0
+    v2 = S.voice_roformer(vsep, xm * 1.8)  # le modèle doit suivre le niveau (aucune normalisation cachée)
+    db = lambda a: 10 * np.log10(np.mean(a ** 2) + 1e-12)  # noqa: E731
+    check(v1.shape == xm.shape and np.isfinite(v1).all(), f"voix RoFormer : bonne forme ({dt:.0f} s sur le processeur pour 6 s)")
+    check(abs(db(v2) - db(v1 * 1.8)) < 0.5, f"niveau suivi sans normalisation ({db(v2) - db(v1 * 1.8):+.2f} dB)")
+    check(db(v1) < db(xm) and db(xm - v1) < db(xm), f"voix {db(v1):.1f} dB, instrumental {db(xm - v1):.1f} dB, mix {db(xm):.1f} dB")
+    st = S.separate_array(model, xm - v1, "cpu")
+    check(all(st[k].shape == xm.shape for k in ("drums", "bass")), "batterie et basse calculées sur l'instrumental")
+else:
+    print("     (modèle de voix absent sur cette machine : essai « pro » sauté)")
 
 print("\nRÉSULTAT :", "tout est bon" if ok else "des essais échouent")
 sys.exit(0 if ok else 1)

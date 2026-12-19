@@ -1,7 +1,8 @@
 """Ondes — séparation IA des 4 pistes dans le cloud (Modal).
 
 Le téléphone envoie un extrait : son stéréo à 44,1 kHz, en entiers 16 bits entrelacés (petit-boutiste).
-Une carte graphique (Nvidia T4) le sépare avec HTDemucs (Meta, licence MIT : le même modèle que dans l'application)
+Une carte graphique (Nvidia T4) le sépare, au choix : « rapide » (HTDemucs, Meta, licence MIT, le modèle de l'application),
+« haute » (HTDemucs ft, 4 modèles spécialisés) ou « pro » (voix MelBand RoFormer, puis batterie et basse HTDemucs ft),
 et renvoie la voix, la batterie et la basse en FLAC, sans perte. La 4e piste (« autres instruments ») est recalculée
 sur le téléphone : son d'origine moins les trois autres. C'est ce que fait déjà le rendu de la transition.
 
@@ -31,20 +32,32 @@ MAX_SEC = 40          # longueur maximale d'un extrait (une transition en demand
 PER_HOUR = 240        # séparations par heure et par compte (environ 20 transitions par heure d'écoute, 2 envois chacune)
 MAGIC = b"OND1"
 KEEP = ("vocals", "drums", "bass")
+QUALITES = ("rapide", "haute", "pro")
+# Voix : MelBand RoFormer de Kimberley Jensen (score voix publié avec audio-separator : 12,6 contre 9,9 pour HTDemucs).
+# Modèle communautaire sans licence explicite : réservé aux essais du compte administrateur.
+VOICE_MODEL = "vocals_mel_band_roformer.ckpt"
+MODEL_DIR = "/modeles"
+VOICE_MIN = 12 * SR  # longueur minimale envoyée au modèle de voix
 
 app = modal.App(APP_NAME)
 
 
 def _download_model():
-    """Télécharge les poids d'HTDemucs une fois, pendant la construction de l'image (pas à chaque démarrage)."""
+    """Télécharge les poids une fois, pendant la construction de l'image (pas à chaque démarrage)."""
+    import logging
+
+    from audio_separator.separator import Separator as AS
     from demucs.pretrained import get_model
 
     get_model("htdemucs")
+    get_model("htdemucs_ft")
+    AS(log_level=logging.WARNING, model_file_dir=MODEL_DIR, output_dir="/tmp").load_model(model_filename=VOICE_MODEL)
 
 
 gpu_image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install("torch==2.5.1", "torchaudio==2.5.1", "demucs==4.0.1", "numpy==1.26.4", "soundfile==0.14.0")
+    .pip_install("torch==2.5.1", "torchaudio==2.5.1", "demucs==4.0.1", "numpy==1.26.4", "soundfile==0.14.0",
+                 "audio-separator==0.30.2", "onnxruntime==1.32.0")
     .run_function(_download_model)
 )
 web_image = modal.Image.debian_slim(python_version="3.11").pip_install(
@@ -126,6 +139,27 @@ def separate_array(model, x, device):
     return {name: out[i].float().cpu().numpy() for i, name in enumerate(model.sources)}
 
 
+def voice_roformer(vsep, x):
+    """Voix seule avec le modèle RoFormer, appelé directement (sans fichiers, donc sans conversion en 16 bits ni normalisation
+    de la bibliothèque audio-separator)."""
+    import numpy as np
+
+    n = x.shape[1]
+    # la bibliothèque échoue sous une tranche du modèle (485 100 échantillons, 11 s) : complété par du silence, retiré ensuite
+    xp = np.pad(x, ((0, 0), (0, VOICE_MIN - n))) if n < VOICE_MIN else x
+    src = vsep.model_instance.demix(mix=np.ascontiguousarray(xp, dtype=np.float32))
+    key = next((k for k in src if str(k).lower() == "vocals"), None)
+    if key is None:
+        raise RuntimeError("piste voix absente de la sortie du modèle")
+    v = np.asarray(src[key], dtype=np.float32)
+    if v.shape[0] != 2:
+        v = v.T
+    out = np.zeros_like(x)
+    m = min(n, v.shape[1])
+    out[:, :m] = v[:, :m]
+    return out
+
+
 def make_web(sep_call, check_access, quota, origins=None):
     """Application web : GET / (état), POST /separate (jeton Supabase obligatoire)."""
     from fastapi import FastAPI, Request
@@ -134,7 +168,7 @@ def make_web(sep_call, check_access, quota, origins=None):
 
     web = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     web.add_middleware(CORSMiddleware, allow_origins=origins or ORIGINS, allow_methods=["GET", "POST", "OPTIONS"],
-                       allow_headers=["authorization", "content-type", "x-ondes-format"],
+                       allow_headers=["authorization", "content-type", "x-ondes-format", "x-ondes-qualite"],
                        expose_headers=["x-ondes-ms"], max_age=3600)
 
     def err(code, msg):
@@ -168,8 +202,10 @@ def make_web(sep_call, check_access, quota, origins=None):
         if not await quota(uid):  # compté seulement pour un extrait valable
             return err(429, "trop de séparations cette heure-ci")
         fmt = "pcm" if req.headers.get("x-ondes-format", "flac").lower() == "pcm" else "flac"
+        qual = req.headers.get("x-ondes-qualite", "rapide").lower()
+        qual = qual if qual in QUALITES else "rapide"
         try:
-            out = await sep_call(body, fmt)
+            out = await sep_call(body, fmt, qual)
         except Exception as e:  # le message d'erreur ne contient jamais le son
             return err(502, "séparation impossible (" + type(e).__name__ + ")")
         return Response(out, media_type="application/octet-stream",
@@ -198,7 +234,7 @@ async def supabase_access(auth: str):
 
 # ---------- Modal ----------
 
-@app.cls(image=gpu_image, gpu="T4", scaledown_window=30, timeout=180, max_containers=1)
+@app.cls(image=gpu_image, gpu="T4", scaledown_window=30, timeout=240, max_containers=1)
 class Separator:
     @modal.enter()
     def load(self):
@@ -209,16 +245,55 @@ class Separator:
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.model = get_model("htdemucs")
         self.model.to(self.device).eval()
+        self.ft = None
+        self.vsep = None
         self.gpu = torch.cuda.get_device_name(0) if self.device == "cuda" else "processeur"
         self.load_ms = int((time.time() - t0) * 1000)
         self.cold = True
 
+    def _ft(self):
+        if self.ft is None:
+            from demucs.pretrained import get_model
+
+            t0 = time.time()
+            self.ft = get_model("htdemucs_ft")
+            self.ft.to(self.device).eval()
+            self.load_ms += int((time.time() - t0) * 1000)
+        return self.ft
+
+    def _voice(self):
+        if self.vsep is None:
+            import logging
+
+            from audio_separator.separator import Separator as AS
+
+            t0 = time.time()
+            self.vsep = AS(log_level=logging.WARNING, model_file_dir=MODEL_DIR, output_dir="/tmp",
+                           use_autocast=self.device == "cuda")
+            self.vsep.load_model(model_filename=VOICE_MODEL)
+            self.load_ms += int((time.time() - t0) * 1000)
+        return self.vsep
+
+    def _run(self, x, qual):
+        if qual == "pro":  # voix d'abord (RoFormer), puis batterie et basse dans l'instrumental (Demucs ft)
+            v = voice_roformer(self._voice(), x)
+            st = separate_array(self._ft(), x - v, self.device)
+            return {"vocals": v, "drums": st["drums"], "bass": st["bass"]}
+        return separate_array(self._ft() if qual == "haute" else self.model, x, self.device)
+
     @modal.method()
-    def separate(self, body: bytes, fmt: str = "flac") -> bytes:
+    def separate(self, body: bytes, fmt: str = "flac", qual: str = "rapide") -> bytes:
         t0 = time.time()
         x = pcm_to_float(body)
-        stems = separate_array(self.model, x, self.device)
-        meta = {"n": int(x.shape[1]), "gpu": self.gpu, "ms_gpu": int((time.time() - t0) * 1000),
+        used = qual
+        try:
+            stems = self._run(x, qual)
+        except Exception as e:  # le niveau pro ne doit jamais priver de pistes : repli sur le niveau haut
+            if qual != "pro":
+                raise
+            used = "haute (repli : " + type(e).__name__ + ")"
+            stems = self._run(x, "haute")
+        meta = {"n": int(x.shape[1]), "gpu": self.gpu, "ms_gpu": int((time.time() - t0) * 1000), "qualite": used,
                 "cold": self.cold, "load_ms": self.load_ms if self.cold else 0}
         self.cold = False
         return pack({k: stems[k] for k in KEEP}, fmt, meta)
@@ -236,7 +311,7 @@ def api():
         await quota_dict.put.aio(key, n)
         return n <= PER_HOUR
 
-    async def sep_call(body, fmt):
-        return await Separator().separate.remote.aio(body, fmt)
+    async def sep_call(body, fmt, qual="rapide"):
+        return await Separator().separate.remote.aio(body, fmt, qual)
 
     return make_web(sep_call, supabase_access, quota)
