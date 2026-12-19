@@ -49,10 +49,11 @@ calls = {"n": 0}
 
 async def fake_access(auth):
     tok = auth.split(" ", 1)[1]
-    return {"admin": (True, "u-admin", ""), "client": (False, "u-client", "réservé")}.get(tok, (False, None, "session invalide"))
+    return {"admin": (True, "u-admin", "", True), "client": (True, "u-client", "", False),
+            "expire": (False, "u-expire", "essai terminé", False)}.get(tok, (False, None, "session invalide"))
 
 
-async def fake_quota(uid):
+async def fake_quota(uid, admin=True):
     calls["n"] += 1
     return calls["n"] <= 3
 
@@ -68,7 +69,7 @@ body = S.float_to_pcm16(x).tobytes()
 check(cli.get("/").json().get("ok") is True, "GET / répond")
 check(cli.post("/separate", content=body).status_code == 401, "sans jeton : refus 401")
 check(cli.post("/separate", content=body, headers={"Authorization": "Bearer inconnu"}).status_code == 401, "jeton invalide : refus 401")
-check(cli.post("/separate", content=body, headers={"Authorization": "Bearer client"}).status_code == 403, "compte non administrateur : refus 403")
+check(cli.post("/separate", content=body, headers={"Authorization": "Bearer expire"}).status_code == 403, "essai terminé, abonnement inactif : refus 403")
 r = cli.post("/separate", content=b"", headers={"Authorization": "Bearer admin"})
 check(r.status_code == 413, "extrait vide : refus 413")
 big = b"\0" * (S.SR * 4 * S.MAX_SEC + 4)
@@ -83,6 +84,9 @@ check(head.get("qualite") == "pro", "niveau de qualité transmis au calcul")
 calls["n"] = 0
 r2 = cli.post("/separate", content=body, headers={"Authorization": "Bearer admin", "X-Ondes-Qualite": "nimporte"})
 check(S.unpack(r2.content)[0].get("qualite") == "rapide", "niveau inconnu : rapide")
+calls["n"] = 0
+r3 = cli.post("/separate", content=body, headers={"Authorization": "Bearer client", "X-Ondes-Qualite": "pro"})
+check(r3.status_code == 200 and S.unpack(r3.content)[0].get("qualite") == "haute", "abonné : accepté, « pro » ramené à « haute » (licence)")
 check(r.status_code == 200 and head["n"] == S.SR and set(out) == set(S.KEEP), "administrateur : 3 pistes renvoyées")
 check(np.max(np.abs(out["vocals"] - np.round(x * 0.5 * 32768) / 32768)) < 2 / 32768, "contenu de la piste exact")
 pre = cli.options("/separate", headers={"Origin": "https://ryw62y5nmj-lgtm.github.io", "Access-Control-Request-Method": "POST",

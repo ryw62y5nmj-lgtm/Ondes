@@ -29,7 +29,8 @@ ORIGINS = [o for o in os.environ.get(
 ).split(",") if o]
 SR = 44100
 MAX_SEC = 40          # longueur maximale d'un extrait (une transition en demande environ 25 s, en deux envois)
-PER_HOUR = 240        # séparations par heure et par compte (environ 20 transitions par heure d'écoute, 2 envois chacune)
+PER_HOUR = 240        # séparations par heure, compte administrateur (essais)
+PER_HOUR_CLIENT = 60  # séparations par heure pour un abonné ou un compte en essai (une transition en demande 2 : largement assez)
 MAGIC = b"OND1"
 KEEP = ("vocals", "drums", "bass")
 QUALITES = ("rapide", "haute", "pro")
@@ -186,7 +187,9 @@ def make_web(sep_call, check_access, quota, origins=None):
         if not auth.lower().startswith("bearer ") or len(auth) > 8192:
             return err(401, "connexion requise")
         try:
-            ok, uid, why = await check_access(auth)
+            r = await check_access(auth)
+            ok, uid, why = r[0], r[1], r[2]
+            admin = bool(r[3]) if len(r) > 3 else True
         except Exception:
             return err(503, "vérification du compte impossible pour le moment")
         if not ok:
@@ -200,11 +203,13 @@ def make_web(sep_call, check_access, quota, origins=None):
         body = await req.body()
         if not body or len(body) % 4 or len(body) > SR * 4 * MAX_SEC:
             return err(413, "extrait invalide ou trop long (40 s au plus)")
-        if not await quota(uid):  # compté seulement pour un extrait valable
+        if not await quota(uid, admin):  # compté seulement pour un extrait valable
             return err(429, "trop de séparations cette heure-ci")
         fmt = "pcm" if req.headers.get("x-ondes-format", "flac").lower() == "pcm" else "flac"
         qual = req.headers.get("x-ondes-qualite", "rapide").lower()
         qual = qual if qual in QUALITES else "rapide"
+        if qual == "pro" and not admin:  # modèle de voix sans licence claire : essais de l'administrateur seulement
+            qual = "haute"
         try:
             out = await sep_call(body, fmt, qual)
         except Exception as e:  # le message d'erreur ne contient jamais le son
@@ -216,7 +221,8 @@ def make_web(sep_call, check_access, quota, origins=None):
 
 
 async def supabase_access(auth: str):
-    """Jeton de session → (autorisé, identifiant, raison). Essai : compte administrateur seulement."""
+    """Jeton de session → (autorisé, identifiant, raison, administrateur).
+    Autorisés : l'administrateur, et tout compte actif (essai en cours ou abonnement payé)."""
     import httpx
 
     async with httpx.AsyncClient(timeout=10) as c:
@@ -228,14 +234,17 @@ async def supabase_access(auth: str):
                          headers={"apikey": SUPABASE_KEY, "Authorization": auth, "Content-Type": "application/json"})
         if a.status_code != 200:
             return False, uid, "droits du compte illisibles"
-        if not (a.json() or {}).get("is_admin"):
-            return False, uid, "réservé au compte administrateur pendant l'essai"
-        return True, uid, ""
+        acc = a.json() or {}
+        if acc.get("is_admin"):
+            return True, uid, "", True
+        if acc.get("active"):
+            return True, uid, "", False
+        return False, uid, "essai terminé ou abonnement inactif", False
 
 
 # ---------- Modal ----------
 
-@app.cls(image=gpu_image, gpu="T4", scaledown_window=30, timeout=240, max_containers=1)
+@app.cls(image=gpu_image, gpu="T4", scaledown_window=30, timeout=240, max_containers=3)
 class Separator:
     @modal.enter()
     def load(self):
@@ -306,11 +315,11 @@ class Separator:
 def api():
     quota_dict = modal.Dict.from_name("ondes-stems-quota", create_if_missing=True)
 
-    async def quota(uid):
+    async def quota(uid, admin=True):
         key = f"{uid}:{int(time.time() // 3600)}"
         n = (await quota_dict.get.aio(key, 0)) + 1
         await quota_dict.put.aio(key, n)
-        return n <= PER_HOUR
+        return n <= (PER_HOUR if admin else PER_HOUR_CLIENT)
 
     async def sep_call(body, fmt, qual="rapide"):
         return await Separator().separate.remote.aio(body, fmt, qual)
