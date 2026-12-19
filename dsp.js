@@ -97,6 +97,9 @@ function svf(x,y,type,fcAt,sr,stages=2){
   }
   return y;
 }
+// Filtre à phase nulle (aller puis retour, possible car la transition est calculée à l'avance) : aucun décalage de phase,
+// donc « signal − bande filtrée » reste exact et un gain de 1 rend le son d'origine au bit près.
+export function zpf(x,type,fc,sr,stages=2){const n=x.length,a=svf(x,new Float32Array(n),type,()=>fc,sr,stages);a.reverse();const b=svf(a,new Float32Array(n),type,()=>fc,sr,stages);return b.reverse()}
 const curveAt=(c,hz)=>c?(i,sr)=>{const p=i/sr*hz,k=Math.floor(p);if(k<=0)return c[0];if(k>=c.length-1)return c[c.length-1];const q=p-k;return c[k]+(c[k+1]-c[k])*q}:null;
 function cubic(x,p){const i=Math.floor(p),t=p-i,x0=x[i-1]||0,x1=x[i]||0,x2=x[i+1]||0,x3=x[i+2]||0;return x1+0.5*t*(x2-x0+t*(2*x0-5*x1+4*x2-x3+t*(3*(x1-x2)+x3-x0)))}
 
@@ -163,23 +166,35 @@ function deckProcessStems(L,R,sr,cv,hz,gain,bandsHz,wantPre,stems,vox){
   const X=Math.round(0.15*sr),mix=new Float32Array(n);
   if(first>=0){const a0=Math.max(0,first-X),b1=Math.min(n,last+st+X);for(let i=0;i<n;i++){let m=0;if(i>=first&&i<=last+st)m=1;else if(i<first&&i>=a0)m=0.5-0.5*Math.cos(Math.PI*(i-a0)/Math.max(1,first-a0));else if(i>last+st&&i<b1)m=0.5+0.5*Math.cos(Math.PI*(i-last-st)/Math.max(1,b1-last-st));mix[i]=m}}
   const dry=[L,R],[F1,F2]=bandsHz||[250,2500];
+  // Voix résiduelle : là où la voix séparée est retirée, une part de la voix reste dans les autres pistes (fuite de la séparation).
+  // Égaliseur dynamique : les médiums (300 Hz – 3,5 kHz) du reste baissent en suivant l'enveloppe de la voix retirée (−6 dB au plus).
+  let duck=null;
+  {let need=false;for(let j=0;j<nE;j++)if(E.vocals[j]<0.999){need=true;break}
+   const depth=1-Math.pow(10,-(vox.duckDb??0)/20);
+   if(need&&depth>0&&first>=0){const vL=stems.vocals.L,vR=stems.vocals.R,env=new Float32Array(n),aA=Math.exp(-1/(0.005*sr)),aR=Math.exp(-1/(0.12*sr));let e=0;
+     for(let i=0;i<n;i++){const a=0.5*(Math.abs(vL[i])+Math.abs(vR[i]));e=a>e?aA*e+(1-aA)*a:aR*e+(1-aR)*a;env[i]=e}
+     const smp=[];for(let i=0;i<n;i+=256)if(env[i]>1e-4)smp.push(env[i]);smp.sort((a,b)=>a-b);const ref=smp.length?smp[Math.floor(0.95*(smp.length-1))]:0;
+     if(ref>1e-3){duck=new Float32Array(n);for(let i=0;i<n;i++){const g=1-eV(i);if(g>0)duck[i]=depth*g*Math.min(1,env[i]/(0.5*ref))}}}}
   const ch=[0,1].map(c=>{
     const k=c?'R':'L',x=dry[c],v=stems.vocals[k],d=stems.drums[k],b=stems.bass[k],y=Float32Array.from(x);
     if(first<0)return y;
-    for(let i=0;i<n;i++){const h=x[i]-v[i]-d[i]-b[i];y[i]=v[i]*eV(i)+h*eH(i)+d[i]*eD(i)+b[i]*eB(i)}
+    const h=new Float32Array(n);for(let i=0;i<n;i++)h[i]=x[i]-v[i]-d[i]-b[i];
+    if(duck){const bp=zpf(zpf(h,'highpass',300,sr,1),'lowpass',3500,sr,1);for(let i=0;i<n;i++)if(duck[i])h[i]-=bp[i]*duck[i]}
+    for(let i=0;i<n;i++)y[i]=v[i]*eV(i)+h[i]*eH(i)+d[i]*eD(i)+b[i]*eB(i);
     // une seule basse à la fois, quelle que soit la piste qui porte du grave (kick, basse, nappes, reste de séparation) :
     // graves du sortant coupés à l'échange, graves de l'entrant selon la courbe d'échange de la technique
     // séparation des graves à 4 pôles (Linkwitz-Riley : les deux moitiés se recomposent sans creux) — le kick à 60 Hz est atténué d'environ 50 dB
-    const lp=svf(svf(y,new Float32Array(n),'lowpass',()=>F1,sr),new Float32Array(n),'lowpass',()=>F1,sr),hp=svf(svf(y,new Float32Array(n),'highpass',()=>F1,sr),new Float32Array(n),'highpass',()=>F1,sr);
-    for(let i=0;i<n;i++){const g=isA?dn(tt(i),tC,tC+cut):(gl?gl(i,sr):1);y[i]=lp[i]*g+hp[i]}
+    // graves à phase nulle : son d'origine exact tant que le gain vaut 1 (l'ancienne séparation creusait 6 dB vers 250 Hz) ; coupés, environ −44 dB à 60 Hz
+    const lpz=zpf(y,'lowpass',F1,sr);
+    for(let i=0;i<n;i++){const g=isA?dn(tt(i),tC,tC+cut):(gl?gl(i,sr):1);if(g<1)y[i]-=(1-g)*lpz[i]}
     if(fHp)svf(y,y,'highpass',i=>fHp(i,sr),sr);
     if(fLp)svf(y,y,'lowpass',i=>fLp(i,sr),sr);
     return y});
   let pre=null;
   if(wantPre)pre=ch.map((x,c)=>{const o=new Float32Array(n),d=dry[c];for(let i=0;i<n;i++)o[i]=d[i]+(x[i]-d[i])*mix[i];return o});
   if(first>=0&&(leadLo||leadHi))for(const x of ch){ // sortie travaillée par bandes (graves et aigus adoucis), sur la somme
-    const lo=svf(x,new Float32Array(n),'lowpass',()=>F1,sr),hi=svf(x,new Float32Array(n),'highpass',()=>F2,sr);
-    for(let i=0;i<n;i++){const md=x[i]-lo[i]-hi[i];x[i]=lo[i]*(leadLo?leadLo(i,sr):1)+md+hi[i]*(leadHi?leadHi(i,sr):1)}
+    const lo=zpf(x,'lowpass',F1,sr),hi=zpf(x,'highpass',F2,sr);
+    for(let i=0;i<n;i++)x[i]+=lo[i]*((leadLo?leadLo(i,sr):1)-1)+hi[i]*((leadHi?leadHi(i,sr):1)-1)
   }
   for(let c=0;c<2;c++){const x=ch[c],d=dry[c];for(let i=0;i<n;i++){const m=mix[i];x[i]=(d[i]+(x[i]-d[i])*m)*(gc?gc(i,sr):1)*gain}}
   return {L:ch[0],R:ch[1],pre};

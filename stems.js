@@ -115,14 +115,14 @@ async function fromFLAC(u,n){const ctx=new OfflineAudioContext(2,Math.max(1,n),S
   if(ab.sampleRate!==SR||ab.length!==n)throw new Error('FLAC décodé à '+ab.length+' échantillons au lieu de '+n);
   return {L:ab.getChannelData(0).slice(),R:ab.getChannelData(ab.numberOfChannels>1?1:0).slice()}}
 export async function cloudPing(url){let r;try{r=await fetch(url.replace(/\/+$/,'')+'/',{cache:'no-store'})}catch{throw new Error('serveur injoignable')}if(!r.ok)throw new Error('serveur '+r.status);return r.json()}
-export async function cloudSeparate(L,R,sr,onStatus,{url,token,timeoutMs=120000}={}){
+export async function cloudSeparate(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=120000}={}){
   if(!url)throw new Error('adresse du serveur absente');
   if(!token)throw new Error('connexion au compte requise');
   const [l,r]=await resample(L,R,sr,SR),body=toPCM(l,r),t0=performance.now(),n=l.length;
   const ask=async fmt=>{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),timeoutMs);
     onStatus?.('Séparation dans le cloud : envoi de '+(body.length/1e6).toFixed(1).replace('.',',')+' Mo…');
     try{const res=await fetch(url.replace(/\/+$/,'')+'/separate',{method:'POST',body,signal:ac.signal,cache:'no-store',
-        headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Ondes-Format':fmt}});
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Ondes-Format':fmt,'X-Ondes-Qualite':qual}});
       if(!res.ok){let m='';try{m=(await res.json()).error||''}catch{}throw new Error('serveur '+res.status+(m?' : '+m:''))}
       onStatus?.('Séparation dans le cloud : réception des pistes…');
       return new Uint8Array(await res.arrayBuffer())}
@@ -144,6 +144,6 @@ export async function cloudSeparate(L,R,sr,onStatus,{url,token,timeoutMs=120000}
   for(let i=0;i<n;i++){o.L[i]=l[i]-st.vocals.L[i]-st.drums.L[i]-st.bass.L[i];o.R[i]=r[i]-st.vocals.R[i]-st.drums.R[i]-st.bass.R[i]}
   st.other=o;const res={};
   for(const k of ['vocals','drums','bass','other']){const [a,b]=await resample(st[k].L,st[k].R,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
-  info.cloud={gpu:head.gpu||'',msGpu:head.ms_gpu||0,cold:!!head.cold,loadMs:head.load_ms||0,up:body.length,down:buf.length,fmt:cloudFmt,ms:Math.round(performance.now()-t0)};
+  info.cloud={qualite:head.qualite||qual,gpu:head.gpu||'',msGpu:head.ms_gpu||0,cold:!!head.cold,loadMs:head.load_ms||0,up:body.length,down:buf.length,fmt:cloudFmt,ms:Math.round(performance.now()-t0)};
   return res;
 }

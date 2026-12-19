@@ -11,7 +11,7 @@
 <link rel="icon" type="image/png" href="assets/icone-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ondes">
-<link rel="stylesheet" href="style.css?v=2612190216">
+<link rel="stylesheet" href="style.css?v=2612190321">
 </head>
 <body class="vue-client">
 <main>
@@ -108,6 +108,7 @@
 <summary>Administration</summary>
 <p class="admin-view stems-exp"><label><input id="stemsExp" type="checkbox"> Séparation IA des 4 pistes (expérimental, sur ton compte uniquement)</label><span id="stemsExpStatus" class="muted">Désactivée. Le modèle pèse environ 172 Mo ; il est téléchargé une seule fois sur cet appareil.</span></p>
 <p class="admin-view stems-exp"><label><input id="stemsCloud" type="checkbox"> Calcul dans le cloud (serveur avec carte graphique) : le téléphone ne chauffe plus</label><span id="stemsCloudStatus" class="muted">Séparation dans le cloud : rien n’est calculé sur le téléphone.</span></p>
+<p class="admin-view stems-exp"><label>Qualité de séparation (cloud) <select id="stemsQuality"><option value="pro">Pro : voix RoFormer + Demucs ft</option><option value="haute">Haute : Demucs ft</option><option value="rapide">Rapide : Demucs</option></select></label></p>
 <pre id="prepLog" class="muted admin-only prep-log"></pre>
 <p class="admin-view"><button id="viewAsClient" type="button" class="preview-btn">Voir comme un client</button> <span class="muted">Les clients ne voient ni la technique, ni les courbes, ni les effets, ni les explications des transitions.</span></p>
 <div class="learn-actions"><button id="adminRefresh" type="button">Actualiser</button></div>
@@ -147,6 +148,6 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612190216"></script>
+<script type="module" src="app.js?v=2612190321"></script>
 </body>
 </html>

@@ -1,9 +1,9 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612190216';
-import {stemGains} from './dsp.js?v=2612190216';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612190216';
+import {SITE} from './config.js?v=2612190321';
+import {stemGains} from './dsp.js?v=2612190321';
+import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612190321';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-4',DB_NAME='onde-v9';
@@ -38,7 +38,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612190216'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612190321'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -204,12 +204,14 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612190216'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612190321'));
 const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
 // Séparation dans le cloud (serveur Ondes sur Modal) : adresse dans config.js, remplaçable pour les essais (réglage « cloudUrl »)
 const cloudUrl=()=>String(ls('cloudUrl')||SITE.cloudStemsUrl||'').trim();
 const cloudOn=()=>ls('stemsCloud')!=='0'&&!!cloudUrl(); // le cloud par défaut ; le calcul sur le téléphone seulement si l'option est décochée
 let cloudMB=0;
+const QUAL_NAME={pro:'pro',haute:'haute',rapide:'rapide'};
+const cloudQual=()=>{const q=ls('stemsQuality');return QUAL_NAME[q]?q:'pro'};
 // chaque étape est aussi notée : si l'app ou la page se ferme, on sait à quelle étape au relancement
 const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t;stemLive=/^Séparation IA \d\/2|^Préparation du modèle|^Téléchargement/.test(t)?'Pistes IA : '+t.replace(/^Séparation IA /,'séparation '):'';if(ls('stemsBusy')==='1')ls('stemsLast',new Date().toLocaleTimeString('fr-FR')+' · '+t)};
 const STEM_BUDGET_MS=window.Capacitor?.isNativePlatform?.()?150000:90000;  // dans l'application, le calcul natif ne bloque pas la page
@@ -230,15 +232,15 @@ let stemsSec=0,stemsAudioSec=0;
 const stemSepFor=gen=>{let k=0;return async(L,R,sr)=>{
   if(gen!==P.gen)throw new Error('préparation remplacée');
   const m=await loadStems(),t0=performance.now(),part=++k,label='Séparation IA '+part+'/2 ('+(part===1?'titre en cours':'titre suivant')+') · ';
-  const fp=stemFp(L,R,sr),hit=STEM_MEMO.get(fp);
+  const fp=stemFp(L,R,sr)+(cloudOn()?'|'+cloudQual():''),hit=STEM_MEMO.get(fp); // une autre qualité ne reprend pas les anciennes pistes
   if(hit){STEM_MEMO.delete(fp);STEM_MEMO.set(fp,hit);stemMsg('Pistes déjà séparées ('+part+'/2) : réutilisées sans recalcul');return stemFromMemo(hit)}
   const budget=()=>new Promise((_,rej)=>setTimeout(()=>rej(new Error('séparation trop longue (plus de '+STEM_BUDGET_MS/1000+' s)')),STEM_BUDGET_MS));
   let r=null,where='';
   if(cloudOn()){ // calcul sur la carte graphique du serveur : le téléphone ne fait qu'envoyer et recevoir
     try{const tok=A&&A.accessToken?await A.accessToken():null;
-      r=await Promise.race([m.cloudSeparate(L,R,sr,t=>stemMsg(label+t.replace(/^Séparation dans le cloud : /,'cloud · ')),{url:cloudUrl(),token:tok}),budget()]);
+      r=await Promise.race([m.cloudSeparate(L,R,sr,t=>stemMsg(label+t.replace(/^Séparation dans le cloud : /,'cloud · ')),{url:cloudUrl(),token:tok,qual:cloudQual()}),budget()]);
       const c=m.info.cloud||{};cloudMB+=(c.up+c.down)/1e6;stemsRuns++;
-      where='cloud ('+(c.gpu||'serveur')+(c.cold?', démarrage à froid':'')+', calcul '+((c.msGpu||0)/1000).toFixed(1).replace('.',',')+' s, '+((c.up+c.down)/1e6).toFixed(1).replace('.',',')+' Mo échangés)';
+      where='cloud, qualité '+(c.qualite||cloudQual())+' ('+(c.gpu||'serveur')+(c.cold?', démarrage à froid':'')+', calcul '+((c.msGpu||0)/1000).toFixed(1).replace('.',',')+' s, '+((c.up+c.down)/1e6).toFixed(1).replace('.',',')+' Mo échangés)';
       prepLog('→ pistes '+part+'/2 calculées dans le cloud : '+((performance.now()-t0)/1000).toFixed(1).replace('.',',')+' s');
     }catch(e){if(gen!==P.gen)throw new Error('préparation remplacée');
       // pas de repli sur le téléphone (il chauffait) : la transition normale est jouée
@@ -346,7 +348,7 @@ function bindAccount(){
   // calcul interrompu sur le téléphone : avec le cloud (rien ne tourne sur le téléphone), la séparation reste active
   if(ls('stemsBusy')==='1'&&cloudOn()){ls('stemsBusy','0');setTimeout(()=>stemMsg('Le dernier calcul sur le téléphone a été interrompu ; la séparation se fait maintenant dans le cloud.'),0)}
   if(ls('stemsBusy')==='1'){ls('stemsBusy','0');ls('stemsExp','0');const last=ls('stemsLast')||'';const who=window.Capacitor?.isNativePlatform?.()?'l’application s’est fermée':'Safari a fermé la page';setTimeout(()=>stemMsg('Désactivée automatiquement : au dernier essai, '+who+' pendant la séparation IA. Dernière étape notée : '+(last||'aucune')+'.'),0)}
-  $('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;$('stemsCloud').checked=cloudOn();$('stemsCloud').onchange=cloudToggle;if(cloudOn())cloudCheck();
+  $('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;$('stemsCloud').checked=cloudOn();if($('stemsQuality')){$('stemsQuality').value=cloudQual();$('stemsQuality').onchange=()=>{ls('stemsQuality',$('stemsQuality').value);cloudMsg('Qualité « '+$('stemsQuality').value+' » : appliquée à la prochaine transition.');rePrep('qualité de séparation changée')}}$('stemsCloud').onchange=cloudToggle;if(cloudOn())cloudCheck();
   if(ls('stemsExp')==='1')loadStems().then(m=>{ls('stemsBusy','1');return m.ready(stemMsg)}).then(()=>ls('stemsBusy','0')).then(()=>stemMsg('Modèle prêt. Les transitions utilisent la séparation IA.')).catch(e=>{ls('stemsBusy','0');stemMsg('Modèle indisponible : '+String(e&&e.message||e).slice(0,160))});
   $('viewAsClient').onclick=()=>{ls('asClient',ls('asClient')==='1'?'0':'1');applyView();if(ls('asClient')==='1')window.scrollTo({top:0,behavior:'smooth'})};
   $('backToAdmin').onclick=()=>{ls('asClient','0');applyView()};
@@ -916,6 +918,6 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612190216').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612190321').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
