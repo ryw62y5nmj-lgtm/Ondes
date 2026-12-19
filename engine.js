@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612191530';
+import {stemGains,zpf} from './dsp.js?v=2612191555';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -54,7 +54,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612191530'){
+export function createEngine(url='engine-worker.js?v=2612191555'){
   const w=new Worker(url,{type:'module'}),pending=new Map();let n=0;
   w.onmessage=e=>{const p=pending.get(e.data.id);if(!p)return;pending.delete(e.data.id);e.data.ok?p.res(e.data):p.rej(new Error(e.data.error))};
   w.onerror=e=>{for(const p of pending.values())p.rej(new Error(e.message||'worker'));pending.clear()};
@@ -297,6 +297,55 @@ function autoTech(tech,cfg,c){
 /* Sortie travaillée : courbes du sortant SEUL pendant la section qui précède le mélange (durée P, temps du clip, avant 0).
    Les effets démarrent au quart de cette section puis se prolongent sans saut dans le mélange : les courbes du mélange
    partent de la valeur atteinte (filtres : jamais moins appuyés ; bandes : gains multipliés). */
+/* Coupes rythmiques : le volume d'un titre (ou des deux) coupé net sur la grille des temps, comme un DJ au fader.
+   Elles passent par le volume de chaque titre : elles marchent avec ou sans pistes séparées, se voient sur le trait de volume des ondes
+   et sont comptées par le vérificateur. Rampe de 6 ms à chaque bord (pas de clic). Choix varié d'une transition à l'autre.
+   - relance : hachures (contretemps coupés) sur les 2 temps avant le gros cut ; annonce de l'entrant hachée (une croche sur deux) ;
+     « et » du 4 coupé une mesure sur deux pendant la partie batterie + voix ;
+   - autres techniques calées : coupure nette des deux titres sur le demi-temps qui précède l'échange des basses ; « et » du 4 du sortant
+     coupé sur les deux mesures d'avant. */
+function cutsFor(tech,c,extra,effects,seed){
+  const bs=c.barSec,bt=bs/4,Lo=c.Lo,cuts=[],fx=[],rnd=k=>hash(seed+':coupes:'+tech+':'+c.e+':'+c.f+':'+k),f2=x=>+x.toFixed(2);
+  const add=(side,t0,t1,d=1)=>{if(t1-t0>0.03&&t0>=0&&t1<=Lo+1e-6)cuts.push({side,t0:+t0.toFixed(4),t1:+t1.toFixed(4),d})};
+  if(SPEC[tech]?.drop){
+    const v=extra.vox;if(!v)return {cuts,fx};const r=rnd(1),chop=r<0.8,pulse=r>0.3;
+    if(chop&&v.tCut-2*bt>v.sB){for(const k of [2,1]){const b0=v.tCut-k*bt;add('A',b0+bt/2,b0+bt)}fx.push({type:'chop',start:f2(v.tCut-2*bt),end:f2(v.tCut)})}
+    if(pulse){const s=Math.max(v.sB,v.tCut-bs),e=v.tCut-(chop?2*bt:0);let n=0;for(let t=s;t+bt<=e+1e-6;t+=bt){add('B',t+bt/2,t+bt);n++}if(n)fx.push({type:'pulseB',start:f2(s),end:f2(e)})}
+    if(rnd(2)<0.6){let n=0;const b0=Math.ceil(v.sB/bs-1e-6);for(let b=b0;(b+1)*bs<=v.tCut-bs+1e-6;b++)if((b-b0)%2===1){add('A',(b+1)*bs-bt/2,(b+1)*bs-0.01);n++}if(n)fx.push({type:'cutsA',start:f2(v.sB),end:f2(v.tCut-bs)})}
+    return {cuts,fx};
+  }
+  const bf=effects.find(e=>e.type==='bass'),vx=extra.vox;let tS=vx&&vx.tC!=null?vx.tC:bf?bf.end:null;
+  if(tS==null||tS<2*bt||tS>Lo-0.05)return {cuts,fx};
+  const kb=Math.round(tS/bs);if(kb>=1&&Math.abs(kb*bs-tS)<0.35*bt)tS=kb*bs;
+  const r=rnd(1),swap=r<0.8,acc=r>0.3;
+  if(swap){add('A',tS-bt/2,tS);add('B',tS-bt/2,tS);fx.push({type:'cutSwap',start:f2(tS-bt/2),end:f2(tS)})}
+  if(acc){let n=0;for(const k of [1,2]){const e=tS-k*bs;if(e-bt/2>=bt){add('A',e-bt/2,e-0.01);n++}}if(n)fx.push({type:'cutsA',start:f2(Math.max(0,tS-2*bs-bt/2)),end:f2(tS-bs)})}
+  return {cuts,fx};
+}
+function curveAt(points,t){
+  if(!points.length)return 1;if(t<=points[0].t)return points[0].v;
+  for(let i=1;i<points.length;i++){const p0=points[i-1],p1=points[i];if(t>p1.t)continue;
+    const q=clamp((t-p0.t)/Math.max(1e-9,p1.t-p0.t),0,1);
+    if(p1.curve==='exp'&&p0.v>0&&p1.v>0)return p0.v*Math.pow(p1.v/p0.v,q);
+    if(p1.curve==='sin')return p0.v+(p1.v-p0.v)*Math.sin(q*Math.PI/2);
+    if(p1.curve==='cos')return p0.v+(p1.v-p0.v)*(1-Math.cos(q*Math.PI/2));
+    return p0.v+(p1.v-p0.v)*q}
+  return points[points.length-1].v;
+}
+export const CUT_RAMP=0.006;
+export function cutMul(cuts,side,t){let m=1;for(const x of cuts||[]){if(x.side!==side||t<=x.t0||t>=x.t1)continue;const w=Math.min(1,(t-x.t0)/CUT_RAMP,(x.t1-t)/CUT_RAMP);m*=1-x.d*w}return m}
+function applyCuts(automation,cuts,T){
+  for(const side of ['A','B']){
+    const cs=cuts.filter(x=>x.side===side);if(!cs.length)continue;
+    const tgt=side+'.gain';let o=automation.find(x=>x.target===tgt);if(!o){o={target:tgt,points:[Pt(0,1),Pt(T,1)]};automation.push(o)}
+    const P=o.points,ts=new Set(P.map(p=>p.t)),add=[];
+    for(const x of cs)for(const t of [x.t0,x.t0+CUT_RAMP,x.t1-CUT_RAMP,x.t1])add.push(+t.toFixed(4));
+    // dans les segments d'origine qui contiennent une coupe : points rapprochés (50 ms) pour garder la forme de la courbe (sin, cos, exp)
+    for(let i=1;i<P.length;i++){const a=P[i-1].t,b=P[i].t;if(!add.some(t=>t>a&&t<b))continue;for(let t=a+0.05;t<b-0.02;t+=0.05)add.push(+t.toFixed(4))}
+    for(const t of add)ts.add(t);
+    o.points=[...ts].sort((x,y)=>x-y).map(t=>Pt(t,+(curveAt(P,t)*cutMul(cs,side,t)).toFixed(5)));
+  }
+}
 function exitLead(tech,automation,effects,P,extra){
   if(!(P>=2)||tech==='stem-drop')return null; // dépouillement : le sortant se transforme pendant le recouvrement lui-même (mélodies, basse, puis cut)
   const fam=['percussion-bridge','highpass-release','filter-sweep'].includes(tech)?'hpf':['bass-down','loop','foreshadow','filter-blend'].includes(tech)?'lpf':extra.bands?'bands':null;
@@ -508,6 +557,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       v.tP=v.clash&&v.tC-bsC>=Math.max(0.25*c.Lo,v.tVa+bt)?+(v.tC-bsC).toFixed(4):v.clash&&v.tC-2*bt>=Math.max(0.2*c.Lo,v.tVa+bt)?+(v.tC-2*bt).toFixed(4):null;
       // voix de l'entrant : seulement quand l'entrant a pris la main
       v.tVb=+(v.clash?Math.max(v.tC,v.Tm):Math.min(v.Tm,v.tC)).toFixed(4)} // tonalités compatibles : voix de l'entrant sur l'instrumental du sortant ; sinon après la coupe
+    // coupes rythmiques sur les techniques calées (pas sur le passage rythmique, qui a déjà ses coupes)
+    if(sync&&c.mode!=='echo'&&tech!=='percussion-bridge'&&c.N>=2&&!opts.noCuts){const k=cutsFor(tech,c,extra,effects,seed);if(k.cuts.length){applyCuts(automation,k.cuts,c.T);extra.cuts=k.cuts;effects.push(...k.fx)}}
     const lead=c.aRate?exitLead(tech,automation,effects,c.aRate.P,extra):null;
     const ex=[];
     const why={
@@ -530,6 +581,12 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       'foreshadow':'Foreshadowing : un aperçu filtré de l\'entrant (une mesure, passe-haut à 2,5 kHz, niveau réduit) est glissé sur la fin du sortant, avant son arrivée pour de bon.'
     };
     ex.push(why[tech]);
+    if(extra.cuts&&extra.cuts.length){const ty=new Set(effects.map(e=>e.type)),parts=[];
+      if(ty.has('cutSwap'))parts.push('les deux titres coupés net sur le demi-temps qui précède l\'échange des basses');
+      if(ty.has('cutsA'))parts.push('le sortant coupé sur le « et » du 4 de quelques mesures');
+      if(ty.has('chop'))parts.push('hachures sur les deux temps avant le gros cut');
+      if(ty.has('pulseB'))parts.push('annonce de l\'entrant hachée (une croche sur deux)');
+      if(parts.length)ex.push('Coupes de volume calées sur les temps : '+parts.join(' ; ')+'.')}
     if(lead)ex.push(lead.text);
     if(opts.autoReason){const LL={discret:'courte',equilibre:'moyenne',dj:'longue',long:'très longue'},ln=opts.length&&CONFIG.intensities[opts.length];ex.push('Style DJ ; durée choisie par Ondes : '+(ln?LL[opts.length]+' ('+ln.sec[0]+' à '+ln.sec[1]+' s)':'standard')+' — '+opts.autoReason+'.')}
     const bfx=effects.find(e=>e.type==='bass');
@@ -815,7 +872,8 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     // dépouillement : référence = volumes prévus par le plan (sortant entier jusqu'au cut, annonce de l'entrant à son niveau, silence, relance),
     // et non un fondu linéaire ; dans la zone des creux voulus, seule une bosse au-dessus de ce plan est une faute
     const gAc=plan.refSwitch!=null?sampleCurve(autoOf(plan,'A.gain'),T,10):null,gBc=plan.refSwitch!=null?sampleCurve(autoOf(plan,'B.gain'),T,10):null,at=(c,i)=>c[Math.min(i,c.length-1)];
-    for(let i=0;i<m;i++){const w=clamp(i*hop/Math.max(0.1,plan.Lo)),wa=gAc?at(gAc,i)**2:1-w,wb=gBc?at(gBc,i)**2:w,ea=isFinite(la[i])?10**(la[i]/10):0,eb=isFinite(lb[i])?10**(lb[i]/10):0;mix[i]=10*Math.log10(wa*ea+wb*eb+1e-12);
+    const cutE=(side,i)=>{if(gAc||!plan.cuts||!plan.cuts.length)return 1;let s=0;for(let q=0;q<8;q++){const v=cutMul(plan.cuts,side,(i+(q+0.5)/8)*hop);s+=v*v}return s/8};
+    for(let i=0;i<m;i++){const w=clamp(i*hop/Math.max(0.1,plan.Lo)),wa=(gAc?at(gAc,i)**2:1-w)*cutE('A',i),wb=(gBc?at(gBc,i)**2:w)*cutE('B',i),ea=isFinite(la[i])?10**(la[i]/10):0,eb=isFinite(lb[i])?10**(lb[i]/10):0;mix[i]=10*Math.log10(wa*ea+wb*eb+1e-12);
       mixPlan[i]=en?10*Math.log10(wa*ea*(i*hop<=plan.Lo+0.05?keep('A',i):1)+wb*eb*keep('B',i)+1e-12):mix[i]}
     refArr=smoothDb(mixPlan,W);
     if(en){const full=smoothDb(mix,W);stemBreakLU=Math.max(0,...full.map((v,i)=>inZ(i)?0:v-refArr[i]).slice(W,full.length-W-1))}
