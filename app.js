@@ -1,10 +1,10 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612191555';
-import {readBpmTag} from './tags.js?v=2612191555';
-import {stemGains} from './dsp.js?v=2612191555';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191555';
+import {SITE} from './config.js?v=2612191604';
+import {readBpmTag} from './tags.js?v=2612191604';
+import {stemGains} from './dsp.js?v=2612191604';
+import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191604';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-4',DB_NAME='onde-v9';
@@ -39,7 +39,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191555'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191604'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -92,9 +92,26 @@ async function addFiles(list){
 }
 async function getBuffer(i){
   const t=S.tracks[i];if(t.buffer)return t.buffer;
-  const c=ensureCtx();t.buffer=await c.decodeAudioData(await t.file.arrayBuffer());
+  const c=ensureCtx();let buf=await c.decodeAudioData(await t.file.arrayBuffer());
   // crête d'échantillon : le gain de normalisation ne la fait jamais dépasser −1 dBFS (sinon le titre serait écrêté ou compressé en direct)
-  {let pk=0;for(let ch=0;ch<t.buffer.numberOfChannels;ch++){const x=t.buffer.getChannelData(ch);for(let k=0;k<x.length;k++){const v=x[k]<0?-x[k]:x[k];if(v>pk)pk=v}}if(t.analysis)t.analysis.peak=pk;t.peak=pk}
+  let pk=0;for(let ch=0;ch<buf.numberOfChannels;ch++){const x=buf.getChannelData(ch);for(let k=0;k<x.length;k++){const v=x[k]<0?-x[k]:x[k];if(v>pk)pk=v}}
+  // Mise à niveau : tous les titres visent le même niveau (−14 LUFS). Un titre trop faible dont la crête bloque le gain (plus de 0,5 dB)
+  // est remonté une fois pour toutes ici, et ses crêtes sont rabotées par le limiteur à anticipation (jusqu'à 8 dB au-delà de la crête).
+  // La lecture et les transitions utilisent ensuite ce son tel quel (gain 1).
+  const a=t.analysis;
+  if(a&&a.loudness&&SITE.leveling!==false){
+    const gT=Math.min(2,Math.max(0.25,10**((CONFIG.targetLUFS-a.loudness.integratedLUFS)/20))),cap=0.891/Math.max(pk,1e-6);
+    if(gT>cap*1.06){
+      const gMax=Math.min(2,cap*10**(CONFIG.levelMaxDb/20)),g=Math.min(a.preGain||gT,gMax); // gain déjà trouvé : une seule passe au prochain décodage
+      try{const L=buf.getChannelData(0).slice(),R=(buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0)).slice();
+        const r=await getEngine().call({op:'level',sr:buf.sampleRate,L,R,g,gMax,target:CONFIG.targetLUFS,ceil:0.891},[L.buffer,R.buffer]);
+        const nb=c.createBuffer(2,r.L.length,buf.sampleRate);nb.getChannelData(0).set(r.L);nb.getChannelData(1).set(r.R);buf=nb;
+        a.preGain=r.gain;a.levelLUFS=r.lufs;a.levelReductionDb=r.maxReductionDb;pk=0.891;
+        prepLog('mise à niveau de « '+t.name+' » : '+frNum(a.loudness.integratedLUFS)+' → '+frNum(r.lufs)+' LUFS (crêtes rabotées de '+frNum(-r.maxReductionDb)+' dB au plus)');
+      }catch(e){console.warn('mise à niveau impossible',e);delete a.preGain}
+    }else delete a.preGain;
+  }
+  if(a)a.peak=pk;t.peak=pk;t.buffer=buf;
   return t.buffer;
 }
 function evictBuffers(){const keep=new Set([S.cur,S.nextIdx,P.sched?.j]);S.tracks.forEach((t,i)=>{if(!keep.has(i))t.buffer=null})}
@@ -213,7 +230,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191555'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191604'));
 // Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
 // montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
 const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
@@ -935,6 +952,6 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612191555').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612191604').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};

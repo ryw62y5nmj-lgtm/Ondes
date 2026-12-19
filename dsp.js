@@ -269,14 +269,16 @@ function slidingMin(a,w){ // minimum sur [i, i+w-1] (van Herk / Gil-Werman)
   for(let i=0;i<n;i++){const j=Math.min(n-1,i+w-1);out[i]=Math.min(b[i],f[j])}
   return out;
 }
-export function limit(L,R,sr,ceil){
+// slowFrac : part de la réduction confiée à l'étage lent (0,5 pour les clips de transition ; 0 pour la mise à niveau d'un titre :
+// l'étage lent baisserait tout le passage et mangerait le gain voulu — mesuré : −16,1 LUFS au lieu de −14,8 pour +6 dB)
+export function limit(L,R,sr,ceil,slowFrac=0.5){
   const n=L.length,need=new Float32Array(n);
   for(let i=0;i<n;i++){const pk=Math.max(Math.abs(L[i]),Math.abs(R[i]));need[i]=pk>ceil?ceil/pk:1}
   // étage lent (blocs de 10 ms)
   const B=Math.round(0.01*sr),nb=Math.ceil(n/B),blk=new Float32Array(nb);
   for(let b=0;b<nb;b++){let m=1;for(let i=b*B;i<Math.min(n,(b+1)*B);i++)if(need[i]<m)m=need[i];blk[b]=Math.log(m)}
   const H=60,mn=new Float32Array(nb);for(let b=0;b<nb;b++){let m=0;for(let k=Math.max(0,b-H);k<=Math.min(nb-1,b+H);k++)if(blk[k]<m)m=blk[k];mn[b]=m}
-  const slow=new Float32Array(nb);for(let b=0;b<nb;b++){let s=0,c=0;for(let k=Math.max(0,b-H);k<=Math.min(nb-1,b+H);k++){s+=mn[k];c++}slow[b]=Math.exp(0.5*s/c)}
+  const slow=new Float32Array(nb);for(let b=0;b<nb;b++){let s=0,c=0;for(let k=Math.max(0,b-H);k<=Math.min(nb-1,b+H);k++){s+=mn[k];c++}slow[b]=Math.exp(slowFrac*s/c)}
   const gs=i=>{const p=i/B-0.5,k=Math.floor(p);if(k<0)return slow[0];if(k>=nb-1)return slow[nb-1];return slow[k]+(slow[k+1]-slow[k])*(p-k)};
   const req=new Float32Array(n);for(let i=0;i<n;i++){const g=gs(i);req[i]=Math.min(1,need[i]/g)}
   // étage rapide

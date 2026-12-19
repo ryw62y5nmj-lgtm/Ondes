@@ -1,10 +1,11 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612191555';
+import {stemGains,zpf} from './dsp.js?v=2612191604';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
+  levelMaxDb:8,              // mise à niveau : gain permis au-delà de la crête (rattrapé par le limiteur à anticipation) pour un titre trop faible
   minTransitionSec:3,        // aucune transition, repli compris, en dessous
   minPlayedFrac:0.40,
   preferredOutroSec:30,
@@ -54,7 +55,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612191555'){
+export function createEngine(url='engine-worker.js?v=2612191604'){
   const w=new Worker(url,{type:'module'}),pending=new Map();let n=0;
   w.onmessage=e=>{const p=pending.get(e.data.id);if(!p)return;pending.delete(e.data.id);e.data.ok?p.res(e.data):p.rej(new Error(e.data.error))};
   w.onerror=e=>{for(const p of pending.values())p.rej(new Error(e.message||'worker'));pending.clear()};
@@ -76,7 +77,8 @@ function barInfo(a){
 }
 const barTime=(info,i)=>i<info.db.length?info.db[i]:info.db[info.db.length-1]+(i-info.db.length+1)*info.barDur;
 // gain de normalisation : cible en LUFS, sans jamais porter la crête du titre au-dessus de −1 dBFS (0,891)
-export const normGain=(a,target=CONFIG.targetLUFS)=>{const g=clamp(10**((target-a.loudness.integratedLUFS)/20),0.25,2);return a.peak>0?Math.max(0.25,Math.min(g,0.891/a.peak)):g};
+// titre déjà mis à niveau au décodage (gain + limiteur appliqués au son) : plus aucun gain à appliquer
+export const normGain=(a,target=CONFIG.targetLUFS)=>{if(a&&a.preGain)return 1;const g=clamp(10**((target-a.loudness.integratedLUFS)/20),0.25,2);return a.peak>0?Math.max(0.25,Math.min(g,0.891/a.peak)):g};
 
 function tempoMatch(a,b){
   const tA=a.grid.beatBPM,tB=b.grid.beatBPM;let best=null;

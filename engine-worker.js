@@ -1,6 +1,6 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
-import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612191555';
-import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612191555';
+import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612191604';
+import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612191604';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
@@ -130,6 +130,14 @@ self.onmessage=e=>{
       self.postMessage({id:m.id,ok:true,...out},tr);
     }else if(m.op==='stems'){
       self.postMessage({id:m.id,ok:true,report:stemReport(m.A,m.B,m.sr,m.Lo)});
+    }else if(m.op==='level'){
+      // mise à niveau d'un titre trop faible dont la crête bloque le gain : gain, limiteur à anticipation (plafond −1 dBFS), mesure du niveau
+      // intégré ; si le limiteur a mangé une partie du gain, deuxième passe avec un gain corrigé (jamais au-delà de gMax)
+      const n=m.L.length,L0=m.L,R0=m.R;
+      const run=g=>{const L=new Float32Array(n),R=new Float32Array(n);for(let i=0;i<n;i++){L[i]=L0[i]*g;R[i]=R0[i]*g}const red=limit(L,R,m.sr,m.ceil,0);return {L,R,red,lufs:loudness(L,R,m.sr).integratedLUFS,g}};
+      let r=run(m.g);
+      if(r.lufs<m.target-0.5&&r.g<m.gMax*0.995){const g2=Math.min(m.gMax,r.g*10**((m.target-r.lufs)/20));if(g2>r.g*1.02)r=run(g2)}
+      self.postMessage({id:m.id,ok:true,L:r.L,R:r.R,gain:+r.g.toFixed(4),lufs:r.lufs,maxReductionDb:+(20*Math.log10(r.red)).toFixed(2)},[r.L.buffer,r.R.buffer]);
     }else if(m.op==='loudness'){
       const l=loudness(m.L,m.R,m.sr);
       self.postMessage({id:m.id,ok:true,momentary:Array.from(l.momentary),integrated:l.integratedLUFS});
