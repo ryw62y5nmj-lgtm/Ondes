@@ -56,10 +56,39 @@ export const TECHNIQUES={
 
 /* ---------------- Worker ---------------- */
 export function createEngine(url='engine-worker.js?v=2612191604'){
-  const w=new Worker(url,{type:'module'}),pending=new Map();let n=0;
-  w.onmessage=e=>{const p=pending.get(e.data.id);if(!p)return;pending.delete(e.data.id);e.data.ok?p.res(e.data):p.rej(new Error(e.data.error))};
-  w.onerror=e=>{for(const p of pending.values())p.rej(new Error(e.message||'worker'));pending.clear()};
-  return {call(msg,transfer=[]){return new Promise((res,rej)=>{const id=++n;pending.set(id,{res,rej});w.postMessage({...msg,id},transfer)})},terminate(){w.terminate()}};
+  let w=null,n=0;
+  const pending=new Map();
+  function reset(error){
+    const old=w;w=null;
+    if(old)old.terminate();
+    for(const p of pending.values()){clearTimeout(p.timer);p.rej(error)}
+    pending.clear();
+  }
+  function ensureWorker(){
+    if(w)return w;
+    const worker=new Worker(url,{type:'module'});
+    w=worker;
+    worker.onmessage=e=>{
+      if(w!==worker)return;
+      const data=e.data,p=pending.get(data?.id);
+      if(!p)return;
+      pending.delete(data.id);clearTimeout(p.timer);
+      data.ok?p.res(data):p.rej(new Error(data.error||'worker'));
+    };
+    worker.onerror=e=>{if(w===worker)reset(new Error(e.message||'worker'))};
+    worker.onmessageerror=()=>{if(w===worker)reset(new Error('Réponse du worker illisible'))};
+    return worker;
+  }
+  return {
+    call(msg,transfer=[]){return new Promise((res,rej)=>{
+      const worker=ensureWorker(),id=++n;
+      const timer=setTimeout(()=>{if(pending.has(id))reset(new Error('Délai de calcul audio dépassé'))},300000);
+      pending.set(id,{res,rej,timer});
+      try{worker.postMessage({...msg,id},transfer)}
+      catch(error){clearTimeout(timer);pending.delete(id);rej(error)}
+    })},
+    terminate(){reset(new Error('Calcul audio interrompu'))}
+  };
 }
 export async function analyseFile(engine,file){
   const bytes=await file.arrayBuffer();
