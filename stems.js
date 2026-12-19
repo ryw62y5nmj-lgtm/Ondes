@@ -114,7 +114,7 @@ const fromPCM=u=>{const n=u.length>>2,v=new DataView(u.buffer,u.byteOffset,u.len
 async function fromFLAC(u,n){const ctx=new OfflineAudioContext(2,Math.max(1,n),SR),ab=await ctx.decodeAudioData(u.slice().buffer);
   if(ab.sampleRate!==SR||ab.length!==n)throw new Error('FLAC décodé à '+ab.length+' échantillons au lieu de '+n);
   return {L:ab.getChannelData(0).slice(),R:ab.getChannelData(ab.numberOfChannels>1?1:0).slice()}}
-export async function cloudPing(url){const r=await fetch(url.replace(/\/+$/,'')+'/',{cache:'no-store'});if(!r.ok)throw new Error('serveur '+r.status);return r.json()}
+export async function cloudPing(url){let r;try{r=await fetch(url.replace(/\/+$/,'')+'/',{cache:'no-store'})}catch{throw new Error('serveur injoignable')}if(!r.ok)throw new Error('serveur '+r.status);return r.json()}
 export async function cloudSeparate(L,R,sr,onStatus,{url,token,timeoutMs=120000}={}){
   if(!url)throw new Error('adresse du serveur absente');
   if(!token)throw new Error('connexion au compte requise');
@@ -126,7 +126,8 @@ export async function cloudSeparate(L,R,sr,onStatus,{url,token,timeoutMs=120000}
       if(!res.ok){let m='';try{m=(await res.json()).error||''}catch{}throw new Error('serveur '+res.status+(m?' : '+m:''))}
       onStatus?.('Séparation dans le cloud : réception des pistes…');
       return new Uint8Array(await res.arrayBuffer())}
-    catch(e){if(e&&e.name==='AbortError')throw new Error('pas de réponse du serveur en '+Math.round(timeoutMs/1000)+' s');throw e}
+    catch(e){if(e&&e.name==='AbortError')throw new Error('pas de réponse du serveur en '+Math.round(timeoutMs/1000)+' s');
+      if(e instanceof TypeError)throw new Error('serveur injoignable (pas de réseau ?)');throw e}
     finally{clearTimeout(to)}};
   const parse=async buf=>{if(buf.length<8||String.fromCharCode(buf[0],buf[1],buf[2],buf[3])!=='OND1')throw new Error('réponse inattendue du serveur');
     const hl=new DataView(buf.buffer,buf.byteOffset+4,4).getUint32(0,true),head=JSON.parse(new TextDecoder().decode(buf.subarray(8,8+hl)));
