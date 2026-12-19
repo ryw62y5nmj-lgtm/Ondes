@@ -56,6 +56,7 @@ def _download_model():
 
 gpu_image = (
     modal.Image.debian_slim(python_version="3.11")
+    .apt_install("ffmpeg")  # exigé par audio-separator au démarrage, même sans lecture de fichier
     .pip_install("torch==2.5.1", "torchaudio==2.5.1", "demucs==4.0.1", "numpy==1.26.4", "soundfile==0.14.0",
                  "audio-separator==0.30.2", "onnxruntime==1.32.0")
     .run_function(_download_model)
