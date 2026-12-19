@@ -1,9 +1,9 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612190946';
-import {stemGains} from './dsp.js?v=2612190946';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612190946';
+import {SITE} from './config.js?v=2612191016';
+import {stemGains} from './dsp.js?v=2612191016';
+import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191016';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-4',DB_NAME='onde-v9';
@@ -38,7 +38,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612190946'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191016'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -204,7 +204,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612190946'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191016'));
 const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
 // Séparation dans le cloud (serveur Ondes sur Modal) : adresse dans config.js, remplaçable pour les essais (réglage « cloudUrl »)
 const cloudUrl=()=>String(ls('cloudUrl')||SITE.cloudStemsUrl||'').trim();
@@ -285,68 +285,6 @@ function renderAccount(){
   }
   $('accountStatus').textContent=t;
 }
-/* ---------- Playlists Spotify : import des titres et de l'ordre, puis classement des fichiers de l'utilisateur ---------- */
-let SP=null,MY_PL=[];
-const IN_APP_UI=(()=>{try{return !!window.Capacitor?.isNativePlatform?.()}catch{return false}})();
-const spMsg=t=>{const e=$('spotifyMsg');if(e)e.textContent=t};
-const loadSpotify=async()=>SP||(SP=await import('./spotify.js?v=2612190946'));
-async function plRefresh(){if(!A||!ACC.access?.is_admin)return;try{MY_PL=await A.listPlaylists()}catch(e){spMsg('Playlists illisibles : '+A.frError(e));return}renderPlaylists()}
-function renderPlaylists(){
-  const ul=$('myPlaylists');if(!ul)return;ul.replaceChildren();
-  for(const pl of MY_PL){const li=document.createElement('li'),nm=document.createElement('span');nm.className='pl-name';nm.textContent=pl.name;
-    const meta=document.createElement('span');meta.className='pl-meta';meta.textContent=(pl.tracks||[]).length+' titres · Spotify';
-    const link=document.createElement('a');link.href=pl.url||'https://open.spotify.com/';link.target='_blank';link.rel='noopener';link.textContent='Ouvrir dans Spotify ↗';
-    const ap=document.createElement('button');ap.type='button';ap.textContent='Appliquer à ma bibliothèque';ap.onclick=()=>applyPlaylist(pl);
-    const del=document.createElement('button');del.type='button';del.className='remove';del.textContent='×';del.setAttribute('aria-label','Supprimer la playlist '+pl.name);
-    del.onclick=async()=>{try{await A.deletePlaylist(pl.id);spMsg('Playlist « '+pl.name+' » supprimée d’Ondes.');plRefresh()}catch(e){spMsg(A.frError(e))}};
-    li.append(nm,meta,link,ap,del);ul.append(li)}
-}
-async function applyPlaylist(pl){
-  if(inMixSafe()||S.loading){spMsg('Attends la fin de la transition en cours.');return}
-  const m=(await loadSpotify()).matchPlaylist(pl.tracks||[],S.tracks.map(t=>({name:t.name,duration:t.duration||0})));
-  if(!m.found.length){spMsg('Aucun titre de « '+pl.name+' » trouvé dans ta bibliothèque. Ajoute les fichiers correspondants puis réessaie.');return}
-  const curId=S.cur>=0?S.tracks[S.cur]?.id:null,picked=m.found.map(f=>S.tracks[f.k]),rest=S.tracks.filter(t=>!picked.includes(t));
-  S.tracks=[...picked,...rest];S.cur=curId!=null?S.tracks.findIndex(t=>t.id===curId):-1;
-  $('playOrder').value='sequence';ls('order','sequence');S.override=null;S.shuffleChoice=null;S.nextIdx=-1;
-  const miss=m.missing.map(i=>pl.tracks[i]).filter(Boolean),mt=miss.slice(0,6).map(t=>t.title+(t.artists&&t.artists[0]?' ('+t.artists[0]+')':'')).join(', ');
-  spMsg('« '+pl.name+' » appliquée : '+m.found.length+' titre'+(m.found.length>1?'s':'')+' sur '+pl.tracks.length+' trouvés, lus dans l’ordre de la playlist'+(rest.length?' (tes autres titres suivent)':'')+'.'+(miss.length?' Manquants : '+mt+(miss.length>6?'…':'')+'.':''));
-  rePrep('playlist appliquée');renderAll();
-}
-async function spotifyConnect(){
-  const sp=await loadSpotify();
-  if(IN_APP_UI){ // dans l'app, la connexion à Spotify se fait dans Safari ; la playlist importée revient par le compte Ondes
-    window.open(SITE.spotifyRedirect+'?import=spotify','_blank');spMsg('L’import s’ouvre dans Safari (connecte-toi à Ondes si besoin). Reviens ensuite ici : la playlist apparaîtra.');return}
-  const box=$('spotifyClient');
-  if(!sp.clientId()){if(box.hidden){box.hidden=false;spMsg('Colle le « Client ID » de ton appli Spotify, puis appuie à nouveau sur le bouton.');box.focus();return}
-    if(!sp.setClientId(box.value)){spMsg('Ce Client ID ne ressemble pas à celui de Spotify (32 caractères).');return}box.hidden=true}
-  if(sp.connected())return spotifyPickList();
-  spMsg('Connexion à Spotify dans une nouvelle fenêtre…');try{await sp.login()}catch(e){spMsg('Connexion impossible : '+String(e&&e.message||e))}
-}
-async function spotifyPickList(){
-  const sp=await loadSpotify(),ul=$('spotifyPick');spMsg('Lecture de tes playlists Spotify…');
-  let list;try{list=await sp.myPlaylists()}catch(e){spMsg(String(e&&e.message||e));return}
-  ul.replaceChildren();ul.hidden=false;
-  for(const p of list){const li=document.createElement('li'),nm=document.createElement('span');nm.className='pl-name';nm.textContent=p.name;
-    const meta=document.createElement('span');meta.className='pl-meta';meta.textContent=(p.count!=null?p.count+' titres':'')+(p.owner?' · '+p.owner:'');
-    const b=document.createElement('button');b.type='button';b.textContent='Importer';
-    b.onclick=async()=>{b.disabled=true;spMsg('Import de « '+p.name+' »…');
-      try{const tracks=await sp.playlistTracks(p.id);await A.savePlaylist({source:'spotify',external_id:p.id,name:p.name,url:p.url,tracks});
-        spMsg('« '+p.name+' » importée ('+tracks.length+' titres).'+(new URLSearchParams(location.search).get('import')==='spotify'||sessionStorage.getItem('onde-v9-from-app')?' Tu peux revenir dans l’app : elle y apparaît.':' Appuie sur « Appliquer à ma bibliothèque ».'));plRefresh()}
-      catch(e){spMsg('Import impossible : '+(A&&e&&e.message?A.frError(e):String(e)));b.disabled=false}};
-    li.append(nm,meta,b);ul.append(li)}
-  if(!list.length)spMsg('Aucune playlist trouvée sur ce compte Spotify.');else spMsg('Choisis la playlist à importer.');
-}
-async function spotifyBoot(){ // au chargement : ouverture depuis l'app, ou retour de Spotify quand la fenêtre à part n'a pas pu s'ouvrir
-  const q=new URLSearchParams(location.search),res=q.get('spotify');
-  if(q.get('import')!=='spotify')return;
-  try{sessionStorage.setItem('onde-v9-from-app','1')}catch{}history.replaceState(null,'',location.pathname+location.hash);
-  $('spotifyBox')?.scrollIntoView({block:'center'});
-  if(res==='ok')return spotifyPickList();
-  spMsg(res?res:'Appuie sur « Importer une playlist Spotify » pour te connecter à Spotify.');
-}
-// la fenêtre de connexion prévient Ondes quand Spotify a répondu
-addEventListener('message',e=>{if(e.origin!==location.origin||!e.data||!e.data.ondesSpotify)return;const r=e.data.ondesSpotify;
-  if(r.error){spMsg(r.error);return}$('spotifyBox')?.scrollIntoView({block:'center'});spotifyPickList()});
 async function refreshAccess(){
   if(!A)return;
   ACC.user=await A.currentUser().catch(()=>null);
@@ -356,7 +294,7 @@ async function refreshAccess(){
   if(ACC.recovery){showGate('newpw');return false}
   if(!accountActive()){showGate('pay');return false}
   showGate(null);gateMsg('');
-  loadSharedModel(true);flushLearning();if(ACC.access.is_admin){loadAdmin();plRefresh();spotifyBoot()}
+  loadSharedModel(true);flushLearning();if(ACC.access.is_admin)loadAdmin();
   return true;
 }
 async function loadSharedModel(force=false){
@@ -410,7 +348,7 @@ function bindAccount(){
   // calcul interrompu sur le téléphone : avec le cloud (rien ne tourne sur le téléphone), la séparation reste active
   if(ls('stemsBusy')==='1'&&cloudOn()){ls('stemsBusy','0');setTimeout(()=>stemMsg('Le dernier calcul sur le téléphone a été interrompu ; la séparation se fait maintenant dans le cloud.'),0)}
   if(ls('stemsBusy')==='1'){ls('stemsBusy','0');ls('stemsExp','0');const last=ls('stemsLast')||'';const who=window.Capacitor?.isNativePlatform?.()?'l’application s’est fermée':'Safari a fermé la page';setTimeout(()=>stemMsg('Désactivée automatiquement : au dernier essai, '+who+' pendant la séparation IA. Dernière étape notée : '+(last||'aucune')+'.'),0)}
-  $('spotifyConnect').onclick=spotifyConnect;document.addEventListener('visibilitychange',()=>{if(!document.hidden)plRefresh()});$('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;$('stemsCloud').checked=cloudOn();if($('stemsQuality')){$('stemsQuality').value=cloudQual();$('stemsQuality').onchange=()=>{ls('stemsQuality',$('stemsQuality').value);cloudMsg('Qualité « '+$('stemsQuality').value+' » : appliquée à la prochaine transition.');rePrep('qualité de séparation changée')}}$('stemsCloud').onchange=cloudToggle;if(cloudOn())cloudCheck();
+  $('stemsExp').checked=ls('stemsExp')==='1';$('stemsExp').onchange=stemsToggle;$('stemsCloud').checked=cloudOn();if($('stemsQuality')){$('stemsQuality').value=cloudQual();$('stemsQuality').onchange=()=>{ls('stemsQuality',$('stemsQuality').value);cloudMsg('Qualité « '+$('stemsQuality').value+' » : appliquée à la prochaine transition.');rePrep('qualité de séparation changée')}}$('stemsCloud').onchange=cloudToggle;if(cloudOn())cloudCheck();
   if(ls('stemsExp')==='1')loadStems().then(m=>{ls('stemsBusy','1');return m.ready(stemMsg)}).then(()=>ls('stemsBusy','0')).then(()=>stemMsg('Modèle prêt. Les transitions utilisent la séparation IA.')).catch(e=>{ls('stemsBusy','0');stemMsg('Modèle indisponible : '+String(e&&e.message||e).slice(0,160))});
   $('viewAsClient').onclick=()=>{ls('asClient',ls('asClient')==='1'?'0':'1');applyView();if(ls('asClient')==='1')window.scrollTo({top:0,behavior:'smooth'})};
   $('backToAdmin').onclick=()=>{ls('asClient','0');applyView()};
@@ -980,6 +918,6 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612190946').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612191016').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
