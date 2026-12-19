@@ -1,9 +1,9 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612191156';
-import {stemGains} from './dsp.js?v=2612191156';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191156';
+import {SITE} from './config.js?v=2612191212';
+import {stemGains} from './dsp.js?v=2612191212';
+import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191212';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-4',DB_NAME='onde-v9';
@@ -38,7 +38,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191156'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191212'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -204,7 +204,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191156'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191212'));
 // Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
 // montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
 const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
@@ -871,7 +871,7 @@ function frame(){
   const ovA=pl&&m.i===S.cur?waveOverlay(pl,'A'):null,ovB=pl&&nxt&&m.j===S.nextIdx?waveOverlay(pl,'B'):null;
   drawWave($('wave'),a,pos,'#76ddf8',pl&&m.i===S.cur?pl.exit.time:null,pl&&m.i===S.cur?pl.exit.time+pl.T:null,ovA);
   if(nxt)drawWave($('waveB'),nxt,inside?bPos:null,'#ad95fd',pl?pl.entry.time:null,pl?pl.entry.time+pl.inputSpan:null,ovB);else{const c=$('waveB');c.getContext('2d').clearRect(0,0,c.width,c.height)}
-  stemLegend(pl);stemMeter(inside?sc.plan:null,dt,va,vb,inside&&!paused&&isAdminView()); // jauges : administrateur seulement
+  stemLegend(pl);stemMeter(inside?sc.plan:null,dt,va,vb,inside&&!paused); // jauges en direct pendant la transition (aussi pour les clients, sans mention de l'IA)
   const now=performance.now();if(now-lastDeck>400){lastDeck=now;deckInfo()}
 }
 
@@ -924,6 +924,6 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612191156').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612191212').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
