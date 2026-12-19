@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612191212';
+import {stemGains,zpf} from './dsp.js?v=2612191500';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -54,7 +54,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612191212'){
+export function createEngine(url='engine-worker.js?v=2612191500'){
   const w=new Worker(url,{type:'module'}),pending=new Map();let n=0;
   w.onmessage=e=>{const p=pending.get(e.data.id);if(!p)return;pending.delete(e.data.id);e.data.ok?p.res(e.data):p.rej(new Error(e.data.error))};
   w.onerror=e=>{for(const p of pending.values())p.rej(new Error(e.message||'worker'));pending.clear()};

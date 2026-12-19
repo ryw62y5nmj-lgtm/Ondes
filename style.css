@@ -338,3 +338,7 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .sm-bar{height:7px;border-radius:4px;background:#ffffff14;overflow:hidden}
 .sm-bar i{display:block;height:100%;width:0;border-radius:4px;background:var(--c)}
 
+
+.bpm-toggle{background:none;border:0;padding:4px 6px;margin:0;font:inherit;color:inherit;cursor:pointer;border-radius:8px}
+.bpm-toggle:hover:not(:disabled){background:rgba(255,255,255,.06)}
+.bpm-toggle:disabled{cursor:default}
