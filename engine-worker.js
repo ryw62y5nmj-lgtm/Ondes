@@ -71,7 +71,7 @@ function stemReport(A,B,sr,Lo){
 }
 
 /* Limiteur à anticipation, couplé aux deux canaux : plafond en dBFS, attaque 3 ms vers l'arrière, relâchement 80 ms. */
-function peaksOf(L,R,n=1400){const p=new Float32Array(n),step=Math.max(1,Math.floor(L.length/n));for(let i=0;i<n;i++){let m=0;for(let j=i*step;j<Math.min(L.length,(i+1)*step);j++){const v=(Math.abs(L[j])+Math.abs(R[j]))/2;if(v>m)m=v}p[i]=m}return p}
+function peaksOf(L,R,n=1400){const p=new Float32Array(n);for(let i=0;i<n;i++){let m=0;const from=Math.floor(i*L.length/n),to=Math.floor((i+1)*L.length/n);for(let j=from;j<to;j++){const v=(Math.abs(L[j])+Math.abs(R[j]))/2;if(v>m)m=v}p[i]=m}return p}
 
 self.onmessage=e=>{
   const m=e.data;
@@ -150,6 +150,6 @@ self.onmessage=e=>{
     }else if(m.op==='stretchTest'){
       const st=stretch(m.L,m.R,m.sr,m.startIn,m.n,makeRate(m.rate),strongOnsets(m.L,m.R,m.sr));
       self.postMessage({id:m.id,ok:true,L:st.L.slice(),R:st.R.slice()});
-    }
+    }else{throw new Error('Opération audio inconnue')}
   }catch(err){self.postMessage({id:m.id,ok:false,error:String(err&&err.stack||err)})}
 };
