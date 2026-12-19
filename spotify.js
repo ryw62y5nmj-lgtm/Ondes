@@ -4,7 +4,7 @@
 // (les fichiers chargés seraient perdus). Jeton de lecture des playlists, valable une heure, gardé sur l'appareil.
 // Règles Spotify : transfert autorisé des métadonnées des playlists de l'utilisateur vers un autre service ;
 // le contenu doit être attribué à Spotify, avec un lien vers la playlist.
-import {SITE} from './config.js?v=2612190920';
+import {SITE} from './config.js?v=2612190946';
 
 const AUTH = 'https://accounts.spotify.com/authorize', TOKEN = 'https://accounts.spotify.com/api/token', API = 'https://api.spotify.com/v1';
 const SCOPES = 'playlist-read-private playlist-read-collaborative';
