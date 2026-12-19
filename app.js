@@ -1,9 +1,10 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612191500';
-import {stemGains} from './dsp.js?v=2612191500';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191500';
+import {SITE} from './config.js?v=2612191506';
+import {readBpmTag} from './tags.js?v=2612191506';
+import {stemGains} from './dsp.js?v=2612191506';
+import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191506';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-4',DB_NAME='onde-v9';
@@ -38,7 +39,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191500'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191506'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -54,7 +55,10 @@ const bpmOf=t=>t?.analysis?.grid?.beatBPM;
 // Tempo affiché. L'analyse lit en demi-temps les morceaux dont la caisse claire tombe une fois par mesure (trap, drill : 140 → 70),
 // ce qui ne change rien au mix (mêmes temps, mêmes mesures). On affiche la convention des DJ : en dessous de 75,3 en demi-temps → double.
 // Un appui sur le tempo d'un titre dans la bibliothèque bascule entre les deux lectures (mémorisé pour ce fichier).
-const bpmFactor=t=>{const o=t?.hash?ls('bpmX:'+t.hash):null;if(o==='2'||o==='1'||o==='0.5')return +o;const g=t?.analysis?.grid;return g&&g.pulsesPerBar===8&&g.beatBPM>=55&&g.beatBPM<75.3?2:1}; // 75,3 : « Money in the Bank » (Lil Scrappy) est publié à 76, la trap à 140-150
+// Ordre de priorité : le choix de l'utilisateur, puis le tempo écrit dans le fichier (s'il tombe sur la même pulsation, à l'octave près),
+// puis la règle ci-dessus.
+const tagFactor=t=>{const tb=t?.tagBpm,b=bpmOf(t);if(!tb||!Number.isFinite(b))return null;for(const f of [1,2,0.5,4,0.25])if(Math.abs(b*f/tb-1)<0.04)return f;return null};
+const bpmFactor=t=>{const o=t?.hash?ls('bpmX:'+t.hash):null;if(o==='2'||o==='1'||o==='0.5')return +o;const tf=tagFactor(t);if(tf)return tf;const g=t?.analysis?.grid;return g&&g.pulsesPerBar===8&&g.beatBPM>=55&&g.beatBPM<75.3?2:1}; // 75,3 : « Money in the Bank » (Lil Scrappy) est publié à 76, la trap à 140-150
 const dispBpm=t=>{const b=bpmOf(t);return Number.isFinite(b)?b*bpmFactor(t):NaN};
 const bpmTxt=t=>Number.isFinite(dispBpm(t))?Math.round(dispBpm(t))+' BPM':'—';
 async function addFiles(list){
@@ -69,7 +73,7 @@ async function addFiles(list){
     try{
       const bytes=await f.arrayBuffer(),hash=await sha256(bytes),key=CACHE_VER+':'+hash;
       if(S.tracks.some(x=>x.hash===hash)){dup.push(f.name);continue}
-      t.hash=hash;S.tracks.push(t);fresh.push(t);renderAll();
+      t.hash=hash;t.tagBpm=readBpmTag(bytes);S.tracks.push(t);fresh.push(t);renderAll();
       let r=await cacheGet(key),from='analyse';
       if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
@@ -209,7 +213,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191500'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191506'));
 // Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
 // montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
 const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
@@ -931,6 +935,6 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612191500').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612191506').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
