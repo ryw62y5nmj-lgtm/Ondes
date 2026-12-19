@@ -43,8 +43,8 @@ function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=261
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
-async function cacheGet(k){try{const d=await idb();return await new Promise(res=>{const q=d.transaction('a').objectStore('a').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)})}catch{return null}}
-async function cachePut(k,v){try{const d=await idb();d.transaction('a','readwrite').objectStore('a').put(v,k)}catch{}}
+async function cacheGet(k){let d;try{d=await idb();return await new Promise((res,rej)=>{const q=d.transaction('a').objectStore('a').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>rej(q.error)})}catch{return null}finally{d?.close()}}
+async function cachePut(k,v){let d;try{d=await idb();await new Promise((res,rej)=>{const tx=d.transaction('a','readwrite');tx.oncomplete=()=>res();tx.onabort=()=>rej(tx.error);tx.onerror=()=>rej(tx.error);tx.objectStore('a').put(v,k)})}catch{}finally{d?.close()}}
 async function sha256(buf){const h=await crypto.subtle.digest('SHA-256',buf);return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('')}
 
 /* ---------- Bibliothèque ---------- */
@@ -152,7 +152,8 @@ function chooseNext(){
 const pairKey=(i,j)=>S.tracks[i].id+'>'+S.tracks[j].id;
 const intensitySetting=()=>'auto'; // un seul style (DJ) ; Ondes choisit seul la durée et le dosage des effets
 const autoMemo=new Map();
-function autoFor(i,j){const A=S.tracks[i]?.analysis,B=S.tracks[j]?.analysis;if(!A||!B)return {intensity:'equilibre',reason:''};const k=pairKey(i,j);if(!autoMemo.has(k))autoMemo.set(k,autoIntensity(A,B));return autoMemo.get(k)}
+function boundedSet(map,key,value,max=256){map.delete(key);map.set(key,value);while(map.size>max)map.delete(map.keys().next().value)}
+function autoFor(i,j){const A=S.tracks[i]?.analysis,B=S.tracks[j]?.analysis;if(!A||!B)return {intensity:'equilibre',reason:''};const k=pairKey(i,j);if(!autoMemo.has(k))boundedSet(autoMemo,k,autoIntensity(A,B));return autoMemo.get(k)}
 // intensité effective de la paire : « Automatique » est résolue ici, par paire, à partir du tempo, de l'harmonie et de la structure des deux titres
 const intensityFor=()=>'dj',lengthFor=(i,j)=>autoFor(i,j).intensity;
 const autoReasonFor=(i,j)=>autoFor(i,j).reason;
@@ -619,7 +620,7 @@ const previewMemo=new Map();
 function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calculé : mêmes règles que le rendu
   const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode()].join('|');
   let pl=previewMemo.get(k);
-  if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,stemsLikely:stemsEnabled(),technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j))})}catch(e){pl={ok:false,reason:String(e.message||e)}}previewMemo.set(k,pl)}
+  if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,stemsLikely:stemsEnabled(),technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j))})}catch(e){pl={ok:false,reason:String(e.message||e)}}boundedSet(previewMemo,k,pl,64)}
   if(!pl.ok||!pl.plans?.length){resetPlanView('Original',pl.reason||'Pas de mélange possible pour cette paire');setCycle('Sans mix');return}
   const p=pl.plans[0],tm=p.tempo;
   resetPlanView(techLabel(p.technique)+' (prévu)',frText(p.explanation[0]));
@@ -933,6 +934,32 @@ async function exportClip(){
 }
 
 /* ---------- Événements ---------- */
+
+/* Playlists locales, isolées par compte. Les fichiers restent sur cet appareil. */
+const playlistDB=()=>new Promise((resolve,reject)=>{const q=indexedDB.open('ondes-playlists',1);q.onupgradeneeded=()=>q.result.createObjectStore('lists',{keyPath:'id'});q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+async function playlistOp(mode,action){const db=await playlistDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('lists',mode),q=action(tx.objectStore('lists'));tx.oncomplete=()=>resolve(q.result);tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error)})}finally{db.close()}}
+function playlistOwner(){return ACC.user?.id||null}
+function playlistPanel(){
+ const panel=document.createElement('section');panel.className='library-import';panel.style.flexWrap='wrap';
+ const title=document.createElement('strong');title.textContent='Mes playlists';panel.append(title);
+ const select=document.createElement('select');select.setAttribute('aria-label','Playlist enregistrée');panel.append(select);
+ const note=document.createElement('p');note.className='muted';note.textContent='Sauvegarde locale sur cet appareil.';note.setAttribute('role','status');
+ const refresh=async()=>{const owner=playlistOwner();const rows=owner?(await playlistOp('readonly',s=>s.getAll())).filter(p=>p.owner===owner):[];const previous=select.value;select.replaceChildren(new Option('Choisir une playlist',''));for(const p of rows.sort((a,b)=>a.name.localeCompare(b.name)))select.add(new Option(p.name+' · '+p.files.length+' titres',p.id));if(rows.some(p=>p.id===previous))select.value=previous;};
+ const run=fn=>async()=>{try{if(!playlistOwner()||!accountActive())throw Error('Connecte-toi avec un accès actif.');await fn()}catch(e){note.textContent='Playlist : '+(e.message||e)}};
+ const selected=async()=>{const p=await playlistOp('readonly',s=>s.get(select.value));if(!p||p.owner!==playlistOwner())throw Error('Choisis une playlist.');return p};
+ const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=run(fn);panel.append(b)};
+ button('Actualiser',refresh);
+ button('Enregistrer',async()=>{if(S.importing||!S.tracks.length)throw Error('Ajoute des titres et attends la fin de leur analyse.');const name=prompt('Nom de la playlist');if(!name?.trim())return;const p={id:crypto.randomUUID(),owner:playlistOwner(),name:name.trim().slice(0,100),files:S.tracks.filter(t=>t.status==='ok').map(t=>t.file)};if(!p.files.length)throw Error('Aucun titre prêt.');await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;note.textContent='Playlist enregistrée.'});
+ button('Charger',async()=>{const p=await selected();if(S.importing)throw Error('Import en cours.');if(S.tracks.length&&!confirm('Remplacer la bibliothèque actuelle ?'))return;while(S.tracks.length)removeTrack(S.tracks.length-1);await addFiles(p.files);note.textContent='Playlist chargée : '+p.name});
+ button('Mettre à jour',async()=>{const p=await selected();if(S.importing)throw Error('Import en cours.');const files=S.tracks.filter(t=>t.status==='ok').map(t=>t.file);if(!files.length)throw Error('Aucun titre prêt.');if(!confirm('Remplacer les titres de '+p.name+' ?'))return;p.files=files;await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;note.textContent='Playlist mise à jour.'});
+ button('Dupliquer',async()=>{const p=await selected();p.id=crypto.randomUUID();p.name=(p.name+' (copie)').slice(0,100);await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;note.textContent='Playlist dupliquée.'});
+ button('Exporter la liste',async()=>{const p=await selected();const data={format:'ondes-playlist-v1',name:p.name,tracks:p.files.map(f=>({name:f.name,size:f.size,lastModified:f.lastModified}))};await DL.save({filename:'playlist-ondes.json',data:new Blob([JSON.stringify(data,null,2)],{type:'application/json'})});note.textContent='Liste exportée, sans les fichiers audio.'});
+ button('Renommer',async()=>{const p=await selected(),name=prompt('Nouveau nom',p.name);if(!name?.trim())return;p.name=name.trim().slice(0,100);await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id});
+ button('Supprimer',async()=>{const p=await selected();if(!confirm('Supprimer la playlist '+p.name+' ?'))return;await playlistOp('readwrite',s=>s.delete(p.id));await refresh();note.textContent='Playlist supprimée.'});
+ panel.append(note);$('import').parentElement.after(panel);select.addEventListener('focus',()=>refresh().catch(e=>{note.textContent='Playlist : '+(e.message||e)}));
+}
+playlistPanel();
+
 const fileIn=$('files');
 $('import').onclick=()=>fileIn.click();
 $('learnEnabled').addEventListener('change',()=>{learn.enabled=$('learnEnabled').checked;saveLearn();previewMemo.clear();renderLearn();rePrep('apprentissage activé/désactivé')});
