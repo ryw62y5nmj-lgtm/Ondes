@@ -941,16 +941,19 @@ function playlistPanel(){
  const title=document.createElement('strong');title.textContent='Mes playlists';panel.append(title);
  const select=document.createElement('select');select.setAttribute('aria-label','Playlist enregistrée');panel.append(select);
  const note=document.createElement('p');note.className='muted';note.textContent='Sauvegarde locale sur cet appareil.';note.setAttribute('role','status');
- const refresh=async()=>{const owner=playlistOwner();const rows=owner?(await playlistOp('readonly',s=>s.getAll())).filter(p=>p.owner===owner):[];select.replaceChildren(new Option('Choisir une playlist',''));for(const p of rows.sort((a,b)=>a.name.localeCompare(b.name)))select.add(new Option(p.name+' · '+p.files.length+' titres',p.id));};
+ const refresh=async()=>{const owner=playlistOwner();const rows=owner?(await playlistOp('readonly',s=>s.getAll())).filter(p=>p.owner===owner):[];const previous=select.value;select.replaceChildren(new Option('Choisir une playlist',''));for(const p of rows.sort((a,b)=>a.name.localeCompare(b.name)))select.add(new Option(p.name+' · '+p.files.length+' titres',p.id));if(rows.some(p=>p.id===previous))select.value=previous;};
  const run=fn=>async()=>{try{if(!playlistOwner()||!accountActive())throw Error('Connecte-toi avec un accès actif.');await fn()}catch(e){note.textContent='Playlist : '+(e.message||e)}};
  const selected=async()=>{const p=await playlistOp('readonly',s=>s.get(select.value));if(!p||p.owner!==playlistOwner())throw Error('Choisis une playlist.');return p};
  const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=run(fn);panel.append(b)};
  button('Actualiser',refresh);
  button('Enregistrer',async()=>{if(S.importing||!S.tracks.length)throw Error('Ajoute des titres et attends la fin de leur analyse.');const name=prompt('Nom de la playlist');if(!name?.trim())return;const p={id:crypto.randomUUID(),owner:playlistOwner(),name:name.trim().slice(0,100),files:S.tracks.filter(t=>t.status==='ok').map(t=>t.file)};if(!p.files.length)throw Error('Aucun titre prêt.');await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;note.textContent='Playlist enregistrée.'});
  button('Charger',async()=>{const p=await selected();if(S.importing)throw Error('Import en cours.');if(S.tracks.length&&!confirm('Remplacer la bibliothèque actuelle ?'))return;while(S.tracks.length)removeTrack(S.tracks.length-1);await addFiles(p.files);note.textContent='Playlist chargée : '+p.name});
+ button('Mettre à jour',async()=>{const p=await selected();if(S.importing)throw Error('Import en cours.');const files=S.tracks.filter(t=>t.status==='ok').map(t=>t.file);if(!files.length)throw Error('Aucun titre prêt.');if(!confirm('Remplacer les titres de '+p.name+' ?'))return;p.files=files;await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;note.textContent='Playlist mise à jour.'});
+ button('Dupliquer',async()=>{const p=await selected();p.id=crypto.randomUUID();p.name=(p.name+' (copie)').slice(0,100);await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;note.textContent='Playlist dupliquée.'});
+ button('Exporter la liste',async()=>{const p=await selected();const data={format:'ondes-playlist-v1',name:p.name,tracks:p.files.map(f=>({name:f.name,size:f.size,lastModified:f.lastModified}))};await DL.save({filename:'playlist-ondes.json',data:new Blob([JSON.stringify(data,null,2)],{type:'application/json'})});note.textContent='Liste exportée, sans les fichiers audio.'});
  button('Renommer',async()=>{const p=await selected(),name=prompt('Nouveau nom',p.name);if(!name?.trim())return;p.name=name.trim().slice(0,100);await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id});
  button('Supprimer',async()=>{const p=await selected();if(!confirm('Supprimer la playlist '+p.name+' ?'))return;await playlistOp('readwrite',s=>s.delete(p.id));await refresh();note.textContent='Playlist supprimée.'});
- panel.append(note);$('import').parentElement.after(panel);select.addEventListener('focus',()=>refresh().catch(()=>{}),{once:true});
+ panel.append(note);$('import').parentElement.after(panel);select.addEventListener('focus',()=>refresh().catch(e=>{note.textContent='Playlist : '+(e.message||e)}));
 }
 playlistPanel();
 
