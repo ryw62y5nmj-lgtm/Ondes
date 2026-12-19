@@ -1,6 +1,6 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
-import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js';
-import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js';
+import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612190205';
+import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612190205';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
