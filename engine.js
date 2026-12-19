@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612191702';
+import {stemGains,zpf} from './dsp.js?v=2612191757';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -25,7 +25,7 @@ export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hp
   maxAlignShiftMs:40,
   driftTrimMs:3,
   buildBudgetMs:30000,       // au-delà, on cesse d'essayer d'autres mix calés et on passe aux replis sans étirement             // si l'écart de calage entre les deux moitiés du recouvrement dépasse cette valeur, le tempo de B est ajusté et le clip recalculé
-  verify:{maxAlignMs:10,maxBassOverlapSec:0.6,maxLoudnessDevLU:2.0,maxLoudnessDevLUStems:3.0,maxStemBreakLU:14,maxTempoErrPct:0.5},
+  verify:{maxAlignMs:10,maxBassOverlapSec:0.6,maxLoudnessDevLU:2.0,maxLoudnessDevLUStems:3.0,maxStemBreakLU:14,maxTempoErrPct:0.5,maxHoleDb:6,maxHoleSec:2},
   loudnessComp:{maxDb:4,smoothSec:1.5,thresholdLU:1.0,maxBoostDb:1.5}
 };
 
@@ -56,7 +56,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612191702'){
+export function createEngine(url='engine-worker.js?v=2612191757'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -305,13 +305,14 @@ function autoTech(tech,cfg,c){
       // mesure ~N/2 → sa basse est coupée sur le temps fort ; il ne garde que batterie et voix ; l'entrant s'annonce filtré, de plus en plus fort ;
       // dernier temps (deux si le tempo est rapide) : silence, avec l'écho du sortant ; temps fort suivant : l'entrant entier.
       const N=c.N,gB=beat>=0.55?1:2,tCut=Lo-gB*beat,cl=!!c.clash;
-      const sO=Math.max(0,Math.round(0.25*N))*bs,sOe=Math.min(sO+bs,tCut-2*beat),sB=Math.min(Math.max(sOe,Math.round(0.5*N)*bs),tCut-2*beat),t0r=cl?sO:0;
+      // partie « batterie + voix » limitée (3 mesures sur 8, 2 sur 4) : mesuré sur un enregistrement, 11 s à −4/−5 dB faisaient retomber l'énergie
+      const sO=Math.max(0,Math.round(0.25*N))*bs,sOe=Math.min(sO+bs,tCut-2*beat),sB=Math.min(Math.max(sOe,Math.floor(0.625*N+0.25)*bs),tCut-2*beat),t0r=cl?sO:0;
       const hp0=cl?2500:1500,hp1=cl?900:350;
       extra.bands=true;extra.bandsHz=BANDS_HZ;extra.echoBeats=0.75;extra.dynZone=[+(sO-0.3).toFixed(3),+(Lo+0.3).toFixed(3)];extra.refSwitch=+Lo.toFixed(4);
       out.push({target:'A.gain',points:[Pt(0,1),Pt(tCut-0.012,1),Pt(tCut,0)]},
         {target:'A.gLow',points:[Pt(0,1),Pt(sB-0.03,1),Pt(sB,0,'cos')]},{target:'A.gMid',points:[Pt(0,1),Pt(sO,1),Pt(sOe,0.55,'cos')]},{target:'A.gHigh',points:[Pt(0,1),Pt(Lo,1)]},
         {target:'A.echoSend',points:[Pt(0,0),Pt(tCut-beat,0),Pt(tCut-beat+0.01,0.5),Pt(tCut,0.5),Pt(tCut+0.02,0)]},
-        {target:'B.gain',points:[Pt(0,0),Pt(t0r,0),Pt(sB,0.22,'sin'),Pt(tCut-0.012,0.5,'sin'),Pt(tCut,0),Pt(Lo-0.001,0),Pt(Lo+0.006,1)]},
+        {target:'B.gain',points:[Pt(0,0),Pt(t0r,0),Pt(sB,0.35,'sin'),Pt(tCut-0.012,0.7,'sin'),Pt(tCut,0),Pt(Lo-0.001,0),Pt(Lo+0.006,1)]},
         {target:'B.hpfHz',points:[Pt(0,hp0,'exp'),Pt(t0r,hp0,'exp'),Pt(tCut,hp1,'exp'),Pt(Lo-0.002,hp1,'exp'),Pt(Lo+0.004,25,'exp')]},
         {target:'B.gLow',points:[Pt(0,0),Pt(Lo-0.002,0),Pt(Lo+0.004,1)]},{target:'B.gMid',points:[Pt(0,1),Pt(Lo,1)]},{target:'B.gHigh',points:[Pt(0,1),Pt(Lo,1)]});
       fx.push({type:'runIn',start:f2(t0r),end:f2(tCut)},{type:'stripOut',start:f2(sO),end:f2(sOe)},{type:'bassOut',start:f2(sB-0.03),end:f2(sB)},
@@ -357,8 +358,9 @@ function cutsFor(tech,c,extra,effects,seed){
   const add=(side,t0,t1,d=1)=>{if(t1-t0>0.03&&t0>=0&&t1<=Lo+1e-6)cuts.push({side,t0:+t0.toFixed(4),t1:+t1.toFixed(4),d})};
   if(SPEC[tech]?.drop){
     const v=extra.vox;if(!v)return {cuts,fx};const r=rnd(1),chop=r<0.8,pulse=r>0.3;
-    if(chop&&v.tCut-2*bt>v.sB){for(const k of [2,1]){const b0=v.tCut-k*bt;add('A',b0+bt/2,b0+bt)}fx.push({type:'chop',start:f2(v.tCut-2*bt),end:f2(v.tCut)})}
-    if(pulse){const s=Math.max(v.sB,v.tCut-bs),e=v.tCut-(chop?2*bt:0);let n=0;for(let t=s;t+bt<=e+1e-6;t+=bt){add('B',t+bt/2,t+bt);n++}if(n)fx.push({type:'pulseB',start:f2(s),end:f2(e)})}
+    // hachures sur les 2 temps qui précèdent le dernier : ce dernier temps reste plein, puis le silence dure exactement le temps prévu
+    if(chop&&v.tCut-3*bt>v.sB){for(const k of [3,2]){const b0=v.tCut-k*bt;add('A',b0+bt/2,b0+bt)}fx.push({type:'chop',start:f2(v.tCut-3*bt),end:f2(v.tCut-bt)})}
+    if(pulse){const s=Math.max(v.sB,v.tCut-bs),e=v.tCut-(chop?3*bt:0);let n=0;for(let t=s;t+bt<=e+1e-6;t+=bt){add('B',t+bt/2,t+bt);n++}if(n)fx.push({type:'pulseB',start:f2(s),end:f2(e)})}
     if(rnd(2)<0.6){let n=0;const b0=Math.ceil(v.sB/bs-1e-6);for(let b=b0;(b+1)*bs<=v.tCut-bs+1e-6;b++)if((b-b0)%2===1){add('A',(b+1)*bs-bt/2,(b+1)*bs-0.01);n++}if(n)fx.push({type:'cutsA',start:f2(v.sB),end:f2(v.tCut-bs)})}
     return {cuts,fx};
   }
@@ -767,9 +769,14 @@ export function dropVox(vx,stA,stB,offA,sr){
   const share=(st,k,off,a,b)=>{let t=0;for(const q of ['vocals','other','drums','bass'])t+=ms(st,q,off,a,b);return t>0?ms(st,k,off,a,b)/t:0};
   const out={...vx},aV=share(stA,'vocals',offA,vx.sB,vx.tCut);
   if(aV<0.05){out.keepVox=false;out.keepOther=0.5}
+  // Partie « batterie + voix » trop maigre (mesuré sur le banc : jusqu'à 8 dB de creux pendant 3 à 6 s quand la basse et les mélodies
+  // portent presque toute l'énergie du sortant) : on garde juste assez de ses mélodies pour rester à environ −6,5 dB du titre complet.
+  {const P=k=>ms(stA,k,offA,vx.sB,vx.tCut),V=P('vocals'),O=P('other'),D=P('drums'),T=V+O+D+P('bass'),kv=out.keepVox===false?0:1;let ko=out.keepOther||0;
+   if(T>0&&O>0&&(V*kv+D+O*ko*ko)<0.22*T)ko=Math.min(0.75,Math.max(ko,Math.sqrt(Math.max(0,0.22*T-V*kv-D)/O)));
+   out.keepOther=+ko.toFixed(3);out.keptDb=T>0?+(10*Math.log10(Math.max(1e-9,(V*kv+D+O*ko*ko)/T))).toFixed(1):0}
   const t0=vx.clash?vx.sO:0,bO=share(stB,'other',0,t0,vx.tCut),bD=share(stB,'drums',0,t0,vx.tCut);
   out.bRun=vx.clash?(bD>=0.05?'drums':'other'):(bO>=0.12||bO>=bD?'other':'drums');
-  out.adapt={aVoxShare:+aV.toFixed(3),bOtherShare:+bO.toFixed(3),bDrumsShare:+bD.toFixed(3)};
+  out.adapt={aVoxShare:+aV.toFixed(3),garde:out.keepOther,resteDb:out.keptDb,bOtherShare:+bO.toFixed(3),bDrumsShare:+bD.toFixed(3)};
   return out;
 }
 async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
@@ -932,7 +939,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   // ou une bosse (les deux à plein niveau) en restent. Sorties décalées (cut, écho, frein, réverbération) : rampe linéaire entre début et fin, comme avant.
   // zone de creux voulus (dépouillement puis cut) : seule une bosse (deux titres trop forts ensemble) y est une faute, la correction n'y fait que baisser
   const dz=plan.dynZone?[plan.dynZone[0]-W*hop,plan.dynZone[1]+W*hop]:null,inZ=i=>!!dz&&i*hop>=dz[0]&&i*hop<=dz[1];
-  let refArr=null,stemBreakLU=0;
+  let refArr=null,stemBreakLU=0,natArr=null;
   if(!(plan.bDelay>0)){
     const n=outLen,aL=new Float32Array(n),aR=new Float32Array(n),bL=new Float32Array(n),bR=new Float32Array(n);
     const A0=Aprep?Aprep.L:A.buffer.getChannelData(0),A1=Aprep?Aprep.R:A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)),aBase=Aprep?Aprep.off:a0,gA=plan.gains.A,gB=plan.gains.B;
@@ -957,7 +964,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     const cutE=(side,i)=>{if(gAc||!plan.cuts||!plan.cuts.length)return 1;let s=0;for(let q=0;q<8;q++){const v=cutMul(plan.cuts,side,(i+(q+0.5)/8)*hop);s+=v*v}return s/8};
     for(let i=0;i<m;i++){const w=clamp(i*hop/Math.max(0.1,plan.Lo)),wa=(gAc?at(gAc,i)**2:1-w)*cutE('A',i),wb=(gBc?at(gBc,i)**2:w)*cutE('B',i),ea=isFinite(la[i])?10**(la[i]/10):0,eb=isFinite(lb[i])?10**(lb[i]/10):0;mix[i]=10*Math.log10(wa*ea+wb*eb+1e-12);
       mixPlan[i]=en?10*Math.log10(wa*ea*(i*hop<=plan.Lo+0.05?keep('A',i):1)+wb*eb*keep('B',i)+1e-12):mix[i]}
-    refArr=smoothDb(mixPlan,W);
+    refArr=smoothDb(mixPlan,W);natArr=smoothDb(mix,W);
     if(en){const full=smoothDb(mix,W);stemBreakLU=Math.max(0,...full.map((v,i)=>inZ(i)?0:v-refArr[i]).slice(W,full.length-W-1))}
   }
   const ref=i=>refArr?refArr[Math.min(i,refArr.length-1)]:Lstart+(Lend-Lstart)*clamp((i*hop)/span,0,1);
@@ -974,6 +981,15 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   // limiteur : plafond −1 dBFS, puis mesure du pic réel
   {const x=arrays(mixBuf),r=await engine.call({op:'limit',sr,L:x.L,R:x.R,ceil:0.891},[x.L.buffer,x.R.buffer]);
    const nb=ctx.createBuffer(2,r.L.length,sr);nb.getChannelData(0).set(r.L);nb.getChannelData(1).set(r.R);mixBuf=nb;limitedDb=r.maxReductionDb}
+  // creux d'énergie : le mélange final (lissé sur 3 s) ne doit pas rester plus de 2 s à plus de 6 dB sous le plus faible des deux niveaux
+  // de référence : le sortant au début du clip et l'entrant à la fin. Les coupes et le gros cut voulus (avec la marge du lissage) ne comptent pas.
+  // Mesuré sur un enregistrement de l'iPhone : un trou de 8 à 13 dB pendant 5 s faisait retomber toute l'énergie au milieu d'une transition ;
+  // la relance (−4 à −5 dB pendant la partie batterie + voix) reste sous ce seuil.
+  let holeDb=0,holeSec=0,holeAt=0;
+  if(natArr){const lf=await ml(mixBuf),sf=smoothDb(lf.momentary,W),n2=sf.length,base=Math.min(sf[Math.min(n2-1,W)],sf[Math.max(0,n2-W-2)]),lim=Math.min(n2-W-1,Math.ceil((plan.Lo+1.5)/hop));
+    const vw=[...(plan.cuts||[]).map(x=>[x.t0,x.t1]),...(plan.vox&&plan.vox.script==='drop'?[[plan.vox.tCut,plan.vox.Lo]]:[])].map(([a,b])=>[a-W*hop-0.1,b+W*hop+0.1]);
+    let run=0;
+    for(let i=W;i<lim;i++){const t=i*hop;if(vw.some(([a,b])=>t>=a&&t<=b)){run=0;continue}const d=base-sf[i];if(d>CONFIG.verify.maxHoleDb){run++;holeDb=Math.max(holeDb,d);if(run*hop>holeSec){holeSec=run*hop;holeAt=t-holeSec}}else run=0}}
   // mesures sur les pistes isolées : une seule basse, descente du spectre
   const soloA=await renderGraph({sr,plan,decks,solo:'A'}),soloB=await renderGraph({sr,plan,decks,solo:'B'});
   const sa=arrays(soloA),sb=arrays(soloB);
@@ -997,12 +1013,13 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     stems,loudness:{startLU:+Lstart.toFixed(1),endLU:+Lend.toFixed(1),maxDevBeforeLU:+maxDev.toFixed(2),maxDevAfterLU:+maxDevAfter.toFixed(2),devCurve,stemBreakLU:+stemBreakLU.toFixed(1)},truePeakDb:+pkDb.toFixed(2),limiterMaxReductionDb:limitedDb,buildMs:Math.round(performance.now()-t0)};
   const V=CONFIG.verify;
   const maxAutoGain=Math.max(...plan.automation.filter(x=>/\.(gain|gLow|gMid|gHigh)$/.test(x.target)).flatMap(x=>x.points.map(q=>q.v)));
-  v.maxEqGain=+maxAutoGain.toFixed(3);
+  v.maxEqGain=+maxAutoGain.toFixed(3);v.energyHole={db:+holeDb.toFixed(1),sec:+holeSec.toFixed(1),at:+holeAt.toFixed(1)};
   if(maxAutoGain>1.0001)viol.push('Un gain d\'égalisation dépasse 1 (boost) : '+maxAutoGain.toFixed(2));
   if(T<CONFIG.minTransitionSec)viol.push('Durée sous '+CONFIG.minTransitionSec+' s');
   if(v.align.measured&&Math.max(Math.abs(v.align.afterMs),Math.abs(v.align.firstHalfMs),Math.abs(v.align.secondHalfMs))>V.maxAlignMs)viol.push('Calage '+v.align.firstHalfMs+' / '+v.align.secondHalfMs+' ms (> '+V.maxAlignMs+' ms)');
   if(stems.bassOverlapSec>V.maxBassOverlapSec&&!plan.allowBassOverlap)viol.push('Deux basses simultanées pendant '+stems.bassOverlapSec+' s');
   const maxDevLU=decks.stems?V.maxLoudnessDevLUStems:V.maxLoudnessDevLU; // pistes : écart au plan (estimation de l'énergie des pistes, d'où un peu plus de marge)
+  if(holeSec>=V.maxHoleSec)viol.push('Creux d\'énergie de '+holeDb.toFixed(1)+' dB pendant '+holeSec.toFixed(1)+' s (à '+holeAt.toFixed(1)+' s)');
   if(stemBreakLU>V.maxStemBreakLU)viol.push('Pause des pistes trop creuse ('+stemBreakLU.toFixed(1)+' LU)');
   if(maxDevAfter>maxDevLU)viol.push('Variation de volume de '+maxDevAfter.toFixed(1)+' LU');
   if(tempoErrPct!=null&&tempoErrPct>V.maxTempoErrPct)viol.push('Tempo de B mesuré à '+tempoErrPct.toFixed(2)+' % de la cible');
@@ -1037,7 +1054,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
 function stemNote(P){
   const v=P.vox,f=x=>(x/1000).toFixed(1).replace('.',','),head='Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+f(P.stemsMs)+' s ; ';
   if(v&&v.script==='vocal')return head+'voix de l\'entrant en avance : le sortant passe en instrumental (sa voix s\'éteint en fin de phrase), puis '+(v.bLead==='vocals'?'la voix de l\'entrant arrive seule sur l\'attaque réelle de sa phrase, ':'faute de voix à cet endroit, '+(v.bLead==='drums'?'sa batterie':'ses mélodies')+' s\'annoncent seules, ')+(v.clash?'par-dessus la seule batterie du sortant (mélodies et basse coupées, tonalités éloignées)':'par-dessus l\'instrumental du sortant')+' ; tout l\'entrant tombe sur le temps fort. Voix résiduelle atténuée par un égaliseur dynamique.';
-  if(v&&v.script==='drop')return head+'dépouillement par pistes : les mélodies du sortant partent, puis sa basse ; '+(v.keepVox===false?'il garde sa batterie et la moitié de ses mélodies (presque pas de voix à cet endroit)':'il ne garde que sa batterie et sa voix')+
+  if(v&&v.script==='drop')return head+'dépouillement par pistes : les mélodies du sortant partent, puis sa basse ; '+(v.keepVox===false?'il garde sa batterie et une partie de ses mélodies (presque pas de voix à cet endroit)':v.keepOther>0.05?'il garde sa batterie, sa voix et un peu de ses mélodies pour ne pas creuser l\'énergie':'il ne garde que sa batterie et sa voix')+
     ' ; l\'entrant s\'annonce par '+(v.bRun==='drums'?'sa batterie seule':'ses mélodies seules')+' (filtrées), sans voix ni basse ; cut, puis ses 4 pistes repartent ensemble sur le temps fort. Voix résiduelle de l\'entrant atténuée par un égaliseur dynamique.';
   return head+'transition par pistes : le sortant passe en instrumental (sa voix part avant l\'arrivée de l\'entrant) ; la batterie de l\'entrant arrive en avance, sans le grave du kick ; '+(v&&v.tP!=null?'puis percussions seules pendant '+((v.tC-v.tP)/P.barSec>0.99?'une mesure':'deux temps')+' (mélodies et basses coupées, tonalités éloignées) ; batterie et basse du sortant coupées net, l\'entrant prend la main avec sa voix':'la voix de l\'entrant arrive au milieu, sur l\'instrumental du sortant, les mélodies se croisent ; batterie et basse du sortant coupées net sur l\'échange')+' ; filtres et sortie travaillée conservés.'+(v&&(v.phraseA||v.phraseB)?' Voix coupée en fin de phrase et voix de l\'entrant lancée en début de phrase (repérées sur la piste voix).':'')+' Voix résiduelle atténuée par un égaliseur dynamique (médiums baissés là où la voix a été retirée).';
 }
