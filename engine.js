@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612191506';
+import {stemGains,zpf} from './dsp.js?v=2612191530';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -54,7 +54,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612191506'){
+export function createEngine(url='engine-worker.js?v=2612191530'){
   const w=new Worker(url,{type:'module'}),pending=new Map();let n=0;
   w.onmessage=e=>{const p=pending.get(e.data.id);if(!p)return;pending.delete(e.data.id);e.data.ok?p.res(e.data):p.rej(new Error(e.data.error))};
   w.onerror=e=>{for(const p of pending.values())p.rej(new Error(e.message||'worker'));pending.clear()};
@@ -361,7 +361,10 @@ function techniqueOrder(a,b,tm,H,intensity,seed,opts){
   else{
     // ordre choisi selon l'analyse de la paire (départ de l'entrant, intro / fin calmes, fondu, tonalités), avec un peu de variété
     const F=pairFeatures(a,b),pool=H.tier==='clash'?['stem-drop','percussion-bridge','filter-sweep','highpass-release','cut']:({discret:['bass-down','clean-blend','highpass-release','cut'],equilibre:['stem-drop','bass-down','clean-blend','filter-blend','blend-eq','highpass-release','filter-sweep','bass-swap','loop'],dj:['stem-drop','blend-eq','loop','foreshadow','filter-blend','filter-sweep','bass-swap','highpass-release','bass-down'],long:['stem-drop','long-blend','blend-eq','bass-down','foreshadow']}[intensity]||['bass-down']);
-    const sc=t=>suitability(t,F,H)+0.12*hash(seed+':'+t);
+    // pistes séparées attendues : le dépouillement et relance passe en tête (c'est là qu'il est le plus réussi), sauf juste après une relance,
+    // pour garder de la variété (environ une transition sur deux quand le tempo le permet)
+    const last=(opts.recentTechniques||[]).slice(-1)[0],dropBoost=opts.stemsLikely?(last==='stem-drop'?-0.05:0.3):0;
+    const sc=t=>suitability(t,F,H)+0.12*hash(seed+':'+t)+(t==='stem-drop'?dropBoost:0);
     list=pool.slice().sort((x,y)=>sc(y)-sc(x));
     if(!list.includes('bass-down')&&H.tier!=='clash')list.push('bass-down');
     if(list[0]==='stem-drop'&&F.dropBar!=null)note.push('Choix selon l\'analyse : l\'entrant a un vrai départ (mesure '+F.dropBar+', '+(F.dropRise>0?'+':'')+F.dropRise.toFixed(1).replace('.',',')+' LU par rapport à ce qui précède), d\'où une relance après un cut.');
