@@ -34,8 +34,13 @@ Deno.serve(async (req: Request) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'Ondes-IPN' },
       body: 'cmd=_notify-validate&' + raw,
+      signal: AbortSignal.timeout(15000),
     });
-    verified = (await r.text()).trim() === 'VERIFIED';
+    if (!r.ok) return new Response('retry', { status: 503 });
+    const verdict = (await r.text()).trim();
+    if (verdict !== 'VERIFIED' && verdict !== 'INVALID') return new Response('retry', { status: 503 });
+    if (verdict === 'INVALID') return new Response('', { status: 200 });
+    verified = true;
   } catch (_e) {
     return new Response('retry', { status: 500 }); // PayPal renverra le message plus tard
   }
