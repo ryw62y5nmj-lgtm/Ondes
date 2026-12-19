@@ -1,9 +1,9 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612191016';
-import {stemGains} from './dsp.js?v=2612191016';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191016';
+import {SITE} from './config.js?v=2612191122';
+import {stemGains} from './dsp.js?v=2612191122';
+import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191122';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-4',DB_NAME='onde-v9';
@@ -38,7 +38,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191016'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191122'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -204,7 +204,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191016'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191122'));
 const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
 // Séparation dans le cloud (serveur Ondes sur Modal) : adresse dans config.js, remplaçable pour les essais (réglage « cloudUrl »)
 const cloudUrl=()=>String(ls('cloudUrl')||SITE.cloudStemsUrl||'').trim();
@@ -562,8 +562,10 @@ function showNone(reason,cycle='—'){
 }
 const FX_LABEL={voxOut:()=>'Sortant en instrumental : sa voix part (IA)',voxIn:()=>'Voix de l\'entrant (IA)',percBreak:()=>'Percussions seules : mélodies et basses coupées (IA)',melX:()=>'Mélodies croisées (IA)',melCut:()=>'Mélodies échangées net, sans superposition (IA)',stemCut:()=>'Coupe : batterie et basse du sortant (IA)',exitPrep:(p,e)=>'Sortie travaillée, sortant seul ('+({hpf:'passe-haut qui monte',lpf:'passe-bas qui se referme',bands:'graves et aigus adoucis'}[e&&e.fam]||'effets')+')',midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
   eqHighOut:()=>'Aigus du sortant retirés',eqMidOut:()=>'Médiums du sortant retirés',eqHighIn:()=>'Aigus de l\'entrant ajoutés',eqMidIn:()=>'Médiums de l\'entrant ajoutés',
-  highpassOut:()=>'Passe-haut du sortant qui monte',lowpassIn:()=>'Ouverture du filtre entrant (passe-bas)',loop:()=>'Boucle sur la dernière mesure',brake:()=>'Frein du sortant',teaser:()=>'Aperçu filtré de l\'entrant',cut:()=>'Bascule nette',reverb:()=>'Réverbération du sortant',crossfade:()=>'Fondu à puissance constante'};
-const A_SIDE=new Set(['voxOut','stemCut','exitPrep','lowpassOut','bass','highpassOut','eqHighOut','eqMidOut','loop','brake','cut','reverb']);
+  highpassOut:()=>'Passe-haut du sortant qui monte',lowpassIn:()=>'Ouverture du filtre entrant (passe-bas)',loop:()=>'Boucle sur la dernière mesure',brake:()=>'Frein du sortant',teaser:()=>'Aperçu filtré de l\'entrant',cut:()=>'Bascule nette',reverb:()=>'Réverbération du sortant',crossfade:()=>'Fondu à puissance constante',
+  runIn:p=>'Annonce filtrée de l\'entrant'+(p.stemsUsed&&p.vox?(p.vox.bRun==='drums'?' (sa batterie)':' (ses mélodies)'):''),stripOut:p=>'Mélodies du sortant retirées'+(p.stemsUsed?' (IA)':''),bassOut:p=>'Basse du sortant coupée'+(p.stemsUsed?' (IA)':''),
+  keepPV:p=>p.stemsUsed&&p.vox?(p.vox.keepVox===false?'Batterie et demi-mélodies du sortant (IA)':'Batterie et voix du sortant seules (IA)'):'Percussions et voix du sortant (filtre)',dropCut:()=>'Gros cut',drop:()=>'Relance de l\'entrant en entier'};
+const A_SIDE=new Set(['stripOut','bassOut','keepPV','dropCut','voxOut','stemCut','exitPrep','lowpassOut','bass','highpassOut','eqHighOut','eqMidOut','loop','brake','cut','reverb']);
 function setFx(p){
   const target=$('effectsList');target.replaceChildren();fxViews=[];fxPlan=p;
   if(!p){const el=document.createElement('span');el.className='fx-empty';el.textContent='Effets calculés avec le plan';target.append(el);return}
@@ -720,6 +722,7 @@ function stemMeter(p,dt,va,vb,on){ // jauges en direct : volume réel de chaque 
   const v=p.vox,gA=stemGains(v,'A',dt),gB=stemGains(v,'B',dt),aOn=dt<=p.Lo;
   for(const k of STEM_ORDER){$('smA'+k).style.width=Math.round(100*clamp((aOn?gA[k]:0)*(dt<0?1:va),0,1))+'%';$('smB'+k).style.width=Math.round(100*clamp(dt<0?0:gB[k]*vb,0,1))+'%'}
   const on1=x=>x>0.5,a=gA,b=gB,act=dt>=0;
+  if(v.script==='drop'){$('smScene').textContent=dt<0?'Sortant seul':dt<v.sO?'Sortant complet, l\'entrant s\'annonce':dt<v.sB?'Les mélodies du sortant partent':dt<v.tCut?(v.keepVox===false?'Batterie du sortant + annonce de l\'entrant':'Batterie et voix du sortant + annonce de l\'entrant'):dt<v.Lo?'Cut':'Relance : entrant complet';return}
   $('smScene').textContent=!act&&!on1(a.vocals)?'Sortant en instrumental':!act?'Sortant seul':v.tP!=null&&dt>=v.tP&&dt<v.tC?'Percussions seules':dt<v.tC&&!on1(a.vocals)&&on1(b.vocals)?'Voix de l\'entrant sur l\'instrumental du sortant':dt<v.tC&&!on1(a.vocals)?'Sortant instrumental + entrant':dt<v.tC?'Les deux titres':!on1(b.vocals)?'L\'entrant prend la main':'Entrant complet';
 }
 let legendKey=null,stemLive='';
@@ -918,6 +921,6 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612191016').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612191122').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};

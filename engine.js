@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612191016';
+import {stemGains,zpf} from './dsp.js?v=2612191122';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -49,11 +49,12 @@ export const TECHNIQUES={
   'highpass-release':{label:'Sortie passe-haut',short:'Passe-haut',desc:'le sortant se vide de ses graves par un filtre passe-haut qui monte de 150 Hz à 1,7 kHz, ce qui évite tout conflit de basses avec l\'entrant.'},
   'crossfade':{label:'Fondu à puissance constante',short:'Fondu',desc:'fondu enchaîné simple aux faders (cos / sin) sans égalisation ni calage de tempo. Sur demande seulement : les basses des deux titres se superposent, ce que le plan signale.'},
   'reverb-out':{label:'Sortie par réverbération',short:'Réverbération',desc:'le sortant est coupé net en envoyant sa dernière mesure dans une réverbération de 2,8 s (basses filtrées pour ne pas gêner l\'entrant), l\'entrant démarre à son tempo.'},
+  'stem-drop':{label:'Dépouillement et relance',short:'Relance',desc:'le sortant se dépouille peu à peu : ses mélodies partent, puis sa basse ; seules sa batterie et sa voix continuent pendant que l\'entrant s\'annonce, filtré et de plus en plus présent. Gros cut d\'un ou deux temps, puis l\'entrant est relancé en entier sur un temps fort, de préférence au début d\'une section plus forte (refrain, couplet). Choisie quand l\'entrant a un vrai départ.'},
   'foreshadow':{label:'Foreshadowing',short:'Annonce',desc:'un court aperçu filtré de l\'entrant (une mesure, passe-haut à 2,5 kHz, niveau réduit) est glissé sur la fin du sortant, puis l\'entrant arrive pour de bon avec l\'échange de basses.'}
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612191016'){
+export function createEngine(url='engine-worker.js?v=2612191122'){
   const w=new Worker(url,{type:'module'}),pending=new Map();let n=0;
   w.onmessage=e=>{const p=pending.get(e.data.id);if(!p)return;pending.delete(e.data.id);e.data.ok?p.res(e.data):p.rej(new Error(e.data.error))};
   w.onerror=e=>{for(const p of pending.values())p.rej(new Error(e.message||'worker'));pending.clear()};
@@ -181,7 +182,8 @@ const SPEC={
   'filter-blend':{sync:true,minN:2},
   'highpass-release':{sync:true,minN:2},
   'crossfade':{sync:false,minN:1,maxN:8,tailBars:1},
-  'reverb-out':{sync:false,delayed:true,fixedN:[1,2],tailBars:2}
+  'reverb-out':{sync:false,delayed:true,fixedN:[1,2],tailBars:2},
+  'stem-drop':{sync:true,minN:4,maxN:8,prefSec:[14,30],drop:true}
 };
 export const BANDS_HZ=[250,2500];
 function autoTech(tech,cfg,c){
@@ -265,6 +267,25 @@ function autoTech(tech,cfg,c){
       out.push({target:'A.gain',points:[Pt(0,1),Pt(Lo-0.012,1),Pt(Lo,0)]},{target:'B.gain',points:[Pt(0,0),Pt(Lo-0.001,0),Pt(Lo+0.006,1)]},
         {target:'A.reverbSend',points:[Pt(0,0),Pt(r0,0),Pt(r0+0.02,0.9),Pt(Lo,0.9),Pt(Lo+0.03,0)]});
       fx.push({type:'reverb',start:f2(r0),end:f2(Math.min(c.T,Lo+2.8))},{type:'cut',start:f2(Lo-0.012),end:f2(Lo+0.05)});break}
+    case 'stem-drop':{
+      // Dépouillement et relance. Recouvrement de N mesures : mesure ~N/4 → les mélodies du sortant partent (fondu d'une mesure) ;
+      // mesure ~N/2 → sa basse est coupée sur le temps fort ; il ne garde que batterie et voix ; l'entrant s'annonce filtré, de plus en plus fort ;
+      // dernier temps (deux si le tempo est rapide) : silence, avec l'écho du sortant ; temps fort suivant : l'entrant entier.
+      const N=c.N,gB=beat>=0.55?1:2,tCut=Lo-gB*beat,cl=!!c.clash;
+      const sO=Math.max(0,Math.round(0.25*N))*bs,sOe=Math.min(sO+bs,tCut-2*beat),sB=Math.min(Math.max(sOe,Math.round(0.5*N)*bs),tCut-2*beat),t0r=cl?sO:0;
+      const hp0=cl?2500:1500,hp1=cl?900:350;
+      extra.bands=true;extra.bandsHz=BANDS_HZ;extra.echoBeats=0.75;extra.dynZone=[+(sO-0.3).toFixed(3),+(Lo+0.3).toFixed(3)];extra.refSwitch=+Lo.toFixed(4);
+      out.push({target:'A.gain',points:[Pt(0,1),Pt(tCut-0.012,1),Pt(tCut,0)]},
+        {target:'A.gLow',points:[Pt(0,1),Pt(sB-0.03,1),Pt(sB,0,'cos')]},{target:'A.gMid',points:[Pt(0,1),Pt(sO,1),Pt(sOe,0.55,'cos')]},{target:'A.gHigh',points:[Pt(0,1),Pt(Lo,1)]},
+        {target:'A.echoSend',points:[Pt(0,0),Pt(tCut-beat,0),Pt(tCut-beat+0.01,0.5),Pt(tCut,0.5),Pt(tCut+0.02,0)]},
+        {target:'B.gain',points:[Pt(0,0),Pt(t0r,0),Pt(sB,0.22,'sin'),Pt(tCut-0.012,0.5,'sin'),Pt(tCut,0),Pt(Lo-0.001,0),Pt(Lo+0.006,1)]},
+        {target:'B.hpfHz',points:[Pt(0,hp0,'exp'),Pt(t0r,hp0,'exp'),Pt(tCut,hp1,'exp'),Pt(Lo-0.002,hp1,'exp'),Pt(Lo+0.004,25,'exp')]},
+        {target:'B.gLow',points:[Pt(0,0),Pt(Lo-0.002,0),Pt(Lo+0.004,1)]},{target:'B.gMid',points:[Pt(0,1),Pt(Lo,1)]},{target:'B.gHigh',points:[Pt(0,1),Pt(Lo,1)]});
+      fx.push({type:'runIn',start:f2(t0r),end:f2(tCut)},{type:'stripOut',start:f2(sO),end:f2(sOe)},{type:'bassOut',start:f2(sB-0.03),end:f2(sB)},
+        {type:'keepPV',start:f2(sB),end:f2(tCut)},{type:'echo',start:f2(tCut-beat),end:f2(Math.min(c.T,Lo+2*beat))},{type:'dropCut',start:f2(tCut),end:f2(Lo)},{type:'drop',start:f2(Lo),end:f2(Lo+0.05)});
+      extra.vox={script:'drop',sO:+sO.toFixed(4),sOe:+sOe.toFixed(4),sB:+sB.toFixed(4),tCut:+tCut.toFixed(4),Lo:+Lo.toFixed(4),tC:+tCut.toFixed(4),Tm:+tCut.toFixed(4),r:0,
+        beat:+beat.toFixed(4),gapBeats:gB,keepVox:true,keepOther:0,bRun:cl?'drums':'other',clash:cl,duckDb:CONFIG.stemDuckDb};
+      break}
     case 'brake':{
       const bk=Math.min(2*beat,1.6);extra.bDelay=+Lo.toFixed(4);extra.brake={start:+(Lo-bk).toFixed(3),dur:+bk.toFixed(3)};
       out.push({target:'A.gain',points:[Pt(0,1),Pt(Lo-0.01,1),Pt(Lo,0)]},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(Lo-bk,20000,'exp'),Pt(Lo,350,'exp')]},{target:'B.gain',points:[Pt(0,0),Pt(Lo-0.001,0),Pt(Lo+0.006,1)]});
@@ -277,7 +298,7 @@ function autoTech(tech,cfg,c){
    Les effets démarrent au quart de cette section puis se prolongent sans saut dans le mélange : les courbes du mélange
    partent de la valeur atteinte (filtres : jamais moins appuyés ; bandes : gains multipliés). */
 function exitLead(tech,automation,effects,P,extra){
-  if(!(P>=2))return null;
+  if(!(P>=2)||tech==='stem-drop')return null; // dépouillement : le sortant se transforme pendant le recouvrement lui-même (mélodies, basse, puis cut)
   const fam=['percussion-bridge','highpass-release','filter-sweep'].includes(tech)?'hpf':['bass-down','loop','foreshadow','filter-blend'].includes(tech)?'lpf':extra.bands?'bands':null;
   if(!fam)return null;
   const t0=+(0.25*P).toFixed(3),Pr=+P.toFixed(3),curves=[],get=t=>automation.find(o=>o.target===t);
@@ -298,6 +319,38 @@ function exitLead(tech,automation,effects,P,extra){
 /* ---------------- Planificateur ---------------- */
 const PHR=x=>x%8===0?1:x%4===0?0.65:x%2===0?0.3:0.12;
 const phraseWord=x=>x%8===0?'début de phrase de 8 mesures':x%4===0?'début de phrase de 4 mesures':'début de mesure';
+/* Ce que l'analyse des deux titres dit de la paire, pour choisir la technique :
+   - drop : l'entrant a-t-il un vrai départ (début de section 4 à 16 mesures après son début, nettement plus fort que ce qui précède) ?
+   - calmB / calmA : intro de l'entrant ou fin du sortant plus calmes que le reste du titre (bonnes pour un long mélange) ;
+   - fadeA : le sortant finit en fondu (mieux vaut un filtre ou un écho qu'un dépouillement). */
+export function pairFeatures(a,b){
+  const iB=barInfo(b),lb=b.perBar?.barLUFS||[],la=a.perBar?.barLUFS||[],IB=b.loudness?.integratedLUFS??-14,IA=a.loudness?.integratedLUFS??-14;
+  const avg=x=>{const y=x.filter(v=>v!=null&&isFinite(v));return y.length?y.reduce((s,v)=>s+v,0)/y.length:null};
+  const f0=iB?Math.max(0,iB.db.findIndex(t=>t>=b.audible.start-0.1)):0;
+  let drop=0,dropBar=null,dropRise=0;
+  for(const q of (b.sections||[])){const r=q.startBar,k=r-f0;if(k<4||k>16||lb[r]==null)continue;const pre=avg(lb.slice(Math.max(f0,r-8),r));if(pre==null)continue;
+    const rise=lb[r]-pre,sc=clamp(rise/6)*(0.7+0.3*clamp((q.boundaryStrength||0)*2));if(sc>drop){drop=sc;dropBar=r;dropRise=rise}}
+  const mB=avg(lb.slice(f0,f0+8)),iA=barInfo(a);let eA=la.length;if(iA){const k=iA.db.findIndex(t=>t>=a.audible.end-0.1);if(k>0)eA=k}
+  const mA=avg(la.slice(Math.max(0,eA-8),eA));
+  return {drop:+drop.toFixed(3),dropBar,dropRise:+dropRise.toFixed(1),calmB:mB==null?0:+clamp((IB-mB)/6).toFixed(3),calmA:mA==null?0:+clamp((IA-mA)/6).toFixed(3),fadeA:!!a.fadeOut};
+}
+function suitability(t,F,H){
+  const clash=H.tier==='clash',harm=H.known?H.score-0.5:0;
+  switch(t){
+    case 'stem-drop':return 0.32+0.55*F.drop+(clash?0.35:0)-0.05*F.calmA; // la sortie choisie évite déjà une fin qui s'éteint (énergie du sortant dans le score) // tonalités éloignées : aucune mélodie superposée, et plus long qu'un passage rythmique
+    case 'blend-eq':case 'long-blend':return 0.42+0.25*F.calmB+0.1*F.calmA+0.3*harm-(clash?0.3:0);
+    case 'bass-down':return 0.44+0.15*F.calmB;
+    case 'clean-blend':return 0.40+0.2*harm+0.1*F.calmB;
+    case 'filter-sweep':return 0.42+0.12*(F.fadeA?1:0)+0.05*F.calmA;
+    case 'filter-blend':return 0.42+0.15*F.calmA;
+    case 'foreshadow':return 0.38+0.25*F.drop;
+    case 'loop':return 0.40+0.12*(1-F.calmA)-(F.fadeA?0.1:0);
+    case 'bass-swap':return 0.40;
+    case 'highpass-release':return 0.40+(clash?0.1:0);
+    case 'percussion-bridge':return 0.40+(clash?0.15:0);
+    default:return 0.35;
+  }
+}
 function techniqueOrder(a,b,tm,H,intensity,seed,opts){
   const far=tm.mode==='echo',note=[];
   let list;
@@ -305,11 +358,15 @@ function techniqueOrder(a,b,tm,H,intensity,seed,opts){
     if(far&&SPEC[opts.technique]?.sync){note.push('« '+TECHNIQUES[opts.technique].label+' » demande un calage de tempo : écart de '+(Math.abs(tm.gap)*100).toFixed(0)+' %, trop grand pour étirer. Technique remplacée par la sortie par écho.');list=['echo-out','cut']}
     else list=[opts.technique,far?'echo-out':'bass-down'];
   }else if(far)list=intensity==='discret'?['cut','reverb-out','echo-out']:intensity==='dj'?['echo-out','reverb-out','brake','cut']:['echo-out','reverb-out','cut'];
-  else if(H.tier==='clash')list=['percussion-bridge','filter-sweep','highpass-release','cut'];
   else{
-    const pool={discret:['bass-down','clean-blend','highpass-release','cut'],equilibre:['bass-down','clean-blend','filter-blend','blend-eq','highpass-release','filter-sweep','bass-swap','loop'],dj:['blend-eq','loop','foreshadow','filter-blend','filter-sweep','bass-swap','highpass-release','bass-down'],long:['long-blend','blend-eq','bass-down','foreshadow']}[intensity]||['bass-down'];
-    const k=Math.floor(seed*pool.length);list=[...pool.slice(k),...pool.slice(0,k)];
-    if(!list.includes('bass-down'))list.push('bass-down');
+    // ordre choisi selon l'analyse de la paire (départ de l'entrant, intro / fin calmes, fondu, tonalités), avec un peu de variété
+    const F=pairFeatures(a,b),pool=H.tier==='clash'?['stem-drop','percussion-bridge','filter-sweep','highpass-release','cut']:({discret:['bass-down','clean-blend','highpass-release','cut'],equilibre:['stem-drop','bass-down','clean-blend','filter-blend','blend-eq','highpass-release','filter-sweep','bass-swap','loop'],dj:['stem-drop','blend-eq','loop','foreshadow','filter-blend','filter-sweep','bass-swap','highpass-release','bass-down'],long:['stem-drop','long-blend','blend-eq','bass-down','foreshadow']}[intensity]||['bass-down']);
+    const sc=t=>suitability(t,F,H)+0.12*hash(seed+':'+t);
+    list=pool.slice().sort((x,y)=>sc(y)-sc(x));
+    if(!list.includes('bass-down')&&H.tier!=='clash')list.push('bass-down');
+    if(list[0]==='stem-drop'&&F.dropBar!=null)note.push('Choix selon l\'analyse : l\'entrant a un vrai départ (mesure '+F.dropBar+', '+(F.dropRise>0?'+':'')+F.dropRise.toFixed(1).replace('.',',')+' LU par rapport à ce qui précède), d\'où une relance après un cut.');
+    else if(['blend-eq','long-blend','bass-down'].includes(list[0])&&F.calmB>0.3)note.push('Choix selon l\'analyse : l\'intro de l\'entrant est calme, elle se prête à un long mélange.');
+    return {list:[...new Set(list)],note,features:F};
   }
   return {list:[...new Set(list)],note};
 }
@@ -362,7 +419,9 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const spec=SPEC[tech],sync=spec.sync,mode=sync?tm.mode:'echo';
     const hold=sync?cfg.holdBars:0,ramp=sync?cfg.rampBars+(Math.abs(tm.gap)>CONFIG.gap.direct?2:0):0;
     let Ns=spec.fixedN?spec.fixedN.slice():baseNs.filter(n=>n>=(spec.minN||1)&&n<=(spec.maxN||64));
-    if(H.tier==='clash'&&sync){const cap=Ns.filter(n=>n<=4);if(cap.length)Ns=cap}
+    if(spec.prefSec){const [p0,p1]=spec.prefSec,cen=(p0+p1)/2,d=n=>Math.max(0,p0-n*barA,n*barA-p1); // séparation dans le cloud : 40 s d'extrait au plus
+      Ns=CONFIG.barChoices.filter(n=>n>=(spec.minN||1)&&n<=(spec.maxN||64)&&n*barA<=34).sort((x,y)=>d(x)-d(y)||Math.abs(x*barA-cen)-Math.abs(y*barA-cen))}
+    if(H.tier==='clash'&&sync&&!spec.drop){const cap=Ns.filter(n=>n<=4);if(cap.length)Ns=cap}
     let cands=[];const byN=[];
     for(const N of Ns){
       cands=[];
@@ -391,13 +450,22 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const relA=(barLA[e]??a.loudness.integratedLUFS)-a.loudness.integratedLUFS,relB=(barLB[f]??b.loudness.integratedLUFS)-b.loudness.integratedLUFS;
           const lvl=1-clamp(Math.abs(relA-relB)/8);
           const jitter=0.004*hash(seed+':'+tech+':'+e+':'+f+':'+N);
-          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,score:0.5*sExit+0.3*sEntry+0.2*lvl+jitter,sExit,sEntry,lvl,inFade:!!inFade,rm,hold,ramp:rampN,mode,aRate:sh?{w:sh.w,rA,preBars:sh.preBars,preSrc,P:2*preSrc/(1+rA)}:null});
+          // relance : l'entrant repart en entier sur sa mesure f+N ; idéalement un début de section, nettement plus fort que ce qui précède
+          let sDrop=null,dropRise=0;
+          let aLive=1;
+          if(spec.drop){const r=f+N,pre=barLB.slice(f,r).filter(x=>x!=null);dropRise=barLB[r]!=null&&pre.length?barLB[r]-pre.reduce((s,x)=>s+x,0)/pre.length:0;
+            sDrop=0.55*(secB.has(r)?1:PHB(r))+0.45*clamp(dropRise/6);
+            // le sortant doit encore avoir de l'énergie à dépouiller : pas dans une fin qui s'éteint
+            const ov=barLA.slice(e,e+N).filter(x=>x!=null);aLive=ov.length?clamp(1-(a.loudness.integratedLUFS-ov.reduce((s,x)=>s+x,0)/ov.length)/8):1}
+          const score=spec.drop?0.3*sExit+0.12*sEntry+0.33*sDrop+0.17*aLive+0.08*lvl+jitter:0.5*sExit+0.3*sEntry+0.2*lvl+jitter;
+          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,score,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode,aRate:sh?{w:sh.w,rA,preBars:sh.preBars,preSrc,P:2*preSrc/(1+rA)}:null});
         }
       }
       if(cands.length){cands.sort((x,y)=>y.score-x.score);byN.push({N,cands});if(byN.length>=4)break}
     }
     // durée la plus proche de la cible, plus un repli plus court (moins de dérive à tenir) si le contrôle échoue
     if(!byN.length)return [];
+    if(spec.drop)byN.sort((x,y)=>y.cands[0].score-x.cands[0].score); // relance : la meilleure mesure de départ de l'entrant décide de la durée
     const first=byN[0],short=byN.slice(1).filter(x=>x.N<first.N).sort((x,y)=>y.N-x.N)[0];
     const sel=[...first.cands.slice(0,2)];
     for(const group of byN.slice(1,3))if(group.cands[0])sel.push(group.cands[0]);
@@ -406,7 +474,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   };
   const mk=(tech,c)=>{
     const spec=SPEC[tech],sync=spec.sync,beat=c.barSec/4,hb=c.hold*c.barSec,rb=c.ramp*c.barSec;
-    const {automation,effects,extra}=autoTech(tech,cfg,{...c,harm:H.known?H.score:undefined});
+    const {automation,effects,extra}=autoTech(tech,cfg,{...c,harm:H.known?H.score:undefined,clash:H.tier==='clash'});
     const fx=fxAmounts(a,b,c,{...tm,mode:sync?tm.mode:'echo'},H);applyFx(automation,fx,cfg.floorHz,tech);
     // Voix une à la fois : pendant le recouvrement, une seule des deux pistes garde ses médiums (250 Hz – 3,5 kHz, la zone des voix) au premier plan.
     // L'entrant arrive médiums baissés de 15 dB ; sur une barre de mesure vers 55 % du mélange, ses médiums montent pendant que ceux du sortant s'effacent.
@@ -414,7 +482,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     let midSwap=null;
     {const bD=extra.bDelay??(SPEC[tech]?.bDelay||0),Lo=c.Lo,bs=c.barSec;
      const k=sync?clamp(Math.round(0.55*c.N),1,Math.max(1,c.N-1)):null,Tm=sync?k*bs:0.55*Lo,r=Math.min((sync&&c.N>=4?2:1)*bs/4,Tm*0.5);
-     if(Lo>=3&&c.N>=2&&Tm>bD+r){
+     if(Lo>=3&&c.N>=2&&Tm>bD+r&&!spec.drop){
        const low=0.18,sw=(t,side)=>{const q=t<=Tm-r?0:t>=Tm?1:0.5-0.5*Math.cos(Math.PI*(t-(Tm-r))/r);return side==='B'?low+(1-low)*q:1-(1-low)*q};
        for(const side of ['A','B']){ // le passage des voix s'ajoute aux réglages de bandes que la technique avait déjà
          const tgt=side+'.gMid',o=automation.find(x=>x.target===tgt),base=o?sampleCurve(o.points,c.T,10):null,n=Math.ceil(c.T*10),pts=[];
@@ -427,7 +495,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
        midSwap={bar:sync?k:null,t:Tm};extra.vox={Tm:+Tm.toFixed(4),r:+r.toFixed(4),clash:H.tier==='clash'};
      }}
     if(sync&&c.mode!=='echo')effects.push({type:'tempoBack',start:+(c.Lo+hb).toFixed(2),end:+(c.Lo+hb+rb).toFixed(2)});
-    if(extra.vox){const bf=effects.find(e=>e.type==='bass'),bandFam=['clean-blend','bass-swap','long-blend','percussion-bridge','filter-blend','highpass-release'].includes(tech);
+    if(extra.vox&&!extra.vox.script){const bf=effects.find(e=>e.type==='bass'),bandFam=['clean-blend','bass-swap','long-blend','percussion-bridge','filter-blend','highpass-release'].includes(tech);
       const v=extra.vox,bsC=c.barSec,bt=bsC/4,P=c.aRate?c.aRate.P:0;
       v.tC=+(bf&&bandFam?(bf.start+bf.end)/2:bf&&tech==='filter-sweep'?bf.start:c.Lo).toFixed(4); // coupe de la rythmique du sortant : sur l'échange des basses (fin du fondu pour les techniques à fondu)
       v.beat=+bt.toFixed(4);v.duckDb=CONFIG.stemDuckDb; // égaliseur dynamique contre la voix résiduelle
@@ -455,6 +523,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       'highpass-release':'Sortie passe-haut : le sortant se vide de ses graves (passe-haut de 150 Hz à 1,7 kHz) avant l\'arrivée complète de l\'entrant.',
       'crossfade':'Fondu à puissance constante : les faders se croisent (cos / sin) sans égalisation ni calage de tempo ; les basses des deux titres se superposent pendant le fondu.',
       'reverb-out':'Sortie par réverbération : le sortant est coupé net sur le premier temps de la mesure '+(c.e+c.N)+' après avoir envoyé ses deux derniers temps dans une réverbération de 2,8 s ; l\'entrant démarre à son tempo.',
+      'stem-drop':'Dépouillement et relance : à partir de la mesure '+(c.e+Math.round(0.25*c.N))+' les mélodies du sortant s\'effacent, puis sa basse est coupée'+(H.tier==='clash'?'':' ; il ne garde que sa batterie et sa voix')+' pendant que l\'entrant s\'annonce filtré (passe-haut), de plus en plus fort. Gros cut sur '+((extra.vox&&extra.vox.gapBeats)===2?'les deux derniers temps':'le dernier temps')+' (écho du sortant), puis l\'entrant repart en entier sur sa mesure '+(c.f+c.N)+(secB.has(c.f+c.N)?', début d\'une section':'')+(c.dropRise>=1?', '+c.dropRise.toFixed(1).replace('.',',')+' LU plus fort que son approche':'')+'.',
       'foreshadow':'Foreshadowing : un aperçu filtré de l\'entrant (une mesure, passe-haut à 2,5 kHz, niveau réduit) est glissé sur la fin du sortant, avant son arrivée pour de bon.'
     };
     ex.push(why[tech]);
@@ -464,6 +533,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     if(tech==='filter-sweep')ex.push('Une seule basse à la fois : le passe-haut retire les graves du sortant à partir de '+(bfx?bfx.start.toFixed(1):'')+' s du clip, avant que l\'entrant ne devienne audible ; l\'entrant prend alors la basse sur un temps.');
     else if(['clean-blend','bass-swap','long-blend','percussion-bridge','filter-blend','highpass-release'].includes(tech))ex.push('Une seule basse à la fois : les graves s\'échangent en '+(bfx?(bfx.end-bfx.start).toFixed(2):'')+' s, à '+(bfx?bfx.start.toFixed(1):'')+' s du clip, sur un temps fort.');
     else if(tech==='crossfade')ex.push('Fondu simple : les basses des deux titres se superposent pendant le fondu (aucun échange de basses). À réserver aux demandes explicites.');
+    else if(tech==='stem-drop')ex.push('Une seule basse à la fois : la basse du sortant part au milieu du recouvrement, celle de l\'entrant revient seulement à la relance, après le cut.');
     else if(tech==='reverb-out')ex.push('Une seule basse à la fois : la queue de réverbération est filtrée sous 250 Hz, seule la basse de l\'entrant reste.');
     else if(tech!=='cut'&&tech!=='brake')ex.push('Une seule basse à la fois : échange des graves sur le premier temps de la mesure '+(c.e+c.N)+', le sortant est coupé sur le dernier quart de temps.');
     else ex.push('Une seule basse à la fois : la basse du sortant s\'arrête exactement quand celle de l\'entrant démarre.');
@@ -486,7 +556,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       aRate:c.aRate?{w:+c.aRate.w.toFixed(2),rA:+c.aRate.rA.toFixed(5),preBars:c.aRate.preBars,preSrc:+c.aRate.preSrc.toFixed(4),tempo:+(tm.tA*c.aRate.rA).toFixed(2)}:null,entry:{bar:c.f,time:+iB.db[c.f].toFixed(3)},overlapBars:c.N,Lo:+c.Lo.toFixed(3),barSec:+c.barSec.toFixed(4),beatSec:+beat.toFixed(4),
       holdBars:c.hold,rampBars:sync&&c.mode!=='echo'?c.ramp:0,T:+c.T.toFixed(3),inputSpan:+c.span.toFixed(3),rate:{points:c.rm,overlap:tm.rate},
       align:sync&&c.mode!=='echo',bDelay:0,...extra,loop:extra.loop||null,lead:lead?{P:lead.P,curves:lead.curves}:null,
-      automation,effects,fx:{out:+fx.out.v.toFixed(2),in:+fx.in.v.toFixed(2)},gains:{A:normGain(a),B:normGain(b)},scores:{total:+c.score.toFixed(3),exit:+c.sExit.toFixed(3),entry:+c.sEntry.toFixed(3),level:+c.lvl.toFixed(3)},
+      automation,effects,fx:{out:+fx.out.v.toFixed(2),in:+fx.in.v.toFixed(2)},gains:{A:normGain(a),B:normGain(b)},scores:{total:+c.score.toFixed(3),exit:+c.sExit.toFixed(3),entry:+c.sEntry.toFixed(3),level:+c.lvl.toFixed(3),...(c.sDrop!=null?{drop:+c.sDrop.toFixed(3),dropRise:+c.dropRise.toFixed(1)}:{})},
       explanation:ex,names:{a:a.id,b:b.id}};
   };
   const plans=[];
@@ -548,6 +618,19 @@ export function phraseVox(vx,stA,stB,offA,wA,wB,sr,T){
   if(bestB&&bestB.k&&(scB0==null||bestB.sc<scB0-0.15)){out.tVb=+bestB.t.toFixed(4);out.phraseB=bestB.k}
   return out;
 }
+/* Dépouillement : ce que le sortant garde et la piste d'appel de l'entrant, choisis d'après les pistes séparées.
+   - si le sortant n'a presque pas de voix dans sa partie « batterie + voix », une moitié de ses mélodies reste (sinon il ne resterait que la batterie) ;
+   - l'entrant s'annonce par ses mélodies (tonalités compatibles) ou sa batterie (tonalités éloignées, ou intro sans mélodies). */
+export function dropVox(vx,stA,stB,offA,sr){
+  const ms=(st,k,off,a,b)=>{const L=st[k].L,R=st[k].R,i0=Math.max(0,Math.round(off+a*sr)),i1=Math.min(L.length,Math.round(off+b*sr));if(i1-i0<sr*0.2)return 0;let s=0,c=0;for(let i=i0;i<i1;i+=4){s+=L[i]*L[i]+R[i]*R[i];c++}return s/c};
+  const share=(st,k,off,a,b)=>{let t=0;for(const q of ['vocals','other','drums','bass'])t+=ms(st,q,off,a,b);return t>0?ms(st,k,off,a,b)/t:0};
+  const out={...vx},aV=share(stA,'vocals',offA,vx.sB,vx.tCut);
+  if(aV<0.05){out.keepVox=false;out.keepOther=0.5}
+  const t0=vx.clash?vx.sO:0,bO=share(stB,'other',0,t0,vx.tCut),bD=share(stB,'drums',0,t0,vx.tCut);
+  out.bRun=vx.clash?(bD>=0.05?'drums':'other'):(bO>=0.12||bO>=bD?'other':'drums');
+  out.adapt={aVoxShare:+aV.toFixed(3),bOtherShare:+bO.toFixed(3),bDrumsShare:+bD.toFixed(3)};
+  return out;
+}
 async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
   const sr=ctx.sampleRate,T=plan.T,n=Math.ceil(T*sr),hz=200,cv=side=>{const o={};for(const k of ['gain','hpfHz','lpfHz','gLow','gMid','gHigh','gMidBase']){const pts=autoOf(plan,side+'.'+k);if(pts)o[k]=sampleCurve(pts,T,hz)}return o};
   const a0=Math.round(plan.exit.time*sr),pre=Math.round(((plan.loop?plan.loop.len:0)+0.06)*sr),s0=Math.max(0,a0-pre),s1=Math.min(A.buffer.length,a0+Math.ceil((plan.Lo+0.15)*sr));
@@ -572,7 +655,7 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
     stemsA=await sepWin(aL,aR,wA);stemsB=await sepWin(bL,bR,wB);
     // Coupe de voix calée sur les phrases : la voix du sortant s'efface sur un silence de sa piste voix (fin de phrase),
     // celle de l'entrant monte dans un silence, juste avant le début d'une phrase. Candidats sur les temps autour du moment prévu.
-    if(vx&&wA&&wB)vox=phraseVox(vx,stemsA,stemsB,offA,wA,wB,sr,T);
+    if(vx&&wA&&wB)vox=vx.script==='drop'?dropVox(vx,stemsA,stemsB,offA,sr):phraseVox(vx,stemsA,stemsB,offA,wA,wB,sr,T);
     // aperçu des 4 pistes pour l'affichage dans les ondes A et B (calculé avant l'envoi au module de rendu)
     const bins=240,peaksOf=(st,w)=>Object.fromEntries(['vocals','other','drums','bass'].map(k=>{const L=st[k].L,R=st[k].R,len=L.length,o=new Array(bins);
       for(let b=0;b<bins;b++){const c=(b+0.5)*len/bins;if(!w||c<w[0]||c>=w[1]){o[b]=-1;continue} // hors du passage séparé : le titre joue tel quel
@@ -705,6 +788,8 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   // Référence de volume. Mix superposé : passage « naturel » entre les deux titres tels qu'ils sonnent réellement (A natif → B étiré, sans filtres),
   // pondéré sur le recouvrement. Une intro calme de B ou l'arrivée de son beat ne sont donc pas des fautes ; un trou (les deux titres baissés en même temps)
   // ou une bosse (les deux à plein niveau) en restent. Sorties décalées (cut, écho, frein, réverbération) : rampe linéaire entre début et fin, comme avant.
+  // zone de creux voulus (dépouillement puis cut) : seule une bosse (deux titres trop forts ensemble) y est une faute, la correction n'y fait que baisser
+  const dz=plan.dynZone?[plan.dynZone[0]-W*hop,plan.dynZone[1]+W*hop]:null,inZ=i=>!!dz&&i*hop>=dz[0]&&i*hop<=dz[1];
   let refArr=null,stemBreakLU=0;
   if(!(plan.bDelay>0)){
     const n=outLen,aL=new Float32Array(n),aR=new Float32Array(n),bL=new Float32Array(n),bR=new Float32Array(n);
@@ -724,13 +809,18 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
         a+=e*g2/4;b+=e}
       if(b>0)return a/b;const g=stemGains(plan.vox,side,i*hop+0.2);return g.vocals*g.vocals}; // hors du passage séparé : les 4 pistes ont le même volume
     const mixPlan=new Array(m);
-    for(let i=0;i<m;i++){const w=clamp(i*hop/Math.max(0.1,plan.Lo)),ea=isFinite(la[i])?10**(la[i]/10):0,eb=isFinite(lb[i])?10**(lb[i]/10):0;mix[i]=10*Math.log10((1-w)*ea+w*eb+1e-12);
-      mixPlan[i]=en?10*Math.log10((1-w)*ea*(i*hop<=plan.Lo+0.05?keep('A',i):1)+w*eb*keep('B',i)+1e-12):mix[i]}
+    // dépouillement : référence = volumes prévus par le plan (sortant entier jusqu'au cut, annonce de l'entrant à son niveau, silence, relance),
+    // et non un fondu linéaire ; dans la zone des creux voulus, seule une bosse au-dessus de ce plan est une faute
+    const gAc=plan.refSwitch!=null?sampleCurve(autoOf(plan,'A.gain'),T,10):null,gBc=plan.refSwitch!=null?sampleCurve(autoOf(plan,'B.gain'),T,10):null,at=(c,i)=>c[Math.min(i,c.length-1)];
+    for(let i=0;i<m;i++){const w=clamp(i*hop/Math.max(0.1,plan.Lo)),wa=gAc?at(gAc,i)**2:1-w,wb=gBc?at(gBc,i)**2:w,ea=isFinite(la[i])?10**(la[i]/10):0,eb=isFinite(lb[i])?10**(lb[i]/10):0;mix[i]=10*Math.log10(wa*ea+wb*eb+1e-12);
+      mixPlan[i]=en?10*Math.log10(wa*ea*(i*hop<=plan.Lo+0.05?keep('A',i):1)+wb*eb*keep('B',i)+1e-12):mix[i]}
     refArr=smoothDb(mixPlan,W);
-    if(en){const full=smoothDb(mix,W);stemBreakLU=Math.max(0,...full.map((v,i)=>v-refArr[i]).slice(W,full.length-W-1))}
+    if(en){const full=smoothDb(mix,W);stemBreakLU=Math.max(0,...full.map((v,i)=>inZ(i)?0:v-refArr[i]).slice(W,full.length-W-1))}
   }
   const ref=i=>refArr?refArr[Math.min(i,refArr.length-1)]:Lstart+(Lend-Lstart)*clamp((i*hop)/span,0,1);
-  const devOf=s=>s.map((v,i)=>v-ref(i)),range=a=>a.slice(W,nn-W-1);
+  // dans la zone des creux voulus : bosse au-dessus du plan, et seulement si le passage n'est pas déjà très en dessous du niveau du mélange
+  const loudTop=Math.max(Lstart,Lend)-12;
+  const devOf=s=>s.map((v,i)=>{const d=v-ref(i);return inZ(i)?Math.max(0,v-Math.max(ref(i),loudTop)):d}),range=a=>a.slice(W,nn-W-1);
   let dev=devOf(sm),maxDev=Math.max(...range(dev).map(Math.abs)),maxDevAfter=maxDev,devCurve=null;
   if(maxDev>CONFIG.loudnessComp.thresholdLU){
     const nC=Math.ceil(T*50)+1,curve=new Float32Array(nC);
@@ -790,7 +880,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
    for(let c=0;c<2;c++){const y=mixBuf.getChannelData(c),x=B.buffer.getChannelData(Math.min(c,B.buffer.numberOfChannels-1));
      for(let j=0;j<X;j++){const i=N-X+j,k=r-X+j;if(i<0||k<0)continue;const w=0.5-0.5*Math.cos(Math.PI*(j+1)/X);y[i]=y[i]*(1-w)+x[k]*gB*w}}}
   const vx=plan.vox,f2=x=>+x.toFixed(2);
-  const effects=decks.stems&&vx?[...(plan.effects||[]).filter(e=>e.type!=='midSwap'),
+  const effects=decks.stems&&vx&&vx.script==='drop'?plan.effects:decks.stems&&vx?[...(plan.effects||[]).filter(e=>e.type!=='midSwap'),
     {type:'voxOut',start:f2((vx.tVa??vx.Tm)-(vx.beat||0.5)),end:f2(vx.tVa??vx.Tm)},
     ...(vx.tP!=null?[{type:'percBreak',start:f2(vx.tP),end:f2(vx.tC)}]:vx.clash?[{type:'melCut',start:f2(vx.Tm),end:f2(vx.Tm+0.03)}]:[{type:'melX',start:f2(vx.Tm-vx.r),end:f2(vx.Tm+vx.r)}]),
     {type:'stemCut',start:f2(vx.tC),end:f2(vx.tC+0.02)},
@@ -801,6 +891,12 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
    - un échec de calage ou de tempo tient au point de mix (même étirement pour toutes les techniques) : les autres plans au même point sont sautés ;
    - au-delà du budget de calcul, seuls les plans sans étirement (écho, cut…) sont encore essayés ;
    - si rien ne passe, aucune transition n'est jouée (l'appelant enchaîne sans mélange). */
+function stemNote(P){
+  const v=P.vox,f=x=>(x/1000).toFixed(1).replace('.',','),head='Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+f(P.stemsMs)+' s ; ';
+  if(v&&v.script==='drop')return head+'dépouillement par pistes : les mélodies du sortant partent, puis sa basse ; '+(v.keepVox===false?'il garde sa batterie et la moitié de ses mélodies (presque pas de voix à cet endroit)':'il ne garde que sa batterie et sa voix')+
+    ' ; l\'entrant s\'annonce par '+(v.bRun==='drums'?'sa batterie seule':'ses mélodies seules')+' (filtrées), sans voix ni basse ; cut, puis ses 4 pistes repartent ensemble sur le temps fort. Voix résiduelle de l\'entrant atténuée par un égaliseur dynamique.';
+  return head+'transition par pistes : le sortant passe en instrumental (sa voix part avant l\'arrivée de l\'entrant) ; la batterie de l\'entrant arrive en avance, sans le grave du kick ; '+(v&&v.tP!=null?'puis percussions seules pendant '+((v.tC-v.tP)/P.barSec>0.99?'une mesure':'deux temps')+' (mélodies et basses coupées, tonalités éloignées) ; batterie et basse du sortant coupées net, l\'entrant prend la main avec sa voix':'la voix de l\'entrant arrive au milieu, sur l\'instrumental du sortant, les mélodies se croisent ; batterie et basse du sortant coupées net sur l\'échange')+' ; filtres et sortie travaillée conservés.'+(v&&(v.phraseA||v.phraseB)?' Voix coupée en fin de phrase et voix de l\'entrant lancée en début de phrase (repérées sur la piste voix).':'')+' Voix résiduelle atténuée par un égaliseur dynamique (médiums baissés là où la voix a été retirée).';
+}
 async function buildStems(ctx,engine,A,B,p,opts){
   let r2=await buildTransition(ctx,engine,A,B,p,opts);
   const loudOnly=x=>x.plan.stemsUsed&&!x.plan.verifier.passed&&x.plan.verifier.violations.every(m=>/^(Pause des pistes|Variation de volume)/.test(m));
@@ -827,14 +923,14 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
         r.upgrade=async()=>{
           const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
           if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:base.plan.attempts,attemptLog:log,buildTotalMs:base.plan.buildTotalMs});
-            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; transition par pistes : le sortant passe en instrumental (sa voix part avant l\'arrivée de l\'entrant) ; la batterie de l\'entrant arrive en avance, sans le grave du kick ; '+(r2.plan.vox&&r2.plan.vox.tP!=null?'puis percussions seules pendant '+((r2.plan.vox.tC-r2.plan.vox.tP)/r2.plan.barSec>0.99?'une mesure':'deux temps')+' (mélodies et basses coupées, tonalités éloignées) ; batterie et basse du sortant coupées net, l\'entrant prend la main avec sa voix':'la voix de l\'entrant arrive au milieu, sur l\'instrumental du sortant, les mélodies se croisent ; batterie et basse du sortant coupées net sur l\'échange')+' ; filtres et sortie travaillée conservés.'+(r2.plan.vox&&(r2.plan.vox.phraseA||r2.plan.vox.phraseB)?' Voix coupée en fin de phrase et voix de l\'entrant lancée en début de phrase (repérées sur la piste voix).':'')+' Voix résiduelle atténuée par un égaliseur dynamique (médiums baissés là où la voix a été retirée).'];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
+            r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
           base.plan.explanation=[...(base.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
           return null};
         return r}
       if(opts.separate){
         try{const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
           if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0)});
-            r2.plan.explanation=[...(r2.plan.explanation||[]),'Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+(r2.plan.stemsMs/1000).toFixed(1).replace('.',',')+' s ; transition par pistes : le sortant passe en instrumental (sa voix part avant l\'arrivée de l\'entrant) ; la batterie de l\'entrant arrive en avance, sans le grave du kick ; '+(r2.plan.vox&&r2.plan.vox.tP!=null?'puis percussions seules pendant '+((r2.plan.vox.tC-r2.plan.vox.tP)/r2.plan.barSec>0.99?'une mesure':'deux temps')+' (mélodies et basses coupées, tonalités éloignées) ; batterie et basse du sortant coupées net, l\'entrant prend la main avec sa voix':'la voix de l\'entrant arrive au milieu, sur l\'instrumental du sortant, les mélodies se croisent ; batterie et basse du sortant coupées net sur l\'échange')+' ; filtres et sortie travaillée conservés.'+(r2.plan.vox&&(r2.plan.vox.phraseA||r2.plan.vox.phraseB)?' Voix coupée en fin de phrase et voix de l\'entrant lancée en début de phrase (repérées sur la piste voix).':'')+' Voix résiduelle atténuée par un égaliseur dynamique (médiums baissés là où la voix a été retirée).'];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
+            r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
           r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
         }catch(e){r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
       }

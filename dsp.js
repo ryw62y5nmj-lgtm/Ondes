@@ -134,6 +134,14 @@ export function deckARaw(seg,off,sr,n,p){
    tVb : la voix de l'entrant arrive (fondu d'un temps) ; sans pause, les mélodies se croisent autour de Tm. */
 export function stemGains(v,side,t){
   const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),up=(t,a,b)=>1-dn(t,a,b),A=side==='A',bt=v.beat||0.5,cut=0.015,xc=0.03;
+  if(v.script==='drop'){
+    // Dépouillement et relance : le sortant perd ses mélodies (fondu d'une mesure) puis sa basse (sur un temps fort) et ne garde que
+    // sa batterie et sa voix jusqu'au cut ; l'entrant ne fait entendre qu'une piste d'appel (mélodies, ou batterie si les tonalités
+    // s'opposent), filtrée par la technique ; silence pendant le cut ; puis les 4 pistes de l'entrant d'un coup sur le temps fort.
+    const k=dn(t,v.tCut,v.tCut+cut),rel=up(t,v.Lo,v.Lo+cut);
+    if(A){const m=dn(t,v.sO,v.sOe),ko=v.keepOther||0;return {vocals:(v.keepVox===false?m:1)*k,other:(ko+(1-ko)*m)*k,drums:k,bass:dn(t,v.sB,v.sB+xc)*k}}
+    const rs=v.bRun||'other';return {vocals:rel,other:rs==='other'?Math.max(k,rel):rel,drums:rs==='drums'?Math.max(k,rel):rel,bass:rel};
+  }
   const tVa=v.tVa??v.Tm,tVb=v.tVb??v.Tm,tC=v.tC,br=v.tP!=null;
   const cl=v.clash&&!br; // tonalités éloignées sans pause : mélodies échangées net sur Tm, jamais superposées
   if(A)return {vocals:dn(t,tVa-bt,tVa),other:br?dn(t,v.tP-xc,v.tP):cl?dn(t,v.Tm-xc,v.Tm):dn(t,v.Tm-v.r,v.Tm+v.r),drums:dn(t,tC,tC+cut),bass:br?dn(t,v.tP-xc,v.tP):dn(t,tC,tC+cut)};
