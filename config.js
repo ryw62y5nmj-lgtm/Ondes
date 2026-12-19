@@ -11,5 +11,7 @@ export const SITE = {
   priceLabel: '9,99 € par mois',
   trialDays: 3,
   // Serveur de séparation IA dans le cloud (Modal, branche « cloud » du dépôt). Expérimental, compte administrateur seulement.
-  cloudStemsUrl: 'https://jk593--ondes-stems.us-east.modal.run'
+  cloudStemsUrl: 'https://jk593--ondes-stems.us-east.modal.run',
+  // Séparation des pistes pour les clients (essai ou abonnement), invisible dans l'interface. false : coupée pour tous les clients.
+  aiForClients: true
 };

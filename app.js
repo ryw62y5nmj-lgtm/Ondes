@@ -1,9 +1,9 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612191122';
-import {stemGains} from './dsp.js?v=2612191122';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191122';
+import {SITE} from './config.js?v=2612191156';
+import {stemGains} from './dsp.js?v=2612191156';
+import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612191156';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-4',DB_NAME='onde-v9';
@@ -38,7 +38,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191122'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612191156'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -204,14 +204,17 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191122'));
-const stemsEnabled=()=>!!(ACC.access&&ACC.access.is_admin&&ls('stemsExp')==='1');
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612191156'));
+// Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
+// montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
+const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
+const stemsEnabled=()=>!!(ACC.access&&((ACC.access.is_admin&&ls('stemsExp')==='1')||(clientAI()&&cloudUrl())));
 // Séparation dans le cloud (serveur Ondes sur Modal) : adresse dans config.js, remplaçable pour les essais (réglage « cloudUrl »)
 const cloudUrl=()=>String(ls('cloudUrl')||SITE.cloudStemsUrl||'').trim();
-const cloudOn=()=>ls('stemsCloud')!=='0'&&!!cloudUrl(); // le cloud par défaut ; le calcul sur le téléphone seulement si l'option est décochée
+const cloudOn=()=>clientAI()?!!cloudUrl():ls('stemsCloud')!=='0'&&!!cloudUrl(); // le cloud par défaut ; le calcul sur le téléphone seulement si l'option est décochée
 let cloudMB=0;
 const QUAL_NAME={pro:'pro',haute:'haute',rapide:'rapide'};
-const cloudQual=()=>{const q=ls('stemsQuality');return QUAL_NAME[q]?q:'pro'};
+const cloudQual=()=>{if(clientAI())return 'haute';const q=ls('stemsQuality');return QUAL_NAME[q]?q:'pro'};
 // chaque étape est aussi notée : si l'app ou la page se ferme, on sait à quelle étape au relancement
 const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t;stemLive=/^Séparation IA \d\/2|^Préparation du modèle|^Téléchargement/.test(t)?'Pistes IA : '+t.replace(/^Séparation IA /,'séparation '):'';if(ls('stemsBusy')==='1')ls('stemsLast',new Date().toLocaleTimeString('fr-FR')+' · '+t)};
 const STEM_BUDGET_MS=window.Capacitor?.isNativePlatform?.()?150000:90000;  // dans l'application, le calcul natif ne bloque pas la page
@@ -456,7 +459,7 @@ async function upgradeWithStems(base,gen){
   const sc=P.sched;
   if(!sc||sc.kind!=='mix'||!ctx||sc.tStart<ctx.currentTime+2){base.plan.explanation=[...(base.plan.explanation||[]),'Séparation IA prête trop tard pour cette transition : transition normale jouée.'];prepLog('→ séparation IA prête trop tard');renderAll();return}
   S.mix.res=r2;
-  if(scheduleMix()){status('Prochain mix prêt · avec séparation IA');prepLog('→ version avec séparation IA programmée')}else S.mix.res=base;
+  if(scheduleMix()){status('Prochain mix prêt'+(isAdminView()?' · avec séparation IA':''));prepLog('→ version avec séparation IA programmée')}else S.mix.res=base;
   renderAll();
 }
 function scheduleMix(){
@@ -728,12 +731,12 @@ function stemMeter(p,dt,va,vb,on){ // jauges en direct : volume réel de chaque 
 let legendKey=null,stemLive='';
 function stemLegend(pl){
   const el=$('stemLegend');if(!el)return;
-  const note=pl?(pl.explanation||[]).find(x=>/^Séparation IA/.test(x)):null,key=(pl&&pl.stemView?'v':'')+'|'+(note||'')+'|'+stemLive+'|'+stemsEnabled();
+  const adm=isAdminView(),note=pl?(pl.explanation||[]).find(x=>/^Séparation IA/.test(x)):null,key=(pl&&pl.stemView?'v':'')+'|'+(note||'')+'|'+stemLive+'|'+stemsEnabled()+'|'+adm;
   if(key===legendKey)return;legendKey=key;el.replaceChildren();
   if(pl&&pl.stemView&&pl.vox){
     for(const k of STEM_ORDER){const s=document.createElement('span');s.className='stem-key';s.style.setProperty('--c',STEM_COL[k]);s.textContent=STEM_NAME[k];el.append(s)}
-    const t=document.createElement('span');t.className='stem-note';t.textContent='pistes IA appliquées · trait blanc = volume';el.append(t);return}
-  if(!stemsEnabled()){if(pl){const t=document.createElement('span');t.className='stem-note';t.textContent='Trait blanc = volume de chaque titre dans le mélange';el.append(t)}return}
+    const t=document.createElement('span');t.className='stem-note';t.textContent=adm?'pistes IA appliquées · trait blanc = volume':'trait blanc = volume';el.append(t);return}
+  if(!stemsEnabled()||!adm){if(pl){const t=document.createElement('span');t.className='stem-note';t.textContent='Trait blanc = volume de chaque titre dans le mélange';el.append(t)}return}
   const t=document.createElement('span');t.className='stem-note';
   t.textContent=stemLive?stemLive:note?note.replace(/^Séparation IA (\(expérimental\) )?:?\s*/,'Pistes IA : '):pl?'Pistes IA : en attente de la séparation':'';el.append(t);
 }
@@ -868,7 +871,7 @@ function frame(){
   const ovA=pl&&m.i===S.cur?waveOverlay(pl,'A'):null,ovB=pl&&nxt&&m.j===S.nextIdx?waveOverlay(pl,'B'):null;
   drawWave($('wave'),a,pos,'#76ddf8',pl&&m.i===S.cur?pl.exit.time:null,pl&&m.i===S.cur?pl.exit.time+pl.T:null,ovA);
   if(nxt)drawWave($('waveB'),nxt,inside?bPos:null,'#ad95fd',pl?pl.entry.time:null,pl?pl.entry.time+pl.inputSpan:null,ovB);else{const c=$('waveB');c.getContext('2d').clearRect(0,0,c.width,c.height)}
-  stemLegend(pl);stemMeter(inside?sc.plan:null,dt,va,vb,inside&&!paused);
+  stemLegend(pl);stemMeter(inside?sc.plan:null,dt,va,vb,inside&&!paused&&isAdminView()); // jauges : administrateur seulement
   const now=performance.now();if(now-lastDeck>400){lastDeck=now;deckInfo()}
 }
 
@@ -921,6 +924,6 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612191122').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612191156').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
