@@ -43,8 +43,8 @@ function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=261
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
-async function cacheGet(k){try{const d=await idb();return await new Promise(res=>{const q=d.transaction('a').objectStore('a').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)})}catch{return null}}
-async function cachePut(k,v){try{const d=await idb();d.transaction('a','readwrite').objectStore('a').put(v,k)}catch{}}
+async function cacheGet(k){let d;try{d=await idb();return await new Promise((res,rej)=>{const q=d.transaction('a').objectStore('a').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>rej(q.error)})}catch{return null}finally{d?.close()}}
+async function cachePut(k,v){let d;try{d=await idb();await new Promise((res,rej)=>{const tx=d.transaction('a','readwrite');tx.oncomplete=()=>res();tx.onabort=()=>rej(tx.error);tx.onerror=()=>rej(tx.error);tx.objectStore('a').put(v,k)})}catch{}finally{d?.close()}}
 async function sha256(buf){const h=await crypto.subtle.digest('SHA-256',buf);return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('')}
 
 /* ---------- Bibliothèque ---------- */
@@ -152,7 +152,8 @@ function chooseNext(){
 const pairKey=(i,j)=>S.tracks[i].id+'>'+S.tracks[j].id;
 const intensitySetting=()=>'auto'; // un seul style (DJ) ; Ondes choisit seul la durée et le dosage des effets
 const autoMemo=new Map();
-function autoFor(i,j){const A=S.tracks[i]?.analysis,B=S.tracks[j]?.analysis;if(!A||!B)return {intensity:'equilibre',reason:''};const k=pairKey(i,j);if(!autoMemo.has(k))autoMemo.set(k,autoIntensity(A,B));return autoMemo.get(k)}
+function boundedSet(map,key,value,max=256){map.delete(key);map.set(key,value);while(map.size>max)map.delete(map.keys().next().value)}
+function autoFor(i,j){const A=S.tracks[i]?.analysis,B=S.tracks[j]?.analysis;if(!A||!B)return {intensity:'equilibre',reason:''};const k=pairKey(i,j);if(!autoMemo.has(k))boundedSet(autoMemo,k,autoIntensity(A,B));return autoMemo.get(k)}
 // intensité effective de la paire : « Automatique » est résolue ici, par paire, à partir du tempo, de l'harmonie et de la structure des deux titres
 const intensityFor=()=>'dj',lengthFor=(i,j)=>autoFor(i,j).intensity;
 const autoReasonFor=(i,j)=>autoFor(i,j).reason;
@@ -617,7 +618,7 @@ const previewMemo=new Map();
 function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calculé : mêmes règles que le rendu
   const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode()].join('|');
   let pl=previewMemo.get(k);
-  if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,stemsLikely:stemsEnabled(),technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j))})}catch(e){pl={ok:false,reason:String(e.message||e)}}previewMemo.set(k,pl)}
+  if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,stemsLikely:stemsEnabled(),technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j))})}catch(e){pl={ok:false,reason:String(e.message||e)}}boundedSet(previewMemo,k,pl,64)}
   if(!pl.ok||!pl.plans?.length){resetPlanView('Original',pl.reason||'Pas de mélange possible pour cette paire');setCycle('Sans mix');return}
   const p=pl.plans[0],tm=p.tempo;
   resetPlanView(techLabel(p.technique)+' (prévu)',frText(p.explanation[0]));
