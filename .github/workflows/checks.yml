@@ -15,4 +15,5 @@ jobs:
           node-version: '22'
       - run: |
           for f in *.js; do node --input-type=module --check < "$f" || exit 1; done
-          node --test tests/*.test.mjs
+          node --test tests/*.mjs
+
