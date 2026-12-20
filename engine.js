@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612201030';
+import {stemGains,zpf} from './dsp.js?v=2612201155';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -56,7 +56,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612201030'){
+export function createEngine(url='engine-worker.js?v=2612201155'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -453,16 +453,18 @@ function suitability(t,F,H){
     default:return 0.35;
   }
 }
+// Un simple échange de bandes ou un passe-haut statique sur la voix n'est pas un balayage DJ.
+const FILTERED_TECHNIQUES=new Set(['bass-down','filter-sweep','filter-blend','highpass-release','percussion-bridge','loop','foreshadow','echo-out','brake','stem-drop']);
 function techniqueOrder(a,b,tm,H,intensity,seed,opts){
   const far=tm.mode==='echo',note=[];
   let list;
   if(opts.technique){
     if(far&&SPEC[opts.technique]?.sync){note.push('« '+TECHNIQUES[opts.technique].label+' » demande un calage de tempo : écart de '+(Math.abs(tm.gap)*100).toFixed(0)+' %, trop grand pour étirer. Technique remplacée par la sortie par écho.');list=['echo-out','cut']}
     else list=[opts.technique,far?'echo-out':'bass-down'];
-  }else if(far)list=intensity==='discret'?['cut','reverb-out','echo-out']:intensity==='dj'?['echo-out','reverb-out','brake','cut']:['echo-out','reverb-out','cut'];
+  }else if(far)list=intensity==='discret'?['echo-out','cut','reverb-out']:intensity==='dj'?['echo-out','reverb-out','brake','cut']:['echo-out','reverb-out','cut'];
   else{
     // ordre choisi selon l'analyse de la paire (départ de l'entrant, intro / fin calmes, fondu, tonalités), avec un peu de variété
-    const F=pairFeatures(a,b),pool=H.tier==='clash'?['stem-drop',...(opts.stemsLikely?['vocal-over']:[]),'percussion-bridge','filter-sweep','highpass-release','cut']:({discret:['bass-down','clean-blend','highpass-release','cut'],equilibre:['vocal-over','stem-drop','bass-down','clean-blend','filter-blend','blend-eq','highpass-release','filter-sweep','bass-swap','loop'],dj:['vocal-over','stem-drop','blend-eq','loop','foreshadow','filter-blend','filter-sweep','bass-swap','highpass-release','bass-down'],long:['vocal-over','stem-drop','long-blend','blend-eq','bass-down','foreshadow']}[intensity]||['bass-down']);
+    const F=pairFeatures(a,b),pool=H.tier==='clash'?['stem-drop',...(opts.stemsLikely?['vocal-over']:[]),'percussion-bridge','filter-sweep','highpass-release','cut']:({discret:['bass-down','filter-sweep','clean-blend','highpass-release','cut'],equilibre:['vocal-over','stem-drop','bass-down','clean-blend','filter-blend','blend-eq','highpass-release','filter-sweep','bass-swap','loop'],dj:['vocal-over','stem-drop','blend-eq','loop','foreshadow','filter-blend','filter-sweep','bass-swap','highpass-release','bass-down'],long:['vocal-over','stem-drop','long-blend','blend-eq','bass-down','foreshadow','filter-blend','highpass-release']}[intensity]||['bass-down']);
     // pistes séparées attendues : le dépouillement et relance passe en tête (c'est là qu'il est le plus réussi), sauf juste après une relance,
     // pour garder de la variété (environ une transition sur deux quand le tempo le permet)
     // pistes séparées attendues : relance et voix en avance passent en tête (c'est là qu'elles sont le plus réussies), en alternance :
@@ -471,8 +473,6 @@ function techniqueOrder(a,b,tm,H,intensity,seed,opts){
     const sc=t=>suitability(t,F,H)+0.12*hash(seed+':'+t)+boost(t);
     list=pool.slice().sort((x,y)=>sc(y)-sc(x));
     if(!list.includes('bass-down')&&H.tier!=='clash')list.push('bass-down');
-    if(list[0]==='stem-drop'&&F.dropBar!=null)note.push('Choix selon l\'analyse : l\'entrant a un vrai départ (mesure '+F.dropBar+', '+(F.dropRise>0?'+':'')+F.dropRise.toFixed(1).replace('.',',')+' LU par rapport à ce qui précède), d\'où une relance après un cut.');
-    else if(['blend-eq','long-blend','bass-down'].includes(list[0])&&F.calmB>0.3)note.push('Choix selon l\'analyse : l\'intro de l\'entrant est calme, elle se prête à un long mélange.');
     return {list:[...new Set(list)],note,features:F};
   }
   return {list:[...new Set(list)],note};
@@ -502,10 +502,19 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const repeated=!forced&&recent.length>=2&&recent[recent.length-1]===recent[recent.length-2]?recent[recent.length-1]:null;
   const list=ordered.list.filter(t=>t!==repeated);
   if(!list.length)list.push(...ordered.list);
+  // Ne pas perdre le seul repli filtré quand la paire n'admet pas d'autre technique à filtre (ex. tempos éloignés).
+  if(!forced&&!list.some(t=>FILTERED_TECHNIQUES.has(t))&&ordered.list.some(t=>FILTERED_TECHNIQUES.has(t)))
+    list.unshift(...ordered.list.filter(t=>FILTERED_TECHNIQUES.has(t)&&!list.includes(t)));
   // apprentissage local (avis et mesures sur cet appareil) : ne fait que réordonner les techniques déjà admises pour cette paire
   if(!forced&&opts.learnBias){
     const lb=t=>opts.learnBias[t]||0,pos=list.filter(t=>lb(t)>=1).sort((x,y)=>lb(y)-lb(x)),neg=list.filter(t=>lb(t)<=-1).sort((x,y)=>lb(y)-lb(x)),mid=list.filter(t=>lb(t)>-1&&lb(t)<1);
     list.splice(0,list.length,...pos,...mid,...neg);
+  }
+  // Préférence automatique : garder l'ordre musical/appris dans chaque famille, mais essayer les balayages
+  // avant les mixes épurés. Ceux-ci restent disponibles si les filtres ne passent pas le vérificateur.
+  if(!forced){
+    const filtered=list.filter(t=>FILTERED_TECHNIQUES.has(t)),other=list.filter(t=>!FILTERED_TECHNIQUES.has(t));
+    list.splice(0,list.length,...filtered,...other);
   }
   const note=ordered.note;
   const fFirst=Math.max(0,iB.db.findIndex(t=>t>=b.audible.start-0.1));
@@ -666,6 +675,9 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     {const lab=v=>v<0.8?'légers':v>1.1?'marqués':'moyens';
      ex.push('Effets dosés pour cette paire : en sortie '+lab(fx.out.v)+(fx.out.why.length?' ('+fx.out.why.join(', ')+')':'')+' ; en entrée '+lab(fx.in.v)+(fx.in.why.length?' ('+fx.in.why.join(', ')+')':'')+'.')}
     if(midSwap)ex.push('Voix une à la fois : les médiums de l\'entrant (zone des voix) restent 15 dB plus bas jusqu\'à '+(midSwap.bar?'la mesure '+midSwap.bar:midSwap.t.toFixed(1).replace('.',',')+' s')+' du mélange, puis passent au premier plan pendant que ceux du sortant s\'effacent ; les basses basculent ensuite à la fin du mélange.');
+    const F=ordered.features;
+    if(F&&tech==='stem-drop'&&F.dropBar!=null)ex.push('Choix selon l\'analyse : l\'entrant a un vrai départ (mesure '+F.dropBar+', '+(F.dropRise>0?'+':'')+F.dropRise.toFixed(1).replace('.',',')+' LU par rapport à ce qui précède), d\'où une relance après un cut.');
+    else if(F&&['blend-eq','long-blend','bass-down'].includes(tech)&&F.calmB>0.3)ex.push('Choix selon l\'analyse : l\'intro de l\'entrant est calme, elle se prête à un long mélange.');
     for(const n of note)ex.push(n);
     if(!forced&&opts.learnBias){const v=opts.learnBias[tech]||0;
       if(v>=1)ex.push('Apprentissage : technique mise en avant par les avis et les mesures dans ce contexte, les tiens et ceux du modèle commun (score '+v.toFixed(1).replace('.',',')+').');
@@ -690,8 +702,14 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     }
   }
   // dernier recours : si tous les candidats calés échouent à la vérification, une sortie sans étirement (écho puis cut) reste jouable
-  if(plans.length&&!plans.every(p=>!p.align)){
-    for(const t of ['echo-out','cut']){if(plans.some(p=>p.technique===t))continue;const g=gen(t)[0];if(g){g.fallback=true;g.explanation.unshift('Repli : les mix calés n\'ont pas passé la vérification de calage sur ce titre ; transition sans étirement à la place.');plans.push(g)}}
+  const noAlignedPoint=!plans.some(p=>p.align);
+  // Même si un cut tient encore, tenter un écho filtré dans ce temps restant si aucun mix calé n'est possible.
+  if(!noAlignedPoint||!plans.length||(!forced&&!plans.some(p=>FILTERED_TECHNIQUES.has(p.technique)))){
+    for(const t of ['echo-out','cut']){if(plans.some(p=>p.technique===t))continue;const g=gen(t)[0];if(g){
+      g.fallback=!noAlignedPoint;
+      g.explanation.unshift(noAlignedPoint?'Repli : aucun point de mix calé disponible dans le temps restant ; transition sans étirement.':'Repli : les mix calés n\'ont pas passé la vérification de calage sur ce titre ; transition sans étirement à la place.');
+      if(noAlignedPoint&&t==='echo-out'&&!forced)plans.unshift(g);else plans.push(g)
+    }}
   }
   if(!plans.length)return {ok:false,code:'AUCUN_POINT',reason:'Aucun point de transition valide pour cette paire avec ces réglages.'};
   return {ok:true,plans:plans.slice(0,14)};
