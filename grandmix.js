@@ -10,7 +10,7 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {incomingSourceAt} from './mix-clock.js?v=2612202630';
+import {incomingSourceAt} from './mix-clock.js?v=2612202640';
 import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201806';
 import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201806';
 
@@ -352,10 +352,10 @@ export const gmOps={
     const a0=clamp(Math.round((m.useA-m.clipT0)*sr),iA,iB),a1=clamp(Math.round((m.useB-m.clipT0)*sr),iA,iB);
     const oA={L:m.oL.subarray(a0-m.oOff,a1-m.oOff),R:m.oR.subarray(a0-m.oOff,a1-m.oOff)},b=measureAlign(oA.L,oA.R,L.subarray(a0-iA,a1-iA),R.subarray(a0-iA,a1-iA),sr,0,a1-a0);
     let adv=0,after=b.ms;
-    if(b.ok&&Math.abs(b.ms)<=40){adv=Math.round(b.ms*sr/1000);if(adv){const L2=new Float32Array(len),R2=new Float32Array(len);for(let i=0;i<len;i++){const k=i+adv;if(k>=0&&k<len){L2[i]=L[k];R2[i]=R[k]}}L=L2;R=R2;
+    if(!m.preserveClock&&b.ok&&Math.abs(b.ms)<=40){adv=Math.round(b.ms*sr/1000);if(adv){const L2=new Float32Array(len),R2=new Float32Array(len);for(let i=0;i<len;i++){const k=i+adv;if(k>=0&&k<len){L2[i]=L[k];R2[i]=R[k]}}L=L2;R=R2;
       after=measureAlign(oA.L,oA.R,L.subarray(a0-iA,a1-iA),R.subarray(a0-iA,a1-iA),sr,0,a1-a0).ms}}
     const ci=clamp(Math.round((mapAt(m.map,m.useA).d-m.segT0)*sr),0,m.L.length),cj=clamp(Math.round((mapAt(m.map,m.useB).d-m.segT0)*sr),ci,m.L.length);
-    return {L,R,i0:iA,clicksIn:cj-ci>sr?+clickRate(m.L,m.R,sr,ci,cj).toFixed(2):0,align:{ok:b.ok,r:+b.r.toFixed(3),beforeMs:+b.ms.toFixed(1),afterMs:+after.toFixed(1)},transfer:[L.buffer,R.buffer]};
+    return {L,R,i0:iA,clicksIn:cj-ci>sr?+clickRate(m.L,m.R,sr,ci,cj).toFixed(2):0,align:{ok:b.ok,r:+b.r.toFixed(3),beforeMs:+b.ms.toFixed(1),afterMs:+after.toFixed(1),clockPreserved:!!m.preserveClock},transfer:[L.buffer,R.buffer]};
   },
   /* un morceau du passage : pistes du titre en cours et des donneurs, volumes de gmGains, niveaux égalisés piste par piste */
   gmRender(m){
@@ -448,7 +448,20 @@ export function incomingMelodyAnchor(master,incoming,W,plan){
   if(t<(incoming.audible?.start||0)||beatAt(beats,end)>(incoming.audible?.end??incoming.durationSec))return null;
   return {j,t,q,rate};
 }
+// Un raccord refusé n'interdit pas un GrandMix autonome avant le clip AutoMix.
+// Une seule nouvelle tentative, bornée par le temps réellement restant.
 export async function buildGrandMix(o){
+  const first=await buildGrandMixAttempt(o);
+  if(first.ok||!o.handoff||!o.incomingPlan||first.late||o.cancelled?.())return {...first,joined:!!(first.ok&&o.handoff)};
+  const limit=o.incomingPlan.clipStart??o.incomingPlan.exit?.time;
+  const position=typeof o.position==='function'?o.position():o.earliest;
+  if(!Number.isFinite(limit)||!Number.isFinite(position)||limit<=position+4)return {...first,joined:false};
+  const earliest=Math.max(o.earliest,position+2);
+  o.log?.('GrandMix : raccord refusé, recherche d’un passage autonome avant AutoMix');
+  const retry=await buildGrandMixAttempt({...o,earliest,limit:Math.min(o.limit,limit),handoff:0,incomingPlan:null,incomingKey:null});
+  return {...retry,joined:false,fallbackReason:first.why||null,why:retry.ok?retry.why:[first.why,retry.why].filter(Boolean).join(' ; repli : ')};
+}
+async function buildGrandMixAttempt(o){
   const {engine,A,separate}=o,log=o.log||(()=>{});
   const now=()=>(typeof performance!=='undefined'?performance.now():Date.now()),T0=now(),sr=A.buffer.sampleRate,aa=A.analysis,rnd=rng(o.seed||1),info={sep:0,sepMs:0};
   const next=o.handoff&&o.incomingPlan?(o.cands||[]).find(c=>c.key===o.incomingKey):null;
@@ -466,9 +479,8 @@ export async function buildGrandMix(o){
   try{stop();
   // 1) titres au tempo compatible
   let C=(o.cands||[]).filter(c=>c.key!==A.key&&eligibleGrandMixDonor(c,o.incomingKey)&&gridOk(c.analysis)).map(c=>({...c,tf:tempoFit(aa,c.analysis)})).filter(c=>c.tf&&Math.abs(c.tf.gap)<=GM.maxGap);
-  // Réutiliser la batterie du titre courant si aucun donneur n'est disponible.
-  if(!C.length&&!o.handoff)C=[{key:A.key+'-rythme',name:A.name,analysis:aa,buffer:A.buffer,
-    tf:{k:1,gap:0},load:async()=>A.buffer}];
+  // Ne pas substituer un passage arbitraire du morceau courant à un vrai donneur.
+  if(!C.length&&!o.handoff)return {ok:false,why:'aucun donneur compatible dans la bibliothèque'};
   C.sort((x,y)=>(Math.abs(x.tf.gap)-(x.isNext?0.03:0))-(Math.abs(y.tf.gap)-(y.isNext?0.03:0)));C=C.slice(0,GM.maxCand);
   // 2) harmonie mesurée mesure par mesure (chroma), pour chaque début possible et chaque transposition
   const chromaOf=t=>precomputeGrandMixChroma(t,engine,o.chroma,{cancelled:()=>{stop();return false},loadChroma:o.loadChroma,saveChroma:o.saveChroma});
@@ -553,8 +565,8 @@ export async function buildGrandMix(o){
     const L=buf.getChannelData(0).slice(s0,s1),R=buf.getChannelData(Math.min(1,buf.numberOfChannels-1)).slice(s0,s1);c.release&&c.release();
     // pour le calage, seule la partie du titre en cours où ce donneur joue est envoyée (mémoire du téléphone)
     const u0=clamp(Math.round((c.useA-clipT0)*sr),0,n),u1=clamp(Math.round((c.useB-clipT0)*sr),u0,n),xa=oL.slice(u0,u1),xb=oR.slice(u0,u1);
-    const r=await engine.call({op:'gmStretch',sr,L,R,segT0:s0/buf.sampleRate,map:mapP,tA,tB,useA:c.useA,useB:c.useB,clipT0,n,shift:c.shift,oL:xa,oR:xb,oOff:u0},[L.buffer,R.buffer,xa.buffer,xb.buffer]);stop();
-    DS.push({L:r.L,R:r.R,i0:r.i0,align:r.align,roles:ROLES.filter(rr=>stages.some(s=>s.src[rr]===i))});gm.donors[i].align=r.align;gm.donors[i].clicksIn=r.clicksIn;
+    const r=await engine.call({op:'gmStretch',sr,L,R,segT0:s0/buf.sampleRate,map:mapP,tA,tB,useA:c.useA,useB:c.useB,clipT0,n,shift:c.shift,preserveClock:c===incoming,oL:xa,oR:xb,oOff:u0},[L.buffer,R.buffer,xa.buffer,xb.buffer]);stop();
+    DS.push({L:r.L,R:r.R,i0:r.i0,align:r.align,roles:ROLES.filter(rr=>stages.some(s=>s.src[rr]===i))});gm.donors[i].align=r.align;gm.donors[i].clicksIn=r.clicksIn;gm.donors[i].roles=DS[i].roles;
     const activeBeats=mapP.filter(p=>p[0]>=c.useA&&p[0]<=c.useB);
     if(activeBeats.length>=2){
       const first=activeBeats[0],last=activeBeats[activeBeats.length-1],beatsN=activeBeats.length-1;
@@ -594,13 +606,21 @@ export async function buildGrandMix(o){
   if(M.holeSec>=GM.holeSec)bad.push('creux de niveau de '+(-M.holeDb)+' dB pendant '+M.holeSec+' s');
   const clkRef=Math.max(M.clicksOrig,...gm.donors.map(d=>d.clicksIn||0));M.clicksRef=clkRef;
   if(M.clicks-clkRef>GM.maxClickAdd)bad.push('craquements ('+M.clicks+'/s contre '+clkRef+'/s dans les titres d\'origine)');
-  for(const d of gm.donors)if(!d.align?.ok)bad.push('calage non mesurable : '+d.name.slice(0,20));
-  else if(Math.abs(d.align.afterMs)>GM.maxAlignMs)bad.push('calage de '+d.name.slice(0,20)+' à '+d.align.afterMs+' ms');
+  for(const d of gm.donors){
+    // L'annonce mélodique est déjà liée à l'horloge exacte du futur clip ;
+    // ne pas la décaler sur les attaques du titre A, ni exiger une batterie
+    // corrélée alors qu'elle n'est pas utilisée. Un donneur rythmique conserve
+    // le contrôle strict des attaques effectivement jouées.
+    if(d.align?.clockPreserved&&d.roles?.every(r=>r==='other'))continue;
+    if(!d.align?.ok)bad.push('calage non mesurable : '+d.name.slice(0,20));
+    else if(Math.abs(d.align.afterMs)>GM.maxAlignMs)bad.push('calage de '+d.name.slice(0,20)+' à '+d.align.afterMs+' ms');
+  }
   return {ok:!bad.length,why:bad.join(' ; '),gm,L:f.L,R:f.R,a0,n,clipT0,metrics:M,diag:f.diag};
   }catch(e){if(e?.code==='GM_LATE')return {ok:false,late:true,why:e.message,metrics:timing(true)};throw e}
 }
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function rolesTxt(stages,i){const r=[];if(stages.some(s=>s.src.other===i))r.push('mélodies');if(stages.some(s=>s.src.drums===i))r.push('batterie');if(stages.some(s=>s.src.bass===i))r.push('basse');return r.join(' + ')}
+
 
 
 
