@@ -1,11 +1,12 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
+import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition} from './mix-clock.js?v=2612202640';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612202630';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612202630';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612202640';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612202640';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-6',DB_NAME='onde-v9';
@@ -34,7 +35,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612202630');
+  const worker=createEngine('engine-worker.js?v=2612202640');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -72,7 +73,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612202630'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612202640'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -463,7 +464,7 @@ const mixAllowed=(i,j)=>mixEnabled()&&!S.tracks[i]?.noMix&&!S.tracks[j]?.noMix;
 function curPos(){
   if(!ctx||!P.srcA)return S.cur>=0?(P.startPos||0):0;
   const d=S.tracks[S.cur]?.buffer?.duration||S.tracks[S.cur]?.duration||1e9;
-  return clamp(P.startPos+Math.max(0,ctx.currentTime-P.startedAt),0,d);
+  return audioClockPosition(P.startPos,P.startedAt,ctx.currentTime,d);
 }
 function killSched(){
   const sc=P.sched;if(!sc)return;
@@ -670,57 +671,64 @@ async function prepareGrandMix(why,signal,worker){
   const keyOf=gmTrackKey;
   const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:t.analysis,isNext:k===S.nextIdx,
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
+  const common={engine:worker,A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,separate:gmSepFor(gen,signal,quality),
+    estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
+  const standalone=()=>buildGrandMix({...common,incomingKey:null,incomingPlan:null,earliest:curPos()+2,
+    limit:join?(sc.plan.clipStart??sc.plan.exit.time):limit,handoff:0});
   let res;
-  try{res=await buildGrandMix({engine:worker,A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,incomingKey:join&&S.tracks[sc.j]?keyOf(S.tracks[sc.j]):null,incomingPlan:join?sc.plan:null,separate:gmSepFor(gen,signal,quality),
-    earliest:at+2,estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,limit,handoff,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled})}
-  catch(e){if(cancelled())return;console.warn(e);GMS.note='Pas de GrandMix sur ce titre : '+String(e&&e.message||e).slice(0,160);prepLog('GrandMix · '+GMS.note);renderGm(true);return}
+  try{
+    res=await buildGrandMix({...common,incomingKey:join&&S.tracks[sc.j]?keyOf(S.tracks[sc.j]):null,
+      incomingPlan:join?sc.plan:null,earliest:at+2,limit,handoff});
+  }catch(e){if(cancelled())return;console.warn(e);if(join){try{res=await standalone()}catch{res={ok:false,why:'préparation interrompue'}}}else{GMS.note='Pas de GrandMix sur ce titre : '+String(e.message||e).slice(0,160);renderGm(true);return}}
   if(cancelled())return;
-  if(res.metrics){GMS.lastMs=res.metrics.ms;gmRecordTiming(quality,res.metrics.durationSec??res.gm?.T,res.metrics.ms,res.metrics.partial)}
-  diagnostic('gm-result',{ok:!!res.ok,ms:Math.round(performance.now()-start),duration:Math.round(res.metrics?.durationSec??res.gm?.T??0),reason:res.ok?null:String(res.why||'').slice(0,100)});
-  if(!res.ok){GMS.note='Pas de GrandMix sur ce titre : '+res.why;prepLog('GrandMix · non retenu : '+res.why);renderGm(true);return}
   const bsr=tr.buffer.sampleRate;
-  const tG0=grid(P.startedAt+(res.a0/bsr-P.startPos));
-  let tG1=tG0+res.n/bsr;
-  // Rendre la transition avec le vrai signal GrandMix sur A, préambule compris.
-  // Le clip déjà vérifié reste en place si ce rendu échoue ou arrive trop tard.
-  if(join){
-    const p=sc.plan,trackB=S.tracks[sc.j],old=S.mix?.res;
-    const skip=res.a0/bsr;
-    if(!trackB?.buffer||!old||P.sched!==sc||res.gm.w1<handoff-0.01||tG0>=sc.tStart-0.3){
-      GMS.note='GrandMix non retenu : raccord continu indisponible';renderGm(true);return
+  let joinedMode=!!(join&&res.joined),installed=false;
+  // Le raccord validé reste intact tant que le nouveau rendu n'est pas prêt.
+  if(res.ok&&joinedMode){
+    const p=sc.plan,trackB=S.tracks[sc.j],old=S.mix?.res,skip=res.a0/bsr;
+    const t0=grid(P.startedAt+(skip-P.startPos));
+    if(trackB?.buffer&&old&&P.sched===sc&&res.gm.w1>=handoff-0.01&&t0<sc.tStart-0.3&&t0>=ctx.currentTime+1){
+      try{
+        const length=Math.min(tr.buffer.length-res.a0,Math.ceil((handoff-skip+p.T*1.6+4)*bsr));
+        const a=ctx.createBuffer(2,length,bsr);
+        for(let ch=0;ch<2;ch++){
+          const target=a.getChannelData(ch);
+          target.set(tr.buffer.getChannelData(Math.min(ch,tr.buffer.numberOfChannels-1)).subarray(res.a0,res.a0+length));
+          target.set((ch?res.R:res.L).subarray(0,length));
+        }
+        const local={...p,exit:{...p.exit,time:p.exit.time-skip},clipStart:p.clipStart==null?null:p.clipStart-skip};
+        const rendered=await buildTransition(ctx,worker,{analysis:tr.analysis,buffer:a},{analysis:trackB.analysis,buffer:trackB.buffer},local,
+          {requireMeasuredAlign:true,check:()=>{if(cancelled()||P.sched!==sc)throw Error('Raccord remplacé')}});
+        if(cancelled()||P.sched!==sc||S.mix?.res!==old)return;
+        if(rendered.plan.verifier.passed&&t0>=ctx.currentTime+1){
+          Object.assign(rendered.plan,{exit:p.exit,clipStart:p.clipStart,grandMixJoined:true});
+          S.mix.res=rendered;
+          if(scheduleMix()){installed=true;old.upgrade=null}else S.mix.res=old;
+        }
+      }catch(e){if(cancelled()||P.sched!==sc)return;console.warn('Raccord GrandMix',e)}
     }
-    const length=Math.min(tr.buffer.length-res.a0,Math.ceil((handoff-skip+p.T*1.6+4)*bsr));
-    const a=ctx.createBuffer(2,length,bsr);
-    for(let ch=0;ch<2;ch++){
-      const target=a.getChannelData(ch);
-      target.set(tr.buffer.getChannelData(Math.min(ch,tr.buffer.numberOfChannels-1)).subarray(res.a0,res.a0+length));
-      target.set((ch?res.R:res.L).subarray(0,length));
-    }
-    const local={...p,exit:{...p.exit,time:p.exit.time-skip},clipStart:p.clipStart==null?null:p.clipStart-skip};
-    let joined;
-    try{
-      joined=await buildTransition(ctx,worker,{analysis:tr.analysis,buffer:a},{analysis:trackB.analysis,buffer:trackB.buffer},local,
-        {requireMeasuredAlign:true,check:()=>{if(cancelled()||P.sched!==sc)throw Error('Raccord remplacé')}});
-    }catch(e){if(!cancelled()){GMS.note='Transition conservée sans GrandMix';renderGm(true)}return}
-    if(cancelled()||P.sched!==sc||S.mix?.res!==old)return;
-    if(!joined.plan.verifier.passed||tG0<ctx.currentTime+1){
-      GMS.note='Transition conservée : raccord GrandMix non validé';renderGm(true);return
-    }
-    Object.assign(joined.plan,{exit:p.exit,clipStart:p.clipStart,grandMixJoined:true});
-    S.mix.res=joined;
-    if(!scheduleMix()){S.mix.res=old;GMS.note='Raccord trop tardif';renderGm(true);return}
-    tG1=P.sched.tStart;
-    old.upgrade=null;
   }
-  if(tG0<ctx.currentTime+0.5){GMS.note='GrandMix prêt trop tard pour ce titre';prepLog('GrandMix · prêt trop tard ('+Math.round(res.metrics.ms/1000)+' s de préparation)');renderGm(true);return}
+  if(join&&!installed&&joinedMode){
+    if(cancelled()||P.sched!==sc)return;
+    // Un passage autonome se termine avant le début du préambule AutoMix.
+    if(!res.ok||joinedMode){
+      prepLog('GrandMix · essai avant le raccord');
+      try{res=await standalone()}catch(e){if(cancelled())return;console.warn(e);res={ok:false,why:'préparation interrompue'}}
+      if(cancelled()||P.sched!==sc)return;
+    }
+  }
+  if(!res.ok){GMS.note='Transition conservée sans GrandMix : '+(res.why||'passage indisponible');renderGm(true);return}
+  const tG0=grid(P.startedAt+(res.a0/bsr-P.startPos));
+  let tG1=installed?P.sched.tStart:tG0+res.n/bsr;
+  if(tG0<ctx.currentTime+0.5){GMS.note='GrandMix prêt trop tard pour ce titre';renderGm(true);return}
   const boundary=P.sched?.kind==='mix'?P.sched.tStart:P.sched?.tSwap;
-  if(Number.isFinite(boundary)&&tG1>boundary+0.05){GMS.note='GrandMix écarté : raccord trop proche de la transition';prepLog('GrandMix · raccord non compatible');renderGm(true);return}
+  if(Number.isFinite(boundary)&&tG1>boundary+0.05){GMS.note='Transition conservée : passage trop proche du raccord';renderGm(true);return}
   const buf=ctx.createBuffer(2,res.n,bsr);buf.copyToChannel(res.L,0);buf.copyToChannel(res.R,1);
   const src=ctx.createBufferSource(),g=ctx.createGain(),base=P.baseGain??1,gate=P.gateA;src.buffer=buf;src.connect(g);g.connect(masterIn);
-  g.gain.setValueAtTime(0,ctx.currentTime);g.gain.setValueAtTime(0,tG0+0.01);g.gain.linearRampToValueAtTime(base,tG0+0.016);if(!join){g.gain.setValueAtTime(base,tG1-0.11);g.gain.linearRampToValueAtTime(0,tG1-0.104)}
+  g.gain.setValueAtTime(0,ctx.currentTime);g.gain.setValueAtTime(0,tG0+0.01);g.gain.linearRampToValueAtTime(base,tG0+0.016);if(!installed){g.gain.setValueAtTime(base,tG1-0.11);g.gain.linearRampToValueAtTime(0,tG1-0.104)}
   gate.gain.cancelScheduledValues(ctx.currentTime);gate.gain.setValueAtTime(1,ctx.currentTime);
-  gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.016);if(join)gate.gain.setValueAtTime(1,tG1);else{gate.gain.setValueAtTime(0,tG1-0.11);gate.gain.linearRampToValueAtTime(1,tG1-0.104)}
-  src.start(tG0);src.stop(join?tG1:tG1+0.02);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{};if(GMS.sched?.src===src){GMS.sched=null;renderGm(true)}};
+  gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.016);if(installed)gate.gain.setValueAtTime(1,tG1);else{gate.gain.setValueAtTime(0,tG1-0.11);gate.gain.linearRampToValueAtTime(1,tG1-0.104)}
+  src.start(tG0);src.stop(installed?tG1:tG1+0.02);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{};if(GMS.sched?.src===src){GMS.sched=null;renderGm(true)}};
   GMS.sched={tG0,tG1,src,g,gate,gm:res.gm,clipT0:res.clipT0,idx:i,metrics:res.metrics};GMS.note='';
   const M=res.metrics;prepLog('GrandMix · programmé à '+time(res.gm.w0)+' : '+res.gm.nb+' mesures · '+M.sepCalls+' séparations · '+Math.round(M.ms/1000)+' s de préparation · niveau '+M.medianDevDb+' dB (bosse max '+M.bumpDb+') · limiteur '+M.limitDb+' dB');
   renderGm(true);
@@ -996,7 +1004,7 @@ function waveOverlay(plan,side){
   const T=plan.T,hz=50,rA=plan.aRate?plan.aRate.rA:1,gp=autoOf(plan,side+'.gain'),gain=gp?sampleCurve(gp,T,hz):null,vol=viewCurve(plan,side,T,hz),sv=plan.stemView&&plan.stemView[side],vox=plan.vox;
   let toClip,from,to;
   if(side==='A'){const P=plan.preSec||0,cs=plan.clipStart??plan.exit.time;from=cs;to=plan.exit.time+plan.Lo*rA;
-    toClip=tau=>plan.aRate&&tau<plan.exit.time?(tau-cs)*2/(1+rA)-P:(tau-plan.exit.time)/rA}
+    toClip=tau=>plan.aRate&&tau<plan.exit.time?leadElapsedAtSource(P,rA,tau-cs)-P:(tau-plan.exit.time)/rA}
   else{const tb=[];for(let k=0;k<=Math.ceil(T*hz);k++){const t=k/hz;tb.push([t,plan.entry.time+integrate(plan.rate.points,t)])}
     from=plan.entry.time;to=tb[tb.length-1][1];
     toClip=tau=>{let lo=0,hi=tb.length-1;if(tau<=tb[0][1])return 0;if(tau>=tb[hi][1])return T;while(hi-lo>1){const m=(lo+hi)>>1;if(tb[m][1]<tau)lo=m;else hi=m}const a=tb[lo],b=tb[hi];return a[0]+(b[0]-a[0])*(tau-a[1])/Math.max(1e-9,b[1]-a[1])}}
@@ -1175,7 +1183,19 @@ function frame(){
   const a=S.tracks[S.cur],sc=P.sched,inside=inMixSafe();
   const lock=inside||S.loading;if(lock!==lastLock){lastLock=lock;buttons();for(const el of document.querySelectorAll('.track-option'))el.disabled=lock}
   $('mixEnabled').disabled=lock;$('repeatPlaylist').disabled=lock;
-  if(!a){for(const id of ['wave','waveB']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
+  const summary=$('mixSummary');
+  if(summary){
+    const auto=mixEnabled()?(inside?'en cours':P.sched?.kind==='mix'?'prêt':S.loading?'préparation':'activé'):'désactivé';
+    const grand=!gmAllowed()?'indisponible sur ce compte':!gmOn()?'désactivé':gmInside()?'en cours':GMS.sched?'programmé':GMS.note?'en attente ou indisponible':'activé';
+    const note=String(GMS.note||'');
+    const reason=/trop tard|temps|court|insuffisant/i.test(note)?' · temps de préparation insuffisant':
+      /grille|calage|tempo/i.test(note)?' · rythme incertain':
+      /sépar|serveur|cloud/i.test(note)?' · séparation indisponible':
+      /donneur|titre compatible/i.test(note)?' · aucun passage compatible':'';
+    const label='AutoMix · '+auto+'  |  GrandMix · '+grand+(!GMS.sched&&gmOn()?reason:'');
+    if(summary.textContent!==label)summary.textContent=label;
+  }
+  if(!a){const live=$('liveMixInfo');if(live)live.textContent='Tempo de lecture : —';for(const id of ['wave','waveB']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
     $('gainA').style.width='0%';$('gainB').style.width='0%';$('mixProgress').value=0;$('elapsed').textContent='0:00';$('duration').textContent='0:00';$('seek').value=0;
     for(const id of ['deckA','deckB']){$(id).style.setProperty('--level','0');$(id).style.setProperty('--rotation','0deg')}return}
   let pos=S.playing||paused?curPos():P.startPos||0,dt=0,va=S.playing||paused?1:0,vb=0,bPos=0,aTempo=bpmOf(a),bTempo=bpmOf(S.tracks[S.nextIdx]);
@@ -1183,8 +1203,8 @@ function frame(){
   if(inside){
     const p=sc.plan;dt=ctx.currentTime-sc.tClip;
     const ia=Math.max(0,Math.min(sc.aG.length-1,Math.round(dt*sc.hz))),ib=Math.max(0,Math.min(sc.bG.length-1,Math.round(dt*sc.hz)));va=sc.aG[ia];vb=sc.bG[ib];
-    pos=dt<0&&p.clipStart!=null?p.clipStart+(dt+p.preSec)*(1+(p.aRate?p.aRate.rA:1))/2:Math.min(p.exit.time+dt*(p.aRate?p.aRate.rA:1),p.exit.time+p.Lo*(p.aRate?p.aRate.rA:1));bPos=p.entry.time+integrate(p.rate.points,dt);
-    aTempo=p.tempo.tA;bTempo=p.technique==='echo-out'?p.tempo.tB:p.tempo.tB*p.tempo.k*rateAtT(p.rate.points,dt);
+    pos=dt<0&&p.clipStart!=null?p.clipStart+leadSourceOffset(p.preSec,p.aRate?.rA??1,dt+p.preSec):Math.min(p.exit.time+dt*(p.aRate?p.aRate.rA:1),p.exit.time+p.Lo*(p.aRate?p.aRate.rA:1));bPos=p.entry.time+integrate(p.rate.points,dt);
+    aTempo=p.tempo.tA*(dt<0&&p.preSec?rateAtT(leadRatePoints(p.preSec,p.aRate?.rA??1),dt+p.preSec):(p.aRate?.rA??1));bTempo=p.technique==='echo-out'?p.tempo.tB:p.tempo.tB*p.tempo.k*rateAtT(p.rate.points,dt);
     $('transitionPhase').textContent=paused?'En pause':phaseLabel(p,dt);$('transitionClock').textContent=time(dt)+' / '+time(p.T);$('mixProgress').value=clamp(dt/p.T,0,1);
     setCycle('En cours');drawGraph(p,dt);
     {const kk=p.technique==='echo-out'?1:p.tempo.k;
@@ -1199,10 +1219,10 @@ function frame(){
     let label='Tempo de lecture : '+bpmTxt(a);
     if(inside&&sc.plan){
       const p=sc.plan, elapsed=ctx.currentTime-sc.tClip;
-      const aRate=p.aRate?.rA??1;
+      const aRate=elapsed<0&&p.preSec?rateAtT(leadRatePoints(p.preSec,p.aRate?.rA??1),elapsed+p.preSec):(p.aRate?.rA??1);
       const bRate=p.align?rateAtT(p.rate.points,Math.max(0,elapsed)):1;
       const av=bpmOf(a)*bpmFactor(a)*aRate, bv=bpmOf(nxt)*bpmFactor(nxt)*bRate;
-      label='Raccord · A '+(Number.isFinite(av)?frNum(av,1)+' BPM':'—')+' · B '+(Number.isFinite(bv)?frNum(bv,1)+' BPM':'—');
+      label='Raccord · A '+(Number.isFinite(av)?frNum(av,1)+' BPM':'—')+' · B '+(elapsed<(p.bDelay||0)?'en attente':Number.isFinite(bv)?frNum(bv,1)+' BPM':'—');
     }else if(gmInside())label+=' · GrandMix en cours';
     if(live.textContent!==label)live.textContent=label;
   }
@@ -1299,6 +1319,7 @@ showGate('wait');
 import('./account.js?v=2612201806').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,GMS,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
+
 
 
 
