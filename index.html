@@ -11,7 +11,7 @@
 <link rel="icon" type="image/png" href="assets/icone-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ondes">
-<link rel="stylesheet" href="style.css?v=2612201535">
+<link rel="stylesheet" href="style.css?v=2612201806">
 </head>
 <body class="vue-client">
 <main>
@@ -64,6 +64,8 @@
 <label class="switch repeat-setting gm-setting admin-only" title="Expérimental : la voix du titre reste, ses instruments passent par d'autres titres de ta bibliothèque"><input id="grandMix" type="checkbox"><span class="switch-track"></span>GrandMix</label>
 <span id="cycleStatus" class="muted" role="status"></span>
 </div>
+<progress id="mixProgress" max="1" value="0" aria-label="Progression de la transition"></progress>
+<details class="admin-only" id="mixTools" style="margin:12px 0"><summary style="cursor:pointer;padding:10px 0">Technique, tempo et effets</summary>
 <div class="strategy-grid admin-only" aria-label="Caractéristiques de la transition">
 <div class="strategy-tile strategy-main"><span>Technique</span><strong id="strategyName">—</strong></div>
 <div class="strategy-tile"><span>Zone de mix</span><strong id="overlapDuration">—</strong></div>
@@ -72,7 +74,7 @@
 <div class="graph-well">
 <div class="row graph-top admin-only"><span id="mixReason" class="muted">Aucun titre restant</span></div>
 <canvas id="mixGraph" class="admin-only"></canvas>
-<progress id="mixProgress" max="1" value="0"></progress>
+
 <div class="graph-key admin-only"><span class="cyan">● Sortant</span><span id="graphLabel" class="graph-label">Gains du plan</span><span class="violet">● Entrant</span></div>
 <div class="mix-timeline admin-only"><span id="transitionClock" class="time">—</span><span id="transitionPhase" class="muted">En attente du plan</span></div>
 <div id="effectsList" class="effects-list admin-only"><span class="fx-empty">Effets calculés avec le plan</span></div>
@@ -80,6 +82,7 @@
 <p id="tempoRoute" class="tempo-route admin-only">Importe deux titres pour afficher le tempo commun</p>
 <div id="planDetail" class="plan-detail admin-only"></div>
 <p id="stemStatus" class="stem-status admin-only">Séparation IA non disponible</p>
+</details>
 <label class="pair-label" for="pairPick">Titre suivant</label>
 <select id="pairPick"><option value="">Choisir le titre suivant</option></select>
 <button id="exportClip" class="preview-btn export-btn admin-only" type="button" disabled>Exporter le clip de transition</button>
@@ -93,13 +96,14 @@
 </section>
 </div>
 
-<section id="learnPanel" class="cloud-panel learn-panel admin-only" aria-label="Apprentissage adaptatif">
+<details class="admin-only" style="margin:16px 0"><summary style="cursor:pointer;padding:10px">Apprentissage AutoMix</summary><section id="learnPanel" class="cloud-panel learn-panel admin-only" aria-label="Apprentissage adaptatif">
 <h2>Apprentissage AutoMix</h2>
 <p class="learn-intro">Ondes apprend seul : mesures de chaque transition, transitions écoutées jusqu’au bout ou interrompues, et modèle commun nourri par tous les comptes. Les contraintes audio restent prioritaires.</p>
 <label class="learn-toggle"><input id="learnEnabled" type="checkbox" checked> Activer l’apprentissage</label>
 <p id="learnStatus" class="learn-status" role="status">0 observations locales · 0 avis · Aucune transition terminée</p>
 </section>
 
+</details>
 <details id="accountPanel" class="cloud-panel">
 <summary>Compte Ondes</summary>
 <p id="accountStatus" class="muted cloud-status" role="status">Connexion…</p>
@@ -150,7 +154,7 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612201535"></script>
+<script type="module" src="app.js?v=2612201806"></script>
 </body>
 </html>
 
