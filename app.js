@@ -1,14 +1,14 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612201535';
-import {readBpmTag} from './tags.js?v=2612201535';
-import {stemGains} from './dsp.js?v=2612201535';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene} from './grandmix.js?v=2612201535';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612201535';
+import {SITE} from './config.js?v=2612201806';
+import {readBpmTag} from './tags.js?v=2612201806';
+import {stemGains} from './dsp.js?v=2612201806';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene} from './grandmix.js?v=2612201806';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612201806';
 
 const $=id=>document.getElementById(id);
-const CACHE_VER='v9-5',DB_NAME='onde-v9';
+const CACHE_VER='v9-6',DB_NAME='onde-v9';
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem('onde-v9-'+k);localStorage.setItem('onde-v9-'+k,v)}catch{return null}};
 const time=s=>{s=Math.max(0,isFinite(s)?s:0);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -34,7 +34,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612201535');
+  const worker=createEngine('engine-worker.js?v=2612201806');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -72,7 +72,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612201535'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612201806'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -278,7 +278,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612201535'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612201806'));
 // Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
 // montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
 const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
@@ -658,7 +658,9 @@ async function prepareGrandMix(why,signal,worker){
   if(!gmOn()||S.cur<0||!P.srcA||!ctx||!P.gateA)return;
   const gen=++GMS.gen,pgen=P.gen,i=S.cur,tr=S.tracks[i];if(!tr?.analysis||!tr.buffer)return;
   const cancelled=()=>signal.aborted||gen!==GMS.gen||pgen!==P.gen||S.cur!==i;
-  const sc=P.sched,limit=sc&&sc.kind==='mix'&&sc.plan?(sc.plan.clipStart??sc.plan.exit.time):sc&&sc.kind==='gapless'?P.startPos+(sc.tSwap-P.startedAt):(tr.analysis.audible?.end??tr.duration)-10;
+  const sc=P.sched,join=sc?.kind==='mix'&&sc.plan;
+  const handoff=join?sc.plan.exit.time+(sc.plan.bDelay||0):0;
+  const limit=join?handoff+4*60/tr.analysis.grid.beatBPM+0.65:sc&&sc.kind==='mix'&&sc.plan?(sc.plan.clipStart??sc.plan.exit.time):sc&&sc.kind==='gapless'?P.startPos+(sc.tSwap-P.startedAt):(tr.analysis.audible?.end??tr.duration)-10;
   const quality=cloudQual(),start=performance.now(),at=curPos();
   diagnostic('gm-start',{availableSec:Math.max(0,Math.round(limit-at)),quality});
   GMS.note='Préparation du passage remixé…';renderGm(true);prepLog('GrandMix · préparation ('+(why||'titre en cours')+')');
@@ -667,23 +669,55 @@ async function prepareGrandMix(why,signal,worker){
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
   let res;
   try{res=await buildGrandMix({engine:worker,A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,separate:gmSepFor(gen,signal,quality),
-    earliest:at+2,estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,limit,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled})}
+    earliest:at+2,estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,limit,handoff,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled})}
   catch(e){if(cancelled())return;console.warn(e);GMS.note='Pas de GrandMix sur ce titre : '+String(e&&e.message||e).slice(0,160);prepLog('GrandMix · '+GMS.note);renderGm(true);return}
   if(cancelled())return;
   if(res.metrics){GMS.lastMs=res.metrics.ms;gmRecordTiming(quality,res.metrics.durationSec??res.gm?.T,res.metrics.ms,res.metrics.partial)}
   diagnostic('gm-result',{ok:!!res.ok,ms:Math.round(performance.now()-start),duration:Math.round(res.metrics?.durationSec??res.gm?.T??0),reason:res.ok?null:String(res.why||'').slice(0,100)});
   if(!res.ok){GMS.note='Pas de GrandMix sur ce titre : '+res.why;prepLog('GrandMix · non retenu : '+res.why);renderGm(true);return}
   const bsr=tr.buffer.sampleRate;
-  const tG0=grid(P.startedAt+(res.a0/bsr-P.startPos)),tG1=tG0+res.n/bsr;
+  const tG0=grid(P.startedAt+(res.a0/bsr-P.startPos));
+  let tG1=tG0+res.n/bsr;
+  // Rendre la transition avec le vrai signal GrandMix sur A, préambule compris.
+  // Le clip déjà vérifié reste en place si ce rendu échoue ou arrive trop tard.
+  if(join){
+    const p=sc.plan,trackB=S.tracks[sc.j],old=S.mix?.res;
+    const skip=res.a0/bsr;
+    if(!trackB?.buffer||!old||P.sched!==sc||res.gm.w1<handoff-0.01||tG0>=sc.tStart-0.3){
+      GMS.note='GrandMix non retenu : raccord continu indisponible';renderGm(true);return
+    }
+    const length=Math.min(tr.buffer.length-res.a0,Math.ceil((handoff-skip+p.T*1.6+4)*bsr));
+    const a=ctx.createBuffer(2,length,bsr);
+    for(let ch=0;ch<2;ch++){
+      const target=a.getChannelData(ch);
+      target.set(tr.buffer.getChannelData(Math.min(ch,tr.buffer.numberOfChannels-1)).subarray(res.a0,res.a0+length));
+      target.set((ch?res.R:res.L).subarray(0,length));
+    }
+    const local={...p,exit:{...p.exit,time:p.exit.time-skip},clipStart:p.clipStart==null?null:p.clipStart-skip};
+    let joined;
+    try{
+      joined=await buildTransition(ctx,worker,{analysis:tr.analysis,buffer:a},{analysis:trackB.analysis,buffer:trackB.buffer},local,
+        {check:()=>{if(cancelled()||P.sched!==sc)throw Error('Raccord remplacé')}});
+    }catch(e){if(!cancelled()){GMS.note='Transition conservée sans GrandMix';renderGm(true)}return}
+    if(cancelled()||P.sched!==sc||S.mix?.res!==old)return;
+    if(!joined.plan.verifier.passed||tG0<ctx.currentTime+1){
+      GMS.note='Transition conservée : raccord GrandMix non validé';renderGm(true);return
+    }
+    Object.assign(joined.plan,{exit:p.exit,clipStart:p.clipStart,grandMixJoined:true});
+    S.mix.res=joined;
+    if(!scheduleMix()){S.mix.res=old;GMS.note='Raccord trop tardif';renderGm(true);return}
+    tG1=P.sched.tStart;
+    old.upgrade=null;
+  }
   if(tG0<ctx.currentTime+0.5){GMS.note='GrandMix prêt trop tard pour ce titre';prepLog('GrandMix · prêt trop tard ('+Math.round(res.metrics.ms/1000)+' s de préparation)');renderGm(true);return}
   const boundary=P.sched?.kind==='mix'?P.sched.tStart:P.sched?.tSwap;
   if(Number.isFinite(boundary)&&tG1>boundary+0.05){GMS.note='GrandMix écarté : raccord trop proche de la transition';prepLog('GrandMix · raccord non compatible');renderGm(true);return}
   const buf=ctx.createBuffer(2,res.n,bsr);buf.copyToChannel(res.L,0);buf.copyToChannel(res.R,1);
   const src=ctx.createBufferSource(),g=ctx.createGain(),base=P.baseGain??1,gate=P.gateA;src.buffer=buf;src.connect(g);g.connect(masterIn);
-  g.gain.setValueAtTime(0,ctx.currentTime);g.gain.setValueAtTime(0,tG0+0.01);g.gain.linearRampToValueAtTime(base,tG0+0.016);g.gain.setValueAtTime(base,tG1-0.11);g.gain.linearRampToValueAtTime(0,tG1-0.104);
+  g.gain.setValueAtTime(0,ctx.currentTime);g.gain.setValueAtTime(0,tG0+0.01);g.gain.linearRampToValueAtTime(base,tG0+0.016);if(!join){g.gain.setValueAtTime(base,tG1-0.11);g.gain.linearRampToValueAtTime(0,tG1-0.104)}
   gate.gain.cancelScheduledValues(ctx.currentTime);gate.gain.setValueAtTime(1,ctx.currentTime);
-  gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.016);gate.gain.setValueAtTime(0,tG1-0.11);gate.gain.linearRampToValueAtTime(1,tG1-0.104);
-  src.start(tG0);src.stop(tG1+0.02);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{};if(GMS.sched?.src===src){GMS.sched=null;renderGm(true)}};
+  gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.016);if(!join){gate.gain.setValueAtTime(0,tG1-0.11);gate.gain.linearRampToValueAtTime(1,tG1-0.104)}
+  src.start(tG0);src.stop(join?tG1:tG1+0.02);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{};if(GMS.sched?.src===src){GMS.sched=null;renderGm(true)}};
   GMS.sched={tG0,tG1,src,g,gate,gm:res.gm,clipT0:res.clipT0,idx:i,metrics:res.metrics};GMS.note='';
   const M=res.metrics;prepLog('GrandMix · programmé à '+time(res.gm.w0)+' : '+res.gm.nb+' mesures · '+M.sepCalls+' séparations · '+Math.round(M.ms/1000)+' s de préparation · niveau '+M.medianDevDb+' dB (bosse max '+M.bumpDb+') · limiteur '+M.limitDb+' dB');
   renderGm(true);
@@ -1022,8 +1056,10 @@ function stemLegend(pl){
   const t=document.createElement('span');t.className='stem-note';
   t.textContent=stemLive?stemLive:note?note.replace(/^Séparation IA (\(expérimental\) )?:?\s*/,'Pistes IA : '):pl?'Pistes IA : en attente de la séparation':'';el.append(t);
 }
+$('mixTools')?.addEventListener('toggle',()=>{if($('mixTools').open)drawGraph(S.mix?.res?.plan||null,0)});
 let graphCache={plan:undefined,cv:null,w:0,h:0};
 function drawGraph(plan,dt){
+  if(!$('mixTools')?.open)return;
   const cv=$('mixGraph'),g=cv.getContext('2d'),{w,h,d}=fit(cv);
   if(graphCache.plan!==plan||graphCache.w!==w||graphCache.h!==h){
     const oc=document.createElement('canvas');oc.width=w;oc.height=h;paintGraph(oc.getContext('2d'),plan,w,h,d);graphCache={plan,cv:oc,w,h};
@@ -1236,7 +1272,7 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';$('grandMix').checked=ls('grandMix')==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612201535').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612201806').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,GMS,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
 
