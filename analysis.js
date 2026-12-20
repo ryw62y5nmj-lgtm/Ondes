@@ -319,7 +319,16 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
     const pulses=fr.map(frameTime),ints=pulses.slice(1).map((v,i)=>v-pulses[i]),rough=median(ints)||60/bpm;
     const hit=ints.filter(v=>Math.abs(v/rough-1)<0.15).length/Math.max(1,ints.length),curve=fitCurve(pulses),curveRates=curve.map(c=>c.bpm).filter(v=>Number.isFinite(v)&&v>0),cv=curveRates.length?std(curveRates)/(mean(curveRates)||1):1;
     // Multi-pulse regression avoids ±one frame quantization of a single beat interval.
-    const mi=curveRates.length?60/median(curveRates):rough;
+    let mi=curveRates.length?60/median(curveRates):rough;
+    // Sur une grille stable, confirmer la pente sur de longs intervalles répartis dans le titre.
+    if(cv<0.008&&pulses.length>=32){
+      const span=Math.min(96,Math.floor(pulses.length/2)),periods=[];
+      for(let j=span;j<pulses.length;j++){
+        const step=(pulses[j]-pulses[j-span])/span;
+        if(Math.abs(step/mi-1)<0.01)periods.push(step);
+      }
+      if(periods.length>=(pulses.length-span)*0.75)mi=0.75*mi+0.25*median(periods);
+    }
     const meter=meterInference(pulses,F.kick,F.snare,T);
     const support=clamp(acfAt(60/mi)/maxEnh);
     const observed=pulseEvidence(pulses,T);
@@ -373,7 +382,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   const conf=clamp(Math.min(clamp(maxEnh/0.55),0.20*hit+0.15*clamp(1-cv*20)+0.20*meter.confidence+0.25*best.observed+0.20*clamp(margin/0.2)));
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   return {
-    version:'v9-tempo5',id,durationSec:+dur.toFixed(3),
+    version:'v9-tempo6',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
