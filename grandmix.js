@@ -235,7 +235,9 @@ export function gmCut(gm,t){let c=0;for(const x of gm.cuts){if(t<=x.t0||t>=x.t1)
 /* Volume de chaque piste de chaque titre à l'instant t (secondes depuis le début du passage). Le même calcul sert au rendu et à l'affichage.
    A = titre en cours (sa voix reste à 1) ; D[i] = titre donneur i ; o = part du son d'origine (bords du clip) ; hp = voix filtrée sous 140 Hz. */
 // Fondus centrés sur les temps forts : les mélodies arrivent plus doucement que la batterie.
-const roleFade=(gm,r)=>r==='other'?clamp(gm.beat,0.22,0.48):r==='bass'?clamp(gm.beat*0.5,0.12,0.24):clamp(gm.beat*0.25,0.06,0.14);
+// Demi-durée du fondu autour du temps fort. Les mélodies se croisent sur
+// quatre temps environ, la basse et la batterie restent plus précisément calées.
+const roleFade=(gm,r)=>r==='other'?clamp(gm.beat*2,0.48,1.25):r==='bass'?clamp(gm.beat,0.24,0.65):clamp(gm.beat*0.65,0.16,0.42);
 function originalWeight(gm,t){
   const oa=gm.oT0,ob=oa+0.20;
   return t<=oa?1:t<ob?1-smoothstep((t-oa)/(ob-oa)):t<=gm.T-0.10?0:smoothstep((t-(gm.T-0.10))/0.25);
@@ -246,11 +248,14 @@ export function gmGains(gm,t){
   const g={A:{vocals:1,other:0,drums:0,bass:0},D:gm.donors.map(()=>({other:0,drums:0,bass:0})),o:0,hp:0,cut:0};
   const set=(src,r,v)=>{(src==='A'?g.A:g.D[src])[r]+=v};
   for(const r of ROLES){
-    const s=cur[r],f=roleFade(gm,r);
-    if(prev[r]!==s&&t<t0+f){
-      const x=smoothstep((t-t0+f)/(2*f));set(prev[r],r,1-x);set(s,r,x);
-    }else if(next[r]!==s&&t>t1-f){
-      const x=smoothstep((t-t1+f)/(2*f));set(s,r,1-x);set(next[r],r,x);
+    const s=cur[r],span=Math.max(0.01,(t1-t0)/3);
+    // Les bords utilisent déjà le fondu du son original.
+    const fi=Math.min(roleFade(gm,r),k===0||k>=n?0.18:span);
+    const fo=Math.min(roleFade(gm,r),k<0||k===n-1?0.18:span);
+    if(prev[r]!==s&&t<t0+fi){
+      const x=smoothstep((t-t0+fi)/(2*fi));set(prev[r],r,1-x);set(s,r,x);
+    }else if(next[r]!==s&&t>t1-fo){
+      const x=smoothstep((t-t1+fo)/(2*fo));set(s,r,1-x);set(next[r],r,x);
     }else set(s,r,1);
   }
   const c=gmCut(gm,t);g.cut=c;if(c>0)for(const r of ROLES){g.A[r]*=1-c;for(const d of g.D)d[r]*=1-c}

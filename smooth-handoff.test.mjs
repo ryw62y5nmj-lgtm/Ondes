@@ -1,0 +1,31 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {gmGains} from './grandmix.js';
+import {planTransition} from './engine.js';
+const gm={T:16,beat:.5,bar:2,nb:8,oT0:-.6,donors:[{},{}],stages:[
+ {t0:0,t1:8,src:{other:0,drums:'A',bass:'A'}},
+ {t0:8,t1:16,src:{other:1,drums:1,bass:1}}],cuts:[]};
+test('les pistes se croisent progressivement et restent complémentaires',()=>{
+ for(const t of [0,8,16]){
+  const a=gmGains(gm,t-1e-6),b=gmGains(gm,t+1e-6);
+  for(const r of ['other','drums','bass']){
+   assert.ok(Math.abs(a.A[r]-b.A[r])<1e-4);
+   for(let i=0;i<2;i++)assert.ok(Math.abs(a.D[i][r]-b.D[i][r])<1e-4);
+  }
+ }
+ assert.ok(gmGains(gm,7.5).D[1].other>0);
+ assert.ok(gmGains(gm,7.5).D[1].drums===0);
+ for(let t=-1;t<17;t+=.01)for(const r of ['other','drums','bass']){
+  const g=gmGains(gm,t);assert.ok(Math.abs(g.A[r]+g.D[0][r]+g.D[1][r]-1)<1e-7);
+ }
+});
+test('le fondu filtré conserve ses extrémités',()=>{
+ const song=id=>({id,durationSec:160,audible:{start:0,end:160},
+ grid:{beatBPM:120,pulsesPerBar:4,confidence:1,downbeats:Array.from({length:81},(_,i)=>i*2)},
+ key:{camelot:'8A',conf:.9},loudness:{integratedLUFS:-14},peak:.7,novelty:Array(81).fill(.15),
+ perBar:{barLUFS:Array(81).fill(-14)},sections:[]});
+ const r=planTransition(song('a'),song('b'),'equilibre',{technique:'bass-down'});
+ assert.equal(r.ok,true);
+ const p=r.plans[0],g=p.automation.find(x=>x.target==='B.gain');
+ assert.equal(g.points[0].v,0);assert.equal(g.points.at(-1).v,1);
+});
