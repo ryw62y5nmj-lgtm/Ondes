@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {gmGains} from './grandmix.js';
+import {gmGains,grandMixHandoffEnd,gmWindow} from './grandmix.js';
 import {planTransition} from './engine.js';
 const gm={T:16,beat:.5,bar:2,nb:8,oT0:-.6,donors:[{},{}],stages:[
  {t0:0,t1:8,src:{other:0,drums:'A',bass:'A'}},
@@ -28,4 +28,14 @@ test('le fondu filtré conserve ses extrémités',()=>{
  assert.equal(r.ok,true);
  const p=r.plans[0],g=p.automation.find(x=>x.target==='B.gain');
  assert.equal(g.points[0].v,0);assert.equal(g.points.at(-1).v,1);
+});
+
+test('GrandMix couvre le recouvrement entier, même avec tempo modifié',()=>{
+ assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10}),110.3);
+ assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10,aRate:{rA:1.05}}),110.8);
+ const beats=Array.from({length:801},(_,i)=>i*.5);
+ const a={grid:{beatBPM:120,confidence:1,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}};
+ const end=grandMixHandoffEnd({exit:{time:300},Lo:10});
+ const w=gmWindow(a,30,end+5,()=>0,end);
+ assert.equal(w.ok,true);assert.ok(w.w1>=end);
 });
