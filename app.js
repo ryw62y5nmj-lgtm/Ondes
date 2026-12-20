@@ -4,8 +4,8 @@
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612202510';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612202510';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612202630';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612202630';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-6',DB_NAME='onde-v9';
@@ -34,7 +34,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612202510');
+  const worker=createEngine('engine-worker.js?v=2612202630');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -72,7 +72,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612202510'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612202630'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -1187,10 +1187,25 @@ function frame(){
     aTempo=p.tempo.tA;bTempo=p.technique==='echo-out'?p.tempo.tB:p.tempo.tB*p.tempo.k*rateAtT(p.rate.points,dt);
     $('transitionPhase').textContent=paused?'En pause':phaseLabel(p,dt);$('transitionClock').textContent=time(dt)+' / '+time(p.T);$('mixProgress').value=clamp(dt/p.T,0,1);
     setCycle('En cours');drawGraph(p,dt);
-    if(isAdminView()){const kk=p.technique==='echo-out'?1:p.tempo.k;$('outTempo').textContent=Math.round(aTempo*bpmFactor(a))+' BPM';$('inTempo').textContent=Math.round(bTempo/kk*bpmFactor(nxt))+' BPM'}
+    {const kk=p.technique==='echo-out'?1:p.tempo.k;
+      $('outTempo').textContent=frNum(aTempo*bpmFactor(a),1)+' BPM';
+      $('inTempo').textContent=frNum(bTempo/kk*bpmFactor(nxt),1)+' BPM'}
   }else if(P.sched&&P.srcA&&S.playing&&pl){
     const tL=P.sched.tClip-ctx.currentTime;$('transitionPhase').textContent='Plan préchargé';$('transitionClock').textContent=tL>0?'dans '+time(tL):'—';$('mixProgress').value=0;
   }else if(P.sched&&P.sched.kind==='gapless'&&ctx){$('transitionPhase').textContent='Enchaînement sans mélange';$('transitionClock').textContent='dans '+time(P.sched.tSwap-ctx.currentTime);$('mixProgress').value=0}
+  // Le tempo joué suit la courbe de vitesse du rendu pendant le raccord.
+  const live=$('liveMixInfo');
+  if(live){
+    let label='Tempo de lecture : '+bpmTxt(a);
+    if(inside&&sc.plan){
+      const p=sc.plan, elapsed=ctx.currentTime-sc.tClip;
+      const aRate=p.aRate?.rA??1;
+      const bRate=p.align?rateAtT(p.rate.points,Math.max(0,elapsed)):1;
+      const av=bpmOf(a)*bpmFactor(a)*aRate, bv=bpmOf(nxt)*bpmFactor(nxt)*bRate;
+      label='Raccord · A '+(Number.isFinite(av)?frNum(av,1)+' BPM':'—')+' · B '+(Number.isFinite(bv)?frNum(bv,1)+' BPM':'—');
+    }else if(gmInside())label+=' · GrandMix en cours';
+    if(live.textContent!==label)live.textContent=label;
+  }
   for(const v of fxViews){const act=inside&&!paused&&dt>=v.e.start&&dt<v.e.end;if(act!==v.active){v.active=act;v.el.classList.toggle('active',act);v.el.setAttribute('aria-current',String(act))}}
   $('gainA').style.width=Math.round(100*clamp(va,0,1))+'%';$('gainB').style.width=Math.round(100*clamp(vb,0,1))+'%';
   $('deckA').style.setProperty('--level',String(clamp(va,0,1)));$('deckB').style.setProperty('--level',String(clamp(vb,0,1)));
@@ -1284,5 +1299,6 @@ showGate('wait');
 import('./account.js?v=2612201806').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,GMS,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
+
 
 
