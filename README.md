@@ -55,3 +55,17 @@ comptes autorisés et dépend du service Modal.
 Les contrôles locaux se lancent avec `node --test tests/*.mjs`.
 Les tests de suspension simulent l'horloge audio et ne remplacent pas un
 essai sur navigateur et appareil mobile.
+
+
+## Préparation GrandMix
+
+GrandMix peut utiliser une fenêtre courte de quatre mesures lorsque la
+fenêtre longue ne tient pas. La préparation conserve une marge avant la
+lecture et utilise les durées mesurées pour ajuster ses estimations.
+La chroma du prochain titre est préparée en arrière-plan après les rendus
+prioritaires. Le préchauffage est annulé lorsque la lecture change.
+
+Les coupures créatives automatiques sont désactivées pour privilégier la
+continuité. Les passages vers le son original utilisent des fondus plus longs.
+Une séparation cloud trop lente ou indisponible peut encore empêcher GrandMix ;
+le raccord AutoMix préparé reste disponible.
