@@ -20,3 +20,26 @@ export function incomingSourceAt(plan,sourceA,initialRate=1){
   const pts=plan.rate?.points||[[0,initialRate]];
   return plan.entry.time+rateIntegral(pts,elapsed);
 }
+
+
+// Même rampe discrétisée que le rendu du préambule de A.
+export function leadRatePoints(preSec,rA){
+  if(!(preSec>0))return [[0,rA]];
+  const pts=[[0,1]];
+  for(let i=1;i<=12;i++){const q=i/12;pts.push([q*preSec,1+(rA-1)*(0.5-0.5*Math.cos(Math.PI*q))])}
+  return pts;
+}
+export function leadSourceOffset(preSec,rA,elapsed){
+  return rateIntegral(leadRatePoints(preSec,rA),Math.max(0,elapsed));
+}
+export function leadElapsedAtSource(preSec,rA,source){
+  if(!(preSec>0))return 0;
+  let lo=0,hi=preSec;
+  for(let i=0;i<32;i++){const m=(lo+hi)/2;if(leadSourceOffset(preSec,rA,m)<source)lo=m;else hi=m}
+  return (lo+hi)/2;
+}
+
+// AudioContext.currentTime s'arrête pendant la suspension du contexte.
+export function audioClockPosition(startPos,startedAt,audioNow,duration){
+  return Math.max(0,Math.min(duration,startPos+Math.max(0,audioNow-startedAt)));
+}

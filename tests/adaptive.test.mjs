@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {planTransition,adaptiveDeckRates,gridRatePoints} from '../engine.js';
+import {rateIntegral} from '../mix-clock.js';
+function track(id,global,rates){
+ const downbeats=[0];for(const bpm of rates)downbeats.push(downbeats.at(-1)+240/bpm);
+ return {id,durationSec:downbeats.at(-1),audible:{start:0,end:downbeats.at(-1)},loudness:{integratedLUFS:-14},grid:{beatBPM:global,downbeats,pulsesPerBar:4,confidence:1},sections:[],novelty:[],perBar:{barLUFS:rates.map(()=>-14)}};
+}
+let a=track('A',120,[...Array(40).fill(120),...Array(24).fill(126)]),b=track('B',120,[...Array(20).fill(114),...Array(44).fill(120)]);
+const r=planTransition(a,b,'equilibre',{technique:'bass-down'});
+assert.ok(r.ok);
+let sync=r.plans.find(p=>p.align);
+assert.ok(sync);
+assert.ok(Math.abs(sync.tempo.tA-126)<.001);assert.ok(Math.abs(sync.tempo.tB-114)<.001);
+assert.ok(sync.aRate.rA<1 && sync.rate.overlap>1);
+assert.ok(Math.abs(sync.tempo.tA*sync.aRate.rA-sync.tempo.tB*sync.rate.overlap)<.002);
+assert.ok(Math.abs(sync.preSec*(1+sync.aRate.rA)/2-sync.aRate.preSrc)<.002);
+assert.ok(Math.abs(sync.clipStart+sync.aRate.preSrc-sync.exit.time)<.002);
+const native=planTransition(a,b,'equilibre',{technique:'bass-down',masterTempo:true}).plans.find(p=>p.align);
+assert.ok(native.aRate.rA===1 && Math.abs(native.rate.overlap-126/114)<.00001);
+let pts=gridRatePoints({downbeats:[0,2,4.1,6.3,8.4]},{downbeats:[0,2.1,4.1,6.5,8.55]},0,0,4,1,1);
+assert.ok(pts);
+for(const [t,pos] of [[2,2.1],[4.1,4.1],[6.3,6.5],[8.4,8.55]])assert.ok(Math.abs(rateIntegral(pts,t)-pos)<1e-8);
+const steady=(id,bpm)=>track(id,bpm,Array(64).fill(bpm));
+const same=planTransition(steady('C',120),steady('D',120),'equilibre',{technique:'bass-down'}).plans.find(p=>p.align);
+assert.ok(same&&Math.abs(same.rate.overlap-1)<1e-8&&same.aRate.rA===1);
+const octave=planTransition(steady('E',140),steady('F',70),'equilibre',{technique:'bass-down'}).plans.find(p=>p.align);
+assert.ok(octave&&octave.tempo.k===2&&Math.abs(octave.rate.overlap-1)<1e-8);
+const variable=planTransition(track('G',120,Array.from({length:64},(_,i)=>i%2===0?122:118)),track('H',120,Array.from({length:64},(_,i)=>i%2===0?118:122)),'equilibre',{technique:'bass-down'}).plans.find(p=>p.align);
+assert.ok(variable.rate.gridAdaptive);
+assert.ok(variable.rate.points.length>4);
+assert.ok(variable.rate.points.every((p,i,l)=>i===0||p[0]>=l[i-1][0]));
+console.log('PASS adaptive, master-A, continuous grid, stable and octave', sync.aRate, sync.rate.overlap);
+const grid=(beats)=>({beats,downbeats:beats.filter((_,i)=>i%4===0),confidence:.95});
+const ba=Array.from({length:33},(_,i)=>i*.5);
+const bb=ba.map((v,i)=>v+(i%4===1?.035:i%4===2?-.025:0));
+const beatPts=gridRatePoints(grid(ba),grid(bb),0,0,4,1,1);
+assert.ok(beatPts&&beatPts.length>16);
+for(let i=0;i<=16;i++)assert.ok(Math.abs(rateIntegral(beatPts,ba[i])-bb[i])<1e-8);

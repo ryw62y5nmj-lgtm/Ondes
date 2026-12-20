@@ -32,3 +32,26 @@ Les tests couvrent les courbes de vitesse, les tempos locaux et en octave,
 le calage sur des signaux synthétiques et la continuité des gains. Une
 écoute sur des morceaux réels et sur les appareils cibles reste nécessaire
 pour juger les artefacts et la musicalité.
+
+
+## Raccords adaptatifs
+
+Le planificateur partage la variation de vitesse entre les deux titres.
+La variation de vitesse du sortant est limitée à ±6 % et atteint
+progressivement le tempo commun avant l'entrée de l'entrant. L'option `masterTempo` du
+planificateur conserve le sortant à sa vitesse native.
+
+Sur les grilles fiables, les points de vitesse suivent les temps détectés.
+Si les ancrages sont insuffisants, le moteur essaie les mesures, puis le
+tempo local. Les mesures dépendent de la détection et ne garantissent pas
+un calage exact sur tous les enregistrements.
+
+GrandMix peut essayer un passage autonome avant le préambule AutoMix si
+le raccord intégré échoue. Le clip AutoMix déjà validé reste disponible.
+La voix, les basses et la musicalité doivent encore être contrôlées à
+l'écoute sur des titres réels. La séparation cloud reste réservée aux
+comptes autorisés et dépend du service Modal.
+
+Les contrôles locaux se lancent avec `node --test tests/*.mjs`.
+Les tests de suspension simulent l'horloge audio et ne remplacent pas un
+essai sur navigateur et appareil mobile.
