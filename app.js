@@ -4,7 +4,7 @@
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612202210';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612202310';
 import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612201930';
 
 const $=id=>document.getElementById(id);
@@ -34,7 +34,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612202210');
+  const worker=createEngine('engine-worker.js?v=2612202310');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -72,7 +72,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612202210'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612202310'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
