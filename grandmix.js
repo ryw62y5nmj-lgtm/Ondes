@@ -10,10 +10,11 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201155';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201155';
+import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201535';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201535';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const smoothstep=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
 const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
 
@@ -34,7 +35,8 @@ export const GM={
   chunkSec:26,          // le passage est séparé et rendu par morceaux de 26 s au plus (mémoire du téléphone)
   sepPadSec:1.5,        // contexte de part et d'autre de chaque morceau séparé (bords de la séparation)
   vocHpHz:140,          // voix du titre en cours filtrée sous 140 Hz quand la batterie vient d'un autre titre (fuite de grosse caisse)
-  maxBumpDb:3,holeDb:6,holeSec:2,maxAlignMs:20,maxClickAdd:1.2
+  maxBumpDb:3,holeDb:6,holeSec:2,maxAlignMs:20,maxClickAdd:1.2,
+  levelTargetDb:0.8,maxLevelCutDb:9,maxLevelBoostDb:3,levelPasses:2
 };
 export const ORIG={other:'A',drums:'A',bass:'A'};
 const ROLES=['other','drums','bass'];
@@ -47,10 +49,10 @@ export function beatAt(beats,x){ // instant du temps d'indice fractionnaire x (p
   if(x>=n-1)return beats[n-1]+(x-n+1)*(beats[n-1]-beats[n-2]);
   const i=Math.floor(x),f=x-i;return beats[i]+(beats[i+1]-beats[i])*f;
 }
-export function tempoFit(a,b){const tA=a.grid.beatBPM,tB=b.grid.beatBPM;let best=null;for(const k of [1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}return best}
+export function tempoFit(a,b){const tA=a.grid.beatBPM,tB=b.grid.beatBPM;if(!Number.isFinite(tA)||!Number.isFinite(tB)||tA<=0||tB<=0)return null;let best=null;for(const k of [1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}return best}
 function phraseBars(a){const s=new Set();for(const x of a.sections||[])for(let b=x.startBar;b<x.endBar;b+=4)s.add(b);return s}
 const sectionOf=(a,b)=>(a.sections||[]).find(s=>b>=s.startBar&&b<s.endBar);
-const gridOk=a=>{const g=a?.grid;return !!(g&&g.beats&&g.beats.length>=80&&g.pulsesPerBar&&g.pulsesPerBar%4===0&&g.downbeats&&g.downbeats.length>=24&&(g.confidence??1)>=0.5)};
+const gridOk=a=>{const g=a?.grid;return !!(g&&Number.isFinite(g.beatBPM)&&g.beatBPM>0&&g.beats&&g.beats.length>=80&&g.pulsesPerBar&&g.pulsesPerBar%4===0&&g.downbeats&&g.downbeats.length>=24&&(g.confidence??1)>=0.5)};
 
 /* Passage remixé dans le titre en cours : il finit le plus près possible du début de la transition (sur un temps fort, de préférence une phrase),
    commence lui aussi sur un début de phrase, hors intro et outro, et dure le plus possible (32, 24 ou 16 mesures, 62 s au plus). */
@@ -216,13 +218,10 @@ export function makeStages(W,roles,rnd){
   let u=0;const st=[];for(const [len,src] of sq){st.push({u0:u,u1:u+len,t0:ut(u),t1:ut(u+len),src});u+=len}
   return st;
 }
-// break : instruments coupés (la voix reste) sur le dernier temps avant un changement de batterie, et toujours avant le retour de l'original ;
-// hachures sur les contretemps de deux temps avant une frontière intérieure ; le dernier temps reste plein.
+// Cuts créatifs uniquement à l'intérieur d'une scène : un changement de donneur se fait maintenant
+// par fondu progressif, sans couper les instruments juste avant son arrivée.
 export function makeCuts(W,stages,rnd){
-  const bt=W.beatT,beat=W.beat,nb=beat<0.55?2:1,cuts=[],tb=k=>k>=0?bt[k]:bt[0]+k*beat,U=W.nb/4;
-  const all=[{src:ORIG,u0:-1},...stages,{src:ORIG,u0:U}];
-  for(let i=1;i<all.length;i++){const k=16*all[i].u0,a=all[i-1].src,b=all[i].src;
-    if(a.drums!==b.drums)cuts.push({t0:tb(k-nb),t1:tb(k),kind:'break'})}
+  const bt=W.beatT,beat=W.beat,nb=beat<0.55?2:1,cuts=[],tb=k=>k>=0?bt[k]:bt[0]+k*beat;
   for(const s of stages)for(let u=s.u0+1;u<s.u1;u++){const k=16*u,x=rnd();
     if(x<0.55){for(const j of [3,2])cuts.push({t0:tb(k-j)+0.5*(tb(k-j+1)-tb(k-j)),t1:tb(k-j+1),kind:'chop'})}
     else if(x<0.8)cuts.push({t0:tb(k-nb),t1:tb(k),kind:'break'})}
@@ -230,22 +229,31 @@ export function makeCuts(W,stages,rnd){
 }
 const srcOf=(gm,k)=>k<0||k>=gm.stages.length?ORIG:gm.stages[k].src;
 export function gmStage(gm,t){const st=gm.stages;if(t<0)return -1;if(t>=gm.T)return st.length;let k=0;while(k<st.length-1&&t>=st[k].t1)k++;return k}
-export function gmCut(gm,t){let c=0;for(const x of gm.cuts){if(t<=x.t0||t>=x.t1)continue;c=Math.max(c,Math.min(1,(t-x.t0)/0.006,(x.t1-t)/0.006))}return c}
+export function gmCut(gm,t){let c=0;for(const x of gm.cuts){if(t<=x.t0||t>=x.t1)continue;c=Math.max(c,smoothstep(Math.min((t-x.t0)/0.025,(x.t1-t)/0.025)))}return c}
 /* Volume de chaque piste de chaque titre à l'instant t (secondes depuis le début du passage). Le même calcul sert au rendu et à l'affichage.
    A = titre en cours (sa voix reste à 1) ; D[i] = titre donneur i ; o = part du son d'origine (bords du clip) ; hp = voix filtrée sous 140 Hz. */
+// Fondus centrés sur les temps forts : les mélodies arrivent plus doucement que la batterie.
+const roleFade=(gm,r)=>r==='other'?clamp(gm.beat,0.22,0.48):r==='bass'?clamp(gm.beat*0.5,0.12,0.24):clamp(gm.beat*0.25,0.06,0.14);
+function originalWeight(gm,t){
+  const oa=gm.oT0,ob=oa+0.20;
+  return t<=oa?1:t<ob?1-smoothstep((t-oa)/(ob-oa)):t<=gm.T-0.10?0:smoothstep((t-(gm.T-0.10))/0.25);
+}
 export function gmGains(gm,t){
-  const R=0.006,fo=Math.min(0.3,0.5*gm.beat),k=gmStage(gm,t),n=gm.stages.length;
+  const k=gmStage(gm,t),n=gm.stages.length;
   const t0=k<0?-1e9:k>=n?gm.T:gm.stages[k].t0,t1=k<0?0:k>=n?1e9:gm.stages[k].t1,cur=srcOf(gm,k),prev=srcOf(gm,k-1),next=srcOf(gm,k+1);
   const g={A:{vocals:1,other:0,drums:0,bass:0},D:gm.donors.map(()=>({other:0,drums:0,bass:0})),o:0,hp:0,cut:0};
-  const cutEnd=gm.cuts.some(x=>x.kind==='break'&&Math.abs(x.t1-t1)<0.02);
-  for(const r of ROLES){const s=cur[r];let v=1;
-    if(prev[r]!==s)v=Math.min(v,clamp((t-t0)/R,0,1));
-    if(next[r]!==s)v=Math.min(v,clamp((t1-t)/(r==='other'&&!cutEnd?fo:R),0,1));
-    (s==='A'?g.A:g.D[s])[r]=v}
+  const set=(src,r,v)=>{(src==='A'?g.A:g.D[src])[r]+=v};
+  for(const r of ROLES){
+    const s=cur[r],f=roleFade(gm,r);
+    if(prev[r]!==s&&t<t0+f){
+      const x=smoothstep((t-t0+f)/(2*f));set(prev[r],r,1-x);set(s,r,x);
+    }else if(next[r]!==s&&t>t1-f){
+      const x=smoothstep((t-t1+f)/(2*f));set(s,r,1-x);set(next[r],r,x);
+    }else set(s,r,1);
+  }
   const c=gmCut(gm,t);g.cut=c;if(c>0)for(const r of ROLES){g.A[r]*=1-c;for(const d of g.D)d[r]*=1-c}
-  let hp=0;for(const s of gm.stages)if(s.src.drums!=='A')hp=Math.max(hp,clamp(Math.min((t-s.t0+0.15)/0.15,(s.t1+0.15-t)/0.15),0,1));g.hp=hp;
-  const oa=gm.oT0,ob=oa+0.03;
-  g.o=t<=oa?1:t<ob?(ob-t)/0.03:t<gm.T-R?0:t<gm.T+0.004?(t-(gm.T-R))/(R+0.004):1;
+  // Le filtre de la voix suit le fondu de batterie, plutôt que de changer d'un coup.
+  g.hp=g.D.reduce((sum,d)=>sum+d.drums,0);g.o=originalWeight(gm,t);
   return g;
 }
 // texte de l'étape en cours (affichage)
@@ -268,6 +276,47 @@ function activeRms(x,y,gate,sr){ // RMS des blocs de 50 ms où gate>0,5 et où l
   const B=Math.round(0.05*sr),pw=[];for(let b=0;b+B<=x.length;b+=B){if(gate&&!(gate[Math.min(gate.length-1,Math.floor((b+B/2)/sr*1000))]>0.5))continue;let s=0;for(let i=b;i<b+B;i++)s+=x[i]*x[i]+y[i]*y[i];pw.push(s/(2*B))}
   if(!pw.length)return 0;const mx=Math.max(...pw),th=mx*1e-3;const a=pw.filter(v=>v>th);return a.length?Math.sqrt(mean(a)):0}
 const DB=x=>20*Math.log10(Math.max(x,1e-9));
+// Même mesure de niveau (puissance pondérée K, environ 3 s) pour la correction et la validation.
+const LEVEL_HOP=0.1,LEVEL_W=30;
+function smoothLevel(a){
+  const o=new Float32Array(a.length),P=Float64Array.from(a,v=>10**(v/10));let s=0,c=0;
+  for(let i=0;i<a.length;i++){s+=P[i];c++;if(i>=LEVEL_W){s-=P[i-LEVEL_W];c--}o[i]=10*Math.log10(Math.max(s/c,1e-12))}
+  return o;
+}
+const levelTime=(t0,i)=>t0+(i-LEVEL_W/2+2)*LEVEL_HOP;
+const nearCut=(gm,t)=>gm.cuts.some(x=>t>x.t0-1.6&&t<x.t1+1.6);
+function compensateLevel(L,R,sr,gm,clipT0,reference){
+  // Deux passes bornées, sans relever les cuts créatifs ni les silences ; le raccord original reste intact.
+  // La correction est complémentaire au gain par stem et se fait sur le mix réel (les signaux peuvent être corrélés).
+  const correction=new Float32Array(reference.length);let maxBefore=0,passes=0,minGain=0,maxGain=0;
+  for(let pass=0;pass<GM.levelPasses;pass++){
+    const current=smoothLevel(loudness(L,R,sr).momentary),len=Math.min(current.length,reference.length);
+    if(len<=LEVEL_W)break;
+    const target=new Float32Array(len);let needed=false;
+    for(let i=LEVEL_W;i<len;i++){
+      const t=levelTime(clipT0,i),d=current[i]-reference[i];
+      if(t<0||t>gm.T||reference[i]<-50||!Number.isFinite(d))continue;
+      if(pass===0&&!nearCut(gm,t))maxBefore=Math.max(maxBefore,d);
+      const db=d>GM.levelTargetDb?-(d-GM.levelTargetDb):d<-GM.levelTargetDb&&!nearCut(gm,t)?-d-GM.levelTargetDb:0;
+      target[i]=clamp(db,-GM.maxLevelCutDb-correction[i],GM.maxLevelBoostDb-correction[i]);
+      if(Math.abs(target[i])>0.15)needed=true;
+    }
+    if(!needed)break;
+    // Lissage symétrique sur ~0,7 s ; interpolation continue en dB, sans variations échantillon à échantillon.
+    const sm=new Float32Array(len),radius=7;
+    for(let i=0;i<len;i++){let sum=0,w=0;for(let j=Math.max(0,i-radius);j<=Math.min(len-1,i+radius);j++){const v=radius+1-Math.abs(j-i);sum+=target[j]*v;w+=v}
+      sm[i]=clamp(sum/w,-GM.maxLevelCutDb-correction[i],GM.maxLevelBoostDb-correction[i]);correction[i]+=sm[i];
+      minGain=Math.min(minGain,correction[i]);maxGain=Math.max(maxGain,correction[i])}
+    const off=LEVEL_W/2-2;
+    for(let i=0;i<L.length;i++){
+      const t=clipT0+i/sr,x=clamp(i/sr/LEVEL_HOP+off,0,len-1),j=Math.floor(x),f=x-j;
+      const db=(sm[j]+(sm[Math.min(len-1,j+1)]-sm[j])*f)*(1-originalWeight(gm,t));
+      const g=10**(db/20);L[i]*=g;R[i]*=g;
+    }
+    passes++;
+  }
+  return {levelPasses:passes,bumpBeforeDb:+maxBefore.toFixed(1),levelCutDb:+minGain.toFixed(1),levelBoostDb:+maxGain.toFixed(1)};
+}
 export const gmOps={
   gmChroma(m){return {frames:chromaFrames(m.mono,m.tune||0)}},
   /* titre donneur étiré temps par temps sur la grille du titre en cours (et transposé), puis recalé sur ses attaques */
@@ -314,29 +363,35 @@ export const gmOps={
   gmFinish(m){
     const sr=m.sr,ceil=clamp(m.ceil,0.5,0.98),gm=m.gm,diag={},n=m.IL.length,L=new Float32Array(n),R=new Float32Array(n);
     // Étape par étape (hors cuts), le niveau des instruments est réglé pour que voix + instruments aient la même énergie que le passage
-    // d'origine (puissances pondérées K, voix et instruments supposés indépendants) : ±4 dB au plus, rampe de 20 ms sur le temps fort.
+    // d'origine (puissances pondérées K, voix et instruments supposés indépendants) : ±4 dB au plus, fondu lissé de 500 ms centré sur chaque temps fort.
     const pV=loudness(m.VL,m.VR,sr).blockPower,pI=loudness(m.IL,m.IR,sr).blockPower,pO=loudness(m.oL,m.oR,sr).blockPower,bt=k=>m.clipT0+(k+0.5)*0.1,trims=[];
     for(const st of gm.stages){let v=0,i2=0,o2=0,c=0;for(let k=0;k<pO.length;k++){const t=bt(k);if(t<st.t0+0.2||t>st.t1-0.2||gm.cuts.some(x=>t>x.t0-0.15&&t<x.t1+0.15))continue;v+=pV[k];i2+=pI[k];o2+=pO[k];c++}
       trims.push(c&&i2>1e-12?clamp(Math.sqrt(Math.max(o2-v,0.1*o2)/i2),0.63,1.58):1)}
-    const tr=t=>{if(t<0||t>=gm.T)return 1;const k=gmStage(gm,t),g=trims[k],gp=k?trims[k-1]:1,u=(t-gm.stages[k].t0)/0.02;return u<1?gp+(g-gp)*u:g};
-    for(let i=0;i<n;i++){const t=m.clipT0+i/sr,g=t<-0.02||t>gm.T+0.02?1:tr(t);L[i]=m.VL[i]+g*m.IL[i];R[i]=m.VR[i]+g*m.IR[i]}
+    const tr=t=>{
+      const k=gmStage(gm,t),g=k<0||k>=trims.length?1:trims[k],gp=k<=0?1:trims[k-1],gn=k<0?trims[0]:(k+1>=trims.length?1:trims[k+1]);
+      const t0=k<0?-Infinity:k>=trims.length?gm.T:gm.stages[k].t0,t1=k<0?0:k>=trims.length?Infinity:gm.stages[k].t1,f=0.25;
+      if(t<t0+f)return gp+(g-gp)*smoothstep((t-t0+f)/(2*f));
+      if(t>t1-f)return g+(gn-g)*smoothstep((t-t1+f)/(2*f));
+      return g;
+    };
+    for(let i=0;i<n;i++){const t=m.clipT0+i/sr,g=tr(t);L[i]=m.VL[i]+g*m.IL[i];R[i]=m.VR[i]+g*m.IR[i]}
     diag.trimsDb=trims.map(g=>+DB(g).toFixed(1));
+    const reference=smoothLevel(loudness(m.oL,m.oR,sr).momentary),comp=compensateLevel(L,R,sr,gm,m.clipT0,reference);
     if(m.diag){const B=Math.round(0.25*sr),ov=[];for(let b=0;b+B<=L.length;b+=B){let p=0;for(let i=b;i<b+B;i++){const v=Math.max(Math.abs(L[i]),Math.abs(R[i]));if(v>p)p=v}if(p>ceil*1.12)ov.push([+(m.clipT0+b/sr).toFixed(2),+DB(p/ceil).toFixed(1)])}diag.over=ov}
     if(m.diag){const w0=clamp(Math.round((0-m.clipT0)*sr),0,L.length),w1=clamp(Math.round((gm.T-m.clipT0)*sr),0,L.length);diag.clicksPre=+clickRate(L,R,sr,w0,w1).toFixed(2)}
     const red=limit(L,R,sr,ceil,0.3);
     // bords : exactement le son d'origine (raccord échantillon pour échantillon avec la lecture du titre), quel que soit le limiteur
-    {const oa=gm.oT0,ob=oa+0.03,R6=0.006;for(let i=0;i<n;i++){const t=m.clipT0+i/sr,o=t<=oa?1:t<ob?(ob-t)/0.03:t<gm.T-R6?0:t<gm.T+0.004?(t-(gm.T-R6))/(R6+0.004):1;if(o>0){L[i]=o*m.oL[i]+(1-o)*L[i];R[i]=o*m.oR[i]+(1-o)*R[i]}}}
+    {for(let i=0;i<n;i++){const t=m.clipT0+i/sr,o=originalWeight(gm,t);if(o>0){L[i]=o*m.oL[i]+(1-o)*L[i];R[i]=o*m.oR[i]+(1-o)*R[i]}}}
     if(m.diag){const cl=[];for(let b=0;b+sr<=L.length;b+=sr){const c=clickRate(L,R,sr,b,b+sr),c0=clickRate(m.oL,m.oR,sr,b,b+sr);if(c-c0>=2)cl.push([+(m.clipT0+b/sr).toFixed(1),c,c0])}diag.clicks=cl}
-    const lo=loudness(L,R,sr).momentary,lr=loudness(m.oL,m.oR,sr).momentary,W=30,sm=a=>{const o=new Float32Array(a.length);let s=0,c=0;const P=a.map(v=>10**(v/10));for(let i=0;i<a.length;i++){s+=P[i];c++;if(i>=W){s-=P[i-W];c--}o[i]=10*Math.log10(Math.max(s/c,1e-12))}return o};
-    const so=sm(lo),sr2=sm(lr),hop=0.1,tOf=i=>m.clipT0+(i-W/2+2)*hop; // centre de la fenêtre lissée (blocs de 400 ms, moyenne des 30 derniers)
+    const so=smoothLevel(loudness(L,R,sr).momentary),sr2=reference,W=LEVEL_W,hop=LEVEL_HOP,tOf=i=>levelTime(m.clipT0,i);
     let bump=-99,hole=0,run=0,holeDb=0,devs=[];
     for(let i=W;i<so.length;i++){const t=tOf(i);if(t<0.5||t>gm.T-0.3)continue;
-      if(gm.cuts.some(x=>t>x.t0-1.6&&t<x.t1+1.6)){run=0;continue}
+      if(nearCut(gm,t)){run=0;continue}
       const d=so[i]-sr2[i];devs.push(d);if(d>bump)bump=d;
       if(d<-GM.holeDb){run++;hole=Math.max(hole,run*hop);holeDb=Math.min(holeDb,d)}else run=0}
     const w0=clamp(Math.round((0-m.clipT0)*sr),0,L.length),w1=clamp(Math.round((gm.T-m.clipT0)*sr),0,L.length);
     const cO=clickRate(L,R,sr,w0,w1),cR=clickRate(m.oL,m.oR,sr,w0,w1);
-    return {L,R,metrics:{bumpDb:+bump.toFixed(1),holeSec:+hole.toFixed(1),holeDb:+holeDb.toFixed(1),medianDevDb:+median(devs).toFixed(1),clicks:+cO.toFixed(2),clicksOrig:+cR.toFixed(2),limitDb:+DB(red).toFixed(1),trimsDb:diag.trimsDb},diag,transfer:[L.buffer,R.buffer]};
+    return {L,R,metrics:{...comp,bumpDb:+bump.toFixed(1),holeSec:+hole.toFixed(1),holeDb:+holeDb.toFixed(1),medianDevDb:+median(devs).toFixed(1),clicks:+cO.toFixed(2),clicksOrig:+cR.toFixed(2),limitDb:+DB(red).toFixed(1),trimsDb:diag.trimsDb},diag,transfer:[L.buffer,R.buffer]};
   }
 };
 
@@ -355,7 +410,7 @@ export async function buildGrandMix(o){
   const sepTimed=async(L,R,sr)=>{stop();const t=now();info.sep++;try{return await separate(L,R,sr,typeof o.position==='function'?Math.max(1,W.w0-GM.marginSec-o.position()-1):120)}finally{info.sepMs+=now()-t}};
   try{stop();
   // 1) titres au tempo compatible
-  let C=(o.cands||[]).filter(c=>c.key!==A.key&&gridOk(c.analysis)).map(c=>({...c,tf:tempoFit(aa,c.analysis)})).filter(c=>Math.abs(c.tf.gap)<=GM.maxGap);
+  let C=(o.cands||[]).filter(c=>c.key!==A.key&&gridOk(c.analysis)).map(c=>({...c,tf:tempoFit(aa,c.analysis)})).filter(c=>c.tf&&Math.abs(c.tf.gap)<=GM.maxGap);
   if(!C.length)return {ok:false,why:'aucun titre de la bibliothèque à un tempo compatible (±12 %)'};
   C.sort((x,y)=>(Math.abs(x.tf.gap)-(x.isNext?0.03:0))-(Math.abs(y.tf.gap)-(y.isNext?0.03:0)));C=C.slice(0,GM.maxCand);
   // 2) harmonie mesurée mesure par mesure (chroma), pour chaque début possible et chaque transposition
@@ -416,6 +471,15 @@ export async function buildGrandMix(o){
     const u0=clamp(Math.round((c.useA-clipT0)*sr),0,n),u1=clamp(Math.round((c.useB-clipT0)*sr),u0,n),xa=oL.slice(u0,u1),xb=oR.slice(u0,u1);
     const r=await engine.call({op:'gmStretch',sr,L,R,segT0:s0/buf.sampleRate,map:mapP,tA,tB,useA:c.useA,useB:c.useB,clipT0,n,shift:c.shift,oL:xa,oR:xb,oOff:u0},[L.buffer,R.buffer,xa.buffer,xb.buffer]);stop();
     DS.push({L:r.L,R:r.R,i0:r.i0,align:r.align,roles:ROLES.filter(rr=>stages.some(s=>s.src[rr]===i))});gm.donors[i].align=r.align;gm.donors[i].clicksIn=r.clicksIn;
+    const activeBeats=mapP.filter(p=>p[0]>=c.useA&&p[0]<=c.useB);
+    if(activeBeats.length>=2){
+      const first=activeBeats[0],last=activeBeats[activeBeats.length-1],beatsN=activeBeats.length-1;
+      if(last[0]>first[0]&&last[1]>first[1]){
+        gm.donors[i].masterBpm=+(60*beatsN/(last[0]-first[0])).toFixed(2);
+        gm.donors[i].donorEffectiveBpm=+(60*beatsN/(last[1]-first[1])).toFixed(2);
+        gm.donors[i].tempoRatio=+((last[1]-first[1])/(last[0]-first[0])).toFixed(4);
+      }
+    }
   }
   // 7) séparation et rendu par morceaux (26 s au plus, aux frontières de 4 mesures)
   const U=W.nb/4,ub=[];for(let u=0;u<=U;u++)ub.push(W.beatT[16*u]);
@@ -424,7 +488,7 @@ export async function buildGrandMix(o){
   let lev={},vs=0,vn=0;const stats={};
   for(let k=0;k+1<edges.length;k++){
     const i0=idx(edges[k]),i1=idx(edges[k+1]),r0=Math.max(0,i0-X),r1=Math.min(n,i1+X),s0=Math.max(0,i0-pad),s1=Math.min(n,i1+pad);
-    const act=DS.map((d,i)=>stages.some(s=>ROLES.some(r=>s.src[r]===i)&&s.t0<edges[k+1]+0.1&&s.t1>edges[k]-0.1));
+    const act=DS.map((d,i)=>stages.some(s=>ROLES.some(r=>s.src[r]===i)&&s.t0<edges[k+1]+0.55&&s.t1>edges[k]-0.55));
     const dWin=DS.map((d,i)=>{if(!act[i])return null;const a=Math.max(s0,d.i0),b=Math.min(s1,d.i0+d.L.length);return b-a<sr?null:[a,b]});
     log('GrandMix : séparation '+(k+1)+'/'+(edges.length-1)+' ('+(1+dWin.filter(Boolean).length)+' envois successifs)');
     const cut=(st,from,to,keys)=>{const o2={};for(const key of keys){const z=x=>{const y=new Float32Array(r1-r0);for(let i=Math.max(r0,from);i<Math.min(r1,to);i++)y[i-r0]=x[i-from];return y};o2[key]={L:z(st[key].L),R:z(st[key].R)}}return o2};
@@ -452,4 +516,5 @@ export async function buildGrandMix(o){
 }
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function rolesTxt(stages,i){const r=[];if(stages.some(s=>s.src.other===i))r.push('mélodies');if(stages.some(s=>s.src.drums===i))r.push('batterie');if(stages.some(s=>s.src.bass===i))r.push('basse');return r.join(' + ')}
+
 

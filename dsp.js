@@ -147,7 +147,7 @@ export function stemGains(v,side,t){
     // arrive seule par-dessus (sur l'instrumental du sortant, ou sur sa seule batterie si les tonalités s'opposent) ; à la fin du
     // recouvrement, tout l'entrant d'un coup sur le temps fort. Si l'entrant n'a pas de voix à cet endroit, sa piste d'appel est
     // ses mélodies ou sa batterie (choisi d'après les pistes séparées).
-    const k=dn(t,v.Lo,v.Lo+cut),rel=up(t,v.Lo,v.Lo+cut),lead=v.bLead||'vocals',vin=up(t,v.tVo-0.06,v.tVo+0.06);
+    const k=dn(t,v.Lo,v.Lo+cut),rel=up(t,v.Lo,v.Lo+cut),lead=v.bLead||'vocals',vin=up(t,v.tVo-Math.min(bt*0.25,0.12),v.tVo+Math.max(0.25,bt*0.75));
     if(A){const m=v.clash?dn(t,v.tVo-xc,v.tVo):1;return {vocals:dn(t,v.tVa-Math.min(bt/2,0.2),v.tVa)*k,other:m*k,drums:k,bass:m*k}}
     return {vocals:lead==='vocals'?Math.max(vin,rel):rel,other:lead==='other'?Math.max(vin,rel):rel,drums:lead==='drums'?Math.max(vin,rel):rel,bass:rel};
   }

@@ -7,7 +7,7 @@ export const SR=22050;
 export const CFG={
   hop:128,nfft:1024,bands:24,fMin:30,fMax:9000,
   kickBins:[2,7],snareHz:[215,5000],
-  pulseBpmRange:[110,230],acfBpmRange:[55,230],
+  pulseBpmRange:[55,230],acfBpmRange:[55,230],
   dpTightness:100,
   hitWindowFrac:0.18,
   meter:{candidates:[4,8],minConfidence:0.3,minKickDelta:0.02},
@@ -114,7 +114,7 @@ function acf(x){
   for(let i=0;i<n;i++)re[i]=x[i]-mu;fft(re,im);
   for(let i=0;i<m;i++){re[i]=re[i]*re[i]+im[i]*im[i];im[i]=0}
   fft(re,im);const out=new Float64Array(Math.min(n,Math.ceil(FPS*60/CFG.acfBpmRange[0]*4.2)));
-  for(let i=0;i<out.length;i++)out[i]=re[i]/re[0];
+  if(re[0]>1e-12)for(let i=0;i<out.length;i++)out[i]=(re[i]/re[0])*n/(n-i);
   return out;
 }
 const acAt=(ac,l)=>{if(l<1||l>=ac.length-1)return 0;const i=Math.floor(l),f=l-i;return ac[i]*(1-f)+ac[i+1]*f};
@@ -147,7 +147,7 @@ function fitCurve(times,win=32){ // débit local par régression linéaire (seco
   const n=times.length,curve=[];
   for(let s=0;s+8<=n;s+=Math.max(4,win>>2)){const e=Math.min(n,s+win);let sx=0,sy=0,sxx=0,sxy=0,m=e-s;
     for(let k=s;k<e;k++){sx+=k;sy+=times[k];sxx+=k*k;sxy+=k*times[k]}
-    const slope=(m*sxy-sx*sy)/(m*sxx-sx*sx);curve.push({t:times[s],bpm:60/slope})}
+    const slope=(m*sxy-sx*sy)/(m*sxx-sx*sx);curve.push({t:(times[s]+times[e-1])/2,bpm:60/slope})}
   return curve;
 }
 
@@ -166,10 +166,10 @@ function meterInference(pulseT,kickE,snareE,T){
   for(const B of CFG.meter.candidates){
     const ps=new Array(B).fill(0),pk=new Array(B).fill(0),cn=new Array(B).fill(0);
     for(let i=0;i<n;i++){ps[i%B]+=S[i];pk[i%B]+=K[i];cn[i%B]++}
-    const sP=ps.map((v,i)=>v/cn[i]),kP=z(pk.map((v,i)=>v/cn[i])),snareAt=B===8?[2,6]:[1,3],scores=[];
+    const sP=ps.map((v,i)=>v/Math.max(1,cn[i])),kP=z(pk.map((v,i)=>v/Math.max(1,cn[i]))),snareAt=B===8?[2,6]:[1,3],scores=[];
     for(let r0=0;r0<B;r0++){const tpl=new Array(B).fill(0);for(const p of snareAt)tpl[(r0+p)%B]=1;scores.push(pearson(sP,tpl)+0.15*kP[r0])}
     const order=scores.map((v,i)=>[v,i]).sort((a,b)=>b[0]-a[0]);
-    res[B]={start:order[0][1],score:order[0][0],margin:order[0][0]-order[1][0],sP:z(sP),kP,kRaw:pk.map((v,i)=>v/cn[i])};
+    res[B]={start:order[0][1],score:order[0][0],margin:order[0][0]-order[1][0],sP:z(sP),kP,kRaw:pk.map((v,i)=>v/Math.max(1,cn[i]))};
   }
   const Bs=CFG.meter.candidates,pick=Bs.reduce((a,b)=>res[b].score>res[a].score?b:a),r=res[pick],other=Math.max(...Bs.filter(b=>b!==pick).map(b=>res[b].score));
   const confidence=clamp(0.5*clamp(r.score/0.9)+0.25*clamp(r.margin/0.4)+0.25*clamp((r.score-other)/0.4));
@@ -288,18 +288,43 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   const cands=tempoCandidates(onset);
   // candidat -> vérificateur : plusieurs pulsations plausibles (pics d'ACF et leurs octaves) sont suivies par programmation dynamique ;
   // on garde celle qui donne la grille la plus régulière ET la structure de mesure la plus nette (caisse claire sur 2 et 4).
-  const peaks=cands.slice().sort((x,y)=>y.acf-x.acf).filter((c,i,all)=>all.every((d,j)=>j>=i||Math.abs(d.bpm-c.bpm)>3||d.acf<c.acf)).slice(0,5);
-  const pulseCands=[];for(const p of peaks)for(const m of [0.5,1,2,4]){const bpm=p.bpm*m;if(bpm>=CFG.pulseBpmRange[0]&&bpm<CFG.pulseBpmRange[1]&&!pulseCands.some(x=>Math.abs(x/bpm-1)<0.03))pulseCands.push(bpm)}
-  const acfAt=bpm=>{const c=cands.reduce((b,x)=>Math.abs(x.bpm-bpm)<Math.abs(b.bpm-bpm)?x:b,cands[0]);return c.enh};
-  const maxEnh=Math.max(...cands.map(c=>c.enh))||1;
+  // Combine the full-band onset evidence with low-frequency and snare envelopes.
+  // Local maxima, rather than many adjacent grid points, represent distinct hypotheses.
+  const kickCands=tempoCandidates(prepOnset(F.kick)),snareCands=tempoCandidates(prepOnset(F.snare));
+  const nearestPeaks=(arr)=>arr.filter((c,i)=>i===0||i===arr.length-1||(c.enh>=arr[i-1].enh&&c.enh>arr[i+1].enh)).sort((x,y)=>y.enh-x.enh).slice(0,5);
+  const peaks=[...nearestPeaks(cands),...nearestPeaks(kickCands).slice(0,3),...nearestPeaks(snareCands).slice(0,3)];
+  const evidence=cands.map((c,i)=>0.70*c.enh+0.20*kickCands[i].enh+0.10*snareCands[i].enh);
+  const pulseCands=[];for(const p of peaks)for(const m of [1,0.5,2]){const bpm=p.bpm*m;if(bpm>=CFG.pulseBpmRange[0]&&bpm<CFG.pulseBpmRange[1]&&!pulseCands.some(x=>Math.abs(x/bpm-1)<0.03))pulseCands.push(bpm)}
+  if(!pulseCands.length)pulseCands.push(120);
+  // Cap the number of costly dynamic-programming trials, keeping the strongest evidence.
+  const acfAt=bpm=>evidence[Math.max(0,Math.min(evidence.length-1,Math.round((bpm-CFG.acfBpmRange[0])*10)))];
+  pulseCands.sort((a,b)=>acfAt(b)-acfAt(a));pulseCands.splice(12);
+  const maxEnh=Math.max(1e-9,...evidence);
+  const onsetRef=quantile(onset,0.98);
+  const events=[];let last=-Infinity;
+  for(let i=1;i<onset.length-1;i++)if(onset[i]>=onsetRef*0.65&&onset[i]>onset[i-1]&&onset[i]>=onset[i+1]){
+    if(i-last<FPS*0.055){if(onset[i]>onset[last]){events[events.length-1]=i;last=i}}else{events.push(i);last=i}
+  }
+  const pulseEvidence=(pulses,T)=>{
+    if(!onsetRef||!pulses.length)return 0;
+    const rad=Math.max(2,Math.round(T*0.10));let s=0;
+    for(const t of pulses){const c=Math.round(t*FPS);let peak=0;for(let i=Math.max(0,c-rad);i<=Math.min(onset.length-1,c+rad);i++)peak=Math.max(peak,onset[i]);s+=clamp(peak/onsetRef)}
+    const precision=s/pulses.length;let hit=0,j=0;
+    for(const ev of events){while(j+1<pulses.length&&Math.abs(pulses[j+1]*FPS-ev)<Math.abs(pulses[j]*FPS-ev))j++;if(Math.abs(pulses[j]*FPS-ev)<=rad)hit++}
+    const recall=hit/Math.max(1,events.length);
+    return 2*precision*recall/Math.max(1e-9,precision+recall);
+  };
   const trial=bpm=>{
     let T=FPS*60/bpm,fr=dpPulses(onset,T);const mi0=median(fr.slice(1).map((v,i)=>v-fr[i]));if(mi0>0){T=mi0;fr=dpPulses(onset,T)}
-    const pulses=fr.map(frameTime),ints=pulses.slice(1).map((v,i)=>v-pulses[i]),mi=median(ints);
-    const hit=ints.filter(v=>Math.abs(v/mi-1)<0.15).length/Math.max(1,ints.length),curve=fitCurve(pulses),cv=std(curve.map(c=>c.bpm))/(mean(curve.map(c=>c.bpm))||1);
+    const pulses=fr.map(frameTime),ints=pulses.slice(1).map((v,i)=>v-pulses[i]),rough=median(ints)||60/bpm;
+    const hit=ints.filter(v=>Math.abs(v/rough-1)<0.15).length/Math.max(1,ints.length),curve=fitCurve(pulses),curveRates=curve.map(c=>c.bpm).filter(v=>Number.isFinite(v)&&v>0),cv=curveRates.length?std(curveRates)/(mean(curveRates)||1):1;
+    // Multi-pulse regression avoids ±one frame quantization of a single beat interval.
+    const mi=curveRates.length?60/median(curveRates):rough;
     const meter=meterInference(pulses,F.kick,F.snare,T);
     const support=clamp(acfAt(60/mi)/maxEnh);
-    const score=0.25*hit+0.2*clamp(1-cv*20)+0.35*meter.confidence+0.2*support;
-    return {bpm,pulses,mi,hit,curve,cv,meter,T,score,support};
+    const observed=pulseEvidence(pulses,T);
+    const score=0.10*hit+0.10*clamp(1-cv*20)+0.18*meter.confidence+0.32*support+0.30*observed;
+    return {bpm,pulses,mi,hit,curve,cv,meter,T,score,support,observed};
   };
   const trials0=pulseCands.map(trial).sort((x,y)=>y.score-x.score),trials=[];
   for(const t of trials0)if(!trials.some(u=>Math.abs(u.mi/t.mi-1)<0.01))trials.push(t);
@@ -339,16 +364,23 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   if(ppb&&bars.length){entries.push({time:bars[0],bar:0,barsAvailable:nB,score:0.5,reasons:['première mesure']})}
   const top=(a)=>a.sort((x,y)=>y.score-x.score).slice(0,CFG.mix.maxCandidates);
   const octave=[0.5,1,2].map(m=>({bpm:+(beatBpm*m).toFixed(2),factor:m}));
-  const conf=clamp(0.4*hit+0.3*clamp(1-cv*20)+0.3*meter.confidence);
+  const margin=best.score-(alt?alt.score:0);
+  // A regular grid alone is not proof: require rhythmic evidence and clear separation
+  // from competing non-octave hypotheses. Octave ambiguity is reported separately.
+  const beatOf=t=>60/t.mi*(t.meter.pulsesPerBar?4/t.meter.pulsesPerBar:1);
+  const octaveRival=trials.find(t=>t!==best&&Math.abs(beatOf(t)/beatBpm-1)>0.03&&octRel(beatOf(t),beatBpm));
+  const octaveMargin=octaveRival?best.score-octaveRival.score:1;
+  const conf=clamp(Math.min(clamp(maxEnh/0.55),0.20*hit+0.15*clamp(1-cv*20)+0.20*meter.confidence+0.25*best.observed+0.20*clamp(margin/0.2)));
+  const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   return {
-    version:'v9-phase1',id,durationSec:+dur.toFixed(3),
+    version:'v9-tempo5',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
     grid:{source:'dsp',pulses:pulses.map(v=>+v.toFixed(4)),pulseBPM:+pulseBpm.toFixed(3),pulsesPerBar:ppb,beatBPM:+beatBpm.toFixed(3),
-      beats,downbeats,downbeatShift:dbShift,tempoCurve:curve.map(c=>({t:+c.t.toFixed(2),bpm:+c.bpm.toFixed(2)})),stabilityCV:+cv.toFixed(5),hitRate:+hit.toFixed(3),
+      beats,downbeats,downbeatShift:dbShift,tempoCurve:curve.map(c=>({t:+c.t.toFixed(2),bpm:+(c.bpm*(ppb?4/ppb:1)).toFixed(2)})),stabilityCV:+cv.toFixed(5),hitRate:+hit.toFixed(3),
       tempoMargin:+(best.score-(alt?alt.score:0)).toFixed(3),tempoAltPulseBPM:alt?+(60/alt.mi).toFixed(2):null,octaveCandidates:octave,trials:trials.map(t=>({pulseBPM:+(60/t.mi).toFixed(2),hit:+t.hit.toFixed(3),cv:+t.cv.toFixed(4),meterConf:t.meter.confidence,acfSupport:+t.support.toFixed(2),ppb:t.meter.pulsesPerBar,score:+t.score.toFixed(3)})),acfTop:cands.slice().sort((a,b)=>b.acf-a.acf).filter((c,i,all)=>all.every((d,j)=>j>=i||Math.abs(d.bpm-c.bpm)>3||d.acf<c.acf)).slice(0,5),
-      meter,confidence:+conf.toFixed(3)},
+      meter,confidence:+conf.toFixed(3),tempoStatus,octaveMargin:+octaveMargin.toFixed(3),observedPulseRate:+best.observed.toFixed(3)},
     perBar:{barLUFS:sec.barLU},
     sections:sec.sections,novelty:sec.novelty,
     mixPoints:{exits:top(exits),entries:top(entries)},
