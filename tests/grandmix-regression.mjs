@@ -19,7 +19,7 @@ for(let t=-1;t<17;t+=.01)for(const r of ['other','drums','bass']){
 assert.ok(Math.abs(tempoFit({grid:{beatBPM:120}},{grid:{beatBPM:128}}).gap-(128/120-1))<1e-9);
 assert.equal(tempoFit({grid:{beatBPM:120}},{grid:{beatBPM:240}}).k,.5);
 assert.equal(tempoFit({grid:{beatBPM:NaN}},{grid:{beatBPM:120}}),null);
-const sr=24000,n=Math.round(17.35*sr),clipT0=-1;
+const sr=24000,clipT0=-1,n=Math.round((16+GM.tailSec-clipT0)*sr);
 const O=new Float32Array(n),V=new Float32Array(n),I=new Float32Array(n);
 for(let i=0;i<n;i++){const t=clipT0+i/sr,s=.18*Math.sin(2*Math.PI*440*i/sr)+.06*Math.sin(2*Math.PI*720*i/sr);O[i]=s;V[i]=s*.76;I[i]=s*(t>4&&t<12?1.15:.66);}
 const input=()=>({sr,ceil:.891,gm,clipT0,IL:I.slice(),IR:I.slice(),VL:V.slice(),VR:V.slice(),oL:O.slice(),oR:O.slice()});
@@ -32,3 +32,4 @@ assert.ok(b.metrics.levelCutDb<0);
 assert.ok(b.L.every(Number.isFinite));
 assert.equal(b.L[0],O[0]);assert.equal(b.L.at(-1),O.at(-1));
 console.log('GrandMix gain continuity, octave handling, level correction, and exact clip edges PASS');
+
