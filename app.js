@@ -4,7 +4,7 @@
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612202010';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612202110';
 import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612201930';
 
 const $=id=>document.getElementById(id);
@@ -34,7 +34,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612202010');
+  const worker=createEngine('engine-worker.js?v=2612202110');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -72,7 +72,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612202010'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612202110'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -671,7 +671,7 @@ async function prepareGrandMix(why,signal,worker){
   const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:t.analysis,isNext:k===S.nextIdx,
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
   let res;
-  try{res=await buildGrandMix({engine:worker,A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,separate:gmSepFor(gen,signal,quality),
+  try{res=await buildGrandMix({engine:worker,A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,incomingKey:join&&S.tracks[sc.j]?keyOf(S.tracks[sc.j]):null,separate:gmSepFor(gen,signal,quality),
     earliest:at+2,estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,limit,handoff,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled})}
   catch(e){if(cancelled())return;console.warn(e);GMS.note='Pas de GrandMix sur ce titre : '+String(e&&e.message||e).slice(0,160);prepLog('GrandMix · '+GMS.note);renderGm(true);return}
   if(cancelled())return;
