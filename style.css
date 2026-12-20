@@ -360,8 +360,3 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .gm-row .sm-bar i{background:var(--c)}
 .gm-note{line-height:1.4}
 .gm-note b{color:#cbd5e1;font-weight:600}
-
-/* Le vrai input reste cliquable sur iOS et en mode application installée. */
-.file-import{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;border-radius:12px;min-height:42px}
-.file-import input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px}
-.file-import[aria-disabled=true]{opacity:.55;pointer-events:none}

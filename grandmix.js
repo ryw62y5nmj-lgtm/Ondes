@@ -1,7 +1,8 @@
 /* Ondes — GrandMix.
    Pendant le titre en cours, sa voix reste la piste principale ; ses instruments passent par d'autres titres de la bibliothèque :
    d'abord ses mélodies (remplacées par celles d'un titre compatible), puis sa batterie et sa basse (celles d'un autre titre),
-   avec des cuts, toujours sur des débuts de phrases. Le morceau original revient 4 mesures avant la transition, qui se joue normalement.
+   avec des cuts, toujours sur des débuts de phrases. Le passage remixé mène jusqu'à la transition : après un dernier cut, le morceau
+   original revient sur le dernier temps fort avant elle, et la transition se joue normalement.
    Tout est mesuré, rien n'est deviné :
    - le tempo et les temps (grille de l'analyse ; chaque temps du titre donneur est posé sur un temps du titre en cours) ;
    - l'harmonie (chroma mesure par mesure, transposition de −2 à +2 demi-tons, accordage compris) ;
@@ -9,8 +10,8 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612200947';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612200947';
+import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201012';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201012';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
@@ -19,7 +20,7 @@ const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[
 export const GM={
   bars:[32,24,16,12,8], // longueurs possibles du passage remixé (mesures), la plus longue qui tient
   maxSec:62,            // durée maximale du passage remixé
-  endGuardBars:4,       // retour de l'original au moins 4 mesures avant le début de la transition
+  endGuardBars:0,       // le passage remixé va jusqu'à la transition : il finit sur le dernier temps fort avant son début
   minStartSec:25,       // jamais dans les 25 premières secondes : on entend d'abord le morceau tel quel
   maxGap:0.12,          // écart de tempo maximal avec un titre donneur (octave comprise)
   maxShift:2,           // transposition maximale des mélodies et de la basse d'un donneur (demi-tons)
@@ -50,12 +51,12 @@ function phraseBars(a){const s=new Set();for(const x of a.sections||[])for(let b
 const sectionOf=(a,b)=>(a.sections||[]).find(s=>b>=s.startBar&&b<s.endBar);
 const gridOk=a=>{const g=a?.grid;return !!(g&&g.beats&&g.beats.length>=80&&g.pulsesPerBar&&g.pulsesPerBar%4===0&&g.downbeats&&g.downbeats.length>=24&&(g.confidence??1)>=0.5)};
 
-/* Passage remixé dans le titre en cours : il finit sur un début de phrase, au plus tard 4 mesures avant la transition,
+/* Passage remixé dans le titre en cours : il finit le plus près possible du début de la transition (sur un temps fort, de préférence une phrase),
    commence lui aussi sur un début de phrase, hors intro et outro, et dure le plus possible (32, 24 ou 16 mesures, 62 s au plus). */
 export function gmWindow(a,earliest,limitSec){
   if(!gridOk(a))return {ok:false,why:'grille des temps trop incertaine pour caler d\'autres titres'};
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
-  const endMax=limitSec-GM.endGuardBars*bar-0.3,startMin=Math.max(earliest,GM.minStartSec,(a.audible?.start||0)+20);
+  const endMax=limitSec-GM.endGuardBars*bar-0.45,startMin=Math.max(earliest,GM.minStartSec,(a.audible?.start||0)+20);
   for(const nb of GM.bars){
     if(nb*bar>GM.maxSec+0.01)continue;
     let best=null,rank=0;
@@ -64,7 +65,7 @@ export function gmWindow(a,earliest,limitSec){
       const i0=nearestIdx(beats,db[s]);if(i0<0||Math.abs(beats[i0]-db[s])>0.25*beat||i0+4*nb>beats.length-1)continue;
       const sec=sectionOf(a,s);if(sec&&/intro|outro/.test(sec.label))continue;
       const lu=barLU.slice(s,e);if(lu.length&&mean(lu)<body-4)continue;
-      const score=2*ph.has(s)+ph.has(e)-0.05*rank;
+      const score=0.7*ph.has(s)-0.4*(rank-1); // au plus près de la transition ; un début de phrase vaut au plus 1 mesure d'écart
       if(!best||score>best.score)best={s,e,i0,score};
     }
     if(!best)continue;
