@@ -6,3 +6,29 @@ Comptes, essai de 7 jours et abonnement PayPal à 9,99 € par mois via Supabase
 - Site : https://ryw62y5nmj-lgtm.github.io/ondes/
 - Mise en place et limites : voir `LISEZ-MOI.md`.
 - Fonction de notification PayPal (déployée sur Supabase) : `supabase/functions/paypal-ipn/`.
+
+
+## Synchronisation AutoMix et GrandMix
+
+AutoMix estime le tempo dans les fenêtres de sortie et d'entrée choisies.
+Les rapports de demi-tempo et double tempo restent pris en compte. Le titre
+sortant sert de référence pendant le recouvrement. Les variations internes
+à une fenêtre restent approximées par son tempo moyen.
+
+GrandMix peut annoncer la mélodie du titre suivant et la retirer à son entrée
+effective. La recherche teste les fenêtres alternatives avant d'abandonner
+une annonce. Le raccord préparé reste utilisé si le rendu GrandMix échoue.
+La séparation des pistes dépend du service de calcul configuré et des droits
+administrateur existants.
+
+Le lecteur affiche le tempo estimé en lecture et les tempos pendant le
+raccord. Un BPM reste une estimation, notamment pour les morceaux à tempo
+variable ou sans pulsation nette.
+
+## Vérification
+
+Avec Node 22 ou plus récent, lancer `node --test tests/*.mjs`.
+Les tests couvrent les courbes de vitesse, les tempos locaux et en octave,
+le calage sur des signaux synthétiques et la continuité des gains. Une
+écoute sur des morceaux réels et sur les appareils cibles reste nécessaire
+pour juger les artefacts et la musicalité.
