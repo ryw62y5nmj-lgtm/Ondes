@@ -20,3 +20,24 @@ test('le préambule et la transition partagent la position de B',()=>{
  assert.ok(a);near(a.t,incomingSourceAt(plan,90));
  assert.equal(incomingMelodyAnchor(song,song,{w0:90,w1:105}, {...plan,align:false}),null);
 });
+
+
+import {leadRatePoints,leadSourceOffset} from '../mix-clock.js';
+test('préambule : intégrale progressive et raccord au tempo commun',()=>{
+ const p=4,r=1.06,pts=leadRatePoints(p,r);
+ near(leadSourceOffset(p,r,0),0);
+ near(leadSourceOffset(p,r,p),p*(1+r)/2);
+ assert.ok(Math.abs(leadSourceOffset(p,r,1)-1)>0);
+ near(leadSourceOffset(p,r,6),p*(1+r)/2+2*r);
+ near(pts.at(-1)[1],r);
+});
+import {leadElapsedAtSource} from '../mix-clock.js';
+test('position et temps du préambule sont réciproques',()=>{
+ for(const r of [.94,1,1.06])for(let t=0;t<=6;t+=.25)
+   assert.ok(Math.abs(leadElapsedAtSource(6,r,leadSourceOffset(6,r,t))-t)<1e-8);
+});
+import {audioClockPosition} from '../mix-clock.js';
+test('lecture suspendue et reprise suivent le temps audio',()=>{
+ const at=t=>audioClockPosition(12,100,t,60);
+ near(at(99),12);near(at(105),17);near(at(105),17);near(at(108),20);near(at(200),60);
+});
