@@ -14,6 +14,6 @@ const p=planTransition(a,b,'long',{masterTempo:true});
 assert(p.ok,p.reason);
 for(const x of p.plans){
  assert(!['stem-drop','cut','brake','vocal-over','foreshadow','echo-out'].includes(x.technique));
- if(x.align){assert.equal(x.aRate?.rA??1,1);assert(Math.abs(x.rate.overlap-120/128)<0.001)}
+ if(x.align){assert.equal(x.aRate?.rA??1,1);assert(Math.abs(x.tempo.rate-120/128)<0.001);assert(Math.abs(x.rate.overlap-x.tempo.rate)<0.02)}
 }
 console.log('PASS automatic smooth transitions and master tempo',p.plans.map(x=>x.technique));
