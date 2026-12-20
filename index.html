@@ -18,7 +18,7 @@
 <div id="clientPreview" class="client-preview" hidden>Aperçu : tu vois Ondes comme un client. <button id="backToAdmin" type="button">Revenir à la vue administrateur</button></div>
 <header class="topbar">
 <div class="brand"><div class="brand-lockup"><img class="canva-wordmark" src="assets/ondes-transparent.png" alt="Ondes" width="1014" height="507"></div></div>
-<input id="files" type="file" multiple hidden accept="audio/*,.flac,.wav,.mp3,.m4a,.aac">
+
 </header>
 
 <section class="player" aria-label="Lecteur AutoMix">
@@ -87,7 +87,7 @@
 
 <section class="library" aria-label="Bibliothèque musicale">
 <div class="row section-heading"><div><h2>Ta bibliothèque</h2><span id="count" class="muted">0 titres</span></div><button id="reset" class="reset" type="button">Repartir du début</button></div>
-<div class="library-import"><button id="import" class="primary import" type="button">＋ Ajouter des titres</button></div>
+<div class="library-import"><label id="import" class="primary import file-import">＋ Ajouter des titres<input id="files" type="file" multiple accept="audio/*,.flac,.wav,.mp3,.m4a,.aac,.ogg,.opus,.aif,.aiff"></label></div>
 <div id="emptyLibrary" class="empty-library"><p>Ta bibliothèque est vide.</p><p class="muted">Ajoute au moins deux fichiers audio depuis ton appareil pour tester une transition. Aucun morceau n’est hébergé sur le site.</p></div>
 <ul id="queue"></ul>
 </section>

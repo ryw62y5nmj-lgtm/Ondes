@@ -66,7 +66,7 @@ async function addFiles(list){
   ensureCtx();
   const files=[...list].filter(f=>f.type.startsWith('audio/')||/\.(mp3|flac|m4a|wav|ogg|opus|aac|aif|aiff)$/i.test(f.name));
   if(!files.length){status('Aucun fichier audio reconnu.',true);return}
-  S.importing=true;$('import').disabled=true;
+  S.importing=true;$('import').setAttribute('aria-disabled','true');$('files').disabled=true;
   const first=S.tracks.length===0,fresh=[],dup=[],bad=[];
   for(const f of files){
     const t={id:S.nextId++,file:f,name:cleanName(f.name),status:'busy',buffer:null,analysis:null,peaks:null,duration:0,noMix:/\b(podcast|audiobook|livre audio)\b/i.test(f.name)};
@@ -84,7 +84,7 @@ async function addFiles(list){
     renderAll();
   }
   for(let i=S.tracks.length-1;i>=0;i--)if(S.tracks[i].status==='err'){if(i===S.cur)continue;S.tracks.splice(i,1)}
-  S.importing=false;$('import').disabled=false;
+  S.importing=false;$('import').removeAttribute('aria-disabled');$('files').disabled=false;
   const ok=fresh.filter(t=>t.status==='ok').length;
   status(bad.length?'Fichiers illisibles : '+bad.join(', '):ok+' titre(s) analysé(s). '+(dup.length?dup.length+' doublon(s) ignoré(s). ':'')+(S.tracks.filter(t=>t.status==='ok').length>=2?'Sélectionne « Écouter la transition ».':'Ajoute un autre titre pour tester AutoMix.'),bad.length>0);
   if(S.cur<0&&S.tracks.some(t=>t.status==='ok'))showIdle();
@@ -1045,19 +1045,19 @@ function playlistPanel(){
  const actions=document.createElement('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;min-width:0';panel.append(actions);
  const note=document.createElement('p');note.className='muted';note.textContent='Sauvegarde locale sur cet appareil.';note.setAttribute('role','status');
  const refresh=async()=>{const owner=playlistOwner();const rows=owner?(await playlistOp('readonly',s=>s.getAll())).filter(p=>p.owner===owner):[];const previous=select.value;select.replaceChildren(new Option('Choisir une playlist',''));for(const p of rows.sort((a,b)=>a.name.localeCompare(b.name)))select.add(new Option(p.name+' · '+p.files.length+' titres',p.id));if(rows.some(p=>p.id===previous))select.value=previous;};
- const run=fn=>async()=>{try{if(!playlistOwner()||!accountActive())throw Error('Connecte-toi avec un accès actif.');await fn()}catch(e){note.textContent='Playlist : '+(e.message||e)}};
+ const run=fn=>async()=>{try{if(!playlistOwner()||!accountActive())throw Error('Connecte-toi avec un accès actif.');await fn()}catch(e){note.textContent='Playlist : '+(e?.name==='QuotaExceededError'?'espace de stockage insuffisant sur cet appareil.':e.message||e)}};
  const selected=async()=>{const p=await playlistOp('readonly',s=>s.get(select.value));if(!p||p.owner!==playlistOwner())throw Error('Choisis une playlist.');return p};
  const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='flex:1 1 120px;min-width:0;padding:10px 12px;font-size:14px';b.onclick=run(fn);actions.append(b)};
- button('Enregistrer',async()=>{if(S.importing||!S.tracks.length)throw Error('Ajoute des titres et attends la fin de leur analyse.');const name=prompt('Nom de la playlist');if(!name?.trim())return;const p={id:crypto.randomUUID(),owner:playlistOwner(),name:name.trim().slice(0,100),files:S.tracks.filter(t=>t.status==='ok').map(t=>t.file)};if(!p.files.length)throw Error('Aucun titre prêt.');await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;note.textContent='Playlist enregistrée.'});
+ button('Enregistrer',async()=>{if(S.importing||!S.tracks.length)throw Error('Ajoute des titres et attends la fin de leur analyse.');const name=nameInput.value.trim();if(!name){nameInput.focus();throw Error('Saisis un nom de playlist avant d’enregistrer.')}const p={id:crypto.randomUUID(),owner:playlistOwner(),name:name.trim().slice(0,100),files:S.tracks.filter(t=>t.status==='ok').map(t=>t.file)};if(!p.files.length)throw Error('Aucun titre prêt.');await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;nameInput.value='';note.textContent='Playlist enregistrée sur cet appareil.'});
  button('Charger',async()=>{const p=await selected();if(S.importing)throw Error('Import en cours.');if(S.tracks.length&&!confirm('Remplacer la bibliothèque actuelle ?'))return;while(S.tracks.length)removeTrack(S.tracks.length-1);await addFiles(p.files);note.textContent='Playlist chargée : '+p.name});
  const extra=document.createElement('details');extra.style.cssText='width:100%;min-width:0';const summary=document.createElement('summary');summary.textContent='Options de playlist';summary.style.cssText='cursor:pointer;font-size:14px;padding:8px 0';extra.append(summary);panel.append(extra);
  button('Supprimer',async()=>{const p=await selected();if(!confirm('Supprimer la playlist '+p.name+' ?'))return;await playlistOp('readwrite',s=>s.delete(p.id));await refresh();note.textContent='Playlist supprimée.'});const del=actions.lastElementChild;actions.removeChild(del);del.style.cssText='width:100%;max-width:180px;padding:8px 12px;font-size:14px';extra.append(del);
- note.style.cssText='margin:0;font-size:12px;overflow-wrap:anywhere';panel.append(note);$('import').parentElement.after(panel);select.addEventListener('focus',()=>refresh().catch(e=>{note.textContent='Playlist : '+(e.message||e)}));
+ note.style.cssText='margin:0;font-size:12px;overflow-wrap:anywhere';panel.append(note);$('import').parentElement.after(panel);select.addEventListener('focus',()=>refresh().catch(e=>{note.textContent='Playlist : '+(e.message||e)}));refresh().catch(()=>{});
 }
 playlistPanel();
 
 const fileIn=$('files');
-$('import').onclick=()=>fileIn.click();
+// Le sélecteur natif est directement dans le bouton visuel : indispensable sur iOS/PWA.
 $('learnEnabled').addEventListener('change',()=>{learn.enabled=$('learnEnabled').checked;saveLearn();previewMemo.clear();renderLearn();rePrep('apprentissage activé/désactivé')});
 
 fileIn.onchange=()=>{if(fileIn.files.length)addFiles([...fileIn.files]);fileIn.value=''};
