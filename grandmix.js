@@ -10,6 +10,7 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
+import {incomingSourceAt} from './mix-clock.js?v=2612202510';
 import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201806';
 import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201806';
 
@@ -438,11 +439,12 @@ function beatIndex(beats,t){
 export function incomingMelodyAnchor(master,incoming,W,plan){
   const tf=tempoFit(master,incoming);
   if(!tf||!gridOk(incoming)||Math.abs(tf.gap)>GM.maxGap)return null;
-  const a=beatIndex(master.grid.beats,plan.exit.time+(plan.bDelay||0)*(plan.aRate?.rA??1));
-  const b=beatIndex(incoming.grid.beats,plan.entry.time),q=1/tf.k;
-  const j=b+(W.i0-a)*q, end=j+4*W.nb*q,beats=incoming.grid.beats;
+  if(plan.align===false)return null;
+  const q=1/tf.k,rate=(master.grid.beatBPM*(plan.aRate?.rA??1))/(tf.k*incoming.grid.beatBPM);
+  const beats=incoming.grid.beats,t=incomingSourceAt(plan,W.w0,rate);
+  const end=beatIndex(beats,incomingSourceAt(plan,W.w1??(W.w0+W.T),rate));
+  const j=beatIndex(beats,t);
   if(!Number.isFinite(j)||j<0||end>beats.length-1)return null;
-  const t=beatAt(beats,j);
   if(t<(incoming.audible?.start||0)||beatAt(beats,end)>(incoming.audible?.end??incoming.durationSec))return null;
   return {j,t,q};
 }
@@ -497,7 +499,7 @@ export async function buildGrandMix(o){
     const c=next,anchor=canPreview?incomingMelodyAnchor(aa,c.analysis,W,o.incomingPlan):null;
     if(anchor){
       const fr=await chromaOf(c);stop();
-      const bd=barsOf(fr,k=>beatAt(c.analysis.grid.beats,anchor.j+k*anchor.q),W.nb);
+      const bd=barsOf(fr,k=>incomingSourceAt(o.incomingPlan,W.w0+W.beatT[k],anchor.q),W.nb);
       const h=harmScore(barsA,bd,0);
       if(h.score>=GM.harmMin)
         incoming={...c,tf:fit,q:anchor.q,starts:[anchor],best:{s:0,sc:h.score,start:anchor},fr};
@@ -537,7 +539,14 @@ export async function buildGrandMix(o){
   // 6) donneurs étirés sur la grille, transposés, recalés
   const DS=[];
   for(const [i,c] of donors.entries()){
-    const g=c.analysis.grid,mapP=[];for(let k=-8;k<=4*W.nb+8;k++)mapP.push([beatAt(aa.grid.beats,W.i0+k)-W.w0,beatAt(g.beats,c.start.j+(k-c.kOff)*c.q)]);
+    const g=c.analysis.grid,mapP=[];
+    for(let k=-8;k<=4*W.nb+8;k++){
+      const masterTime=beatAt(aa.grid.beats,W.i0+k);
+      const donorTime=c===incoming?incomingSourceAt(o.incomingPlan,masterTime,
+        aa.grid.beatBPM*(o.incomingPlan.aRate?.rA??1)/(c.tf.k*c.analysis.grid.beatBPM)):
+        beatAt(g.beats,c.start.j+(k-c.kOff)*c.q);
+      mapP.push([masterTime-W.w0,donorTime]);
+    }
     const tA=Math.max(clipT0,c.useA-W.bar-0.5),tB=Math.min(clipT0+n/sr,c.useB+0.5),dA=mapAt(mapP,tA).d-2,dB=mapAt(mapP,tB).d+2;
     const buf=await c.load();stop();const s0=clamp(Math.floor(dA*buf.sampleRate),0,buf.length),s1=clamp(Math.ceil(dB*buf.sampleRate),0,buf.length);
     const L=buf.getChannelData(0).slice(s0,s1),R=buf.getChannelData(Math.min(1,buf.numberOfChannels-1)).slice(s0,s1);c.release&&c.release();
@@ -576,7 +585,7 @@ export async function buildGrandMix(o){
     for(let i=r0;i<r1;i++){let w=1;if(k>0&&i<i0+X)w=(i-(i0-X))/(2*X);if(k+2<edges.length&&i>i1-X)w=Math.min(w,((i1+X)-i)/(2*X));w=clamp(w,0,1);outL[i]+=w*r.L[i-r0];outR[i]+=w*r.R[i-r0];vL[i]+=w*r.VL[i-r0];vR[i]+=w*r.VR[i-r0]}
   }
   const vocShare=vn?vs/vn:0;
-  if(vocShare<0.05)return {ok:false,why:'presque pas de voix dans ce passage (part de la voix '+Math.round(vocShare*100)+' %)',gm,info,metrics:timing(false)};
+  // Les titres instrumentaux restent admissibles.
   // 8) limiteur et vérification
   const f=await engine.call({op:'gmFinish',sr,IL:outL,IR:outR,VL:vL,VR:vR,oL,oR,clipT0,gm,ceil:Math.max(0.891,pk),diag:!!o.diag},[outL.buffer,outR.buffer,vL.buffer,vR.buffer,oL.buffer,oR.buffer]);stop();
   const M={...f.metrics,vocShare:+vocShare.toFixed(2),levels:stats,align:gm.donors.map(d=>d.align),sepCalls:info.sep,sepMs:Math.round(info.sepMs),durationSec:W.T,ms:Math.round(now()-T0)},bad=[];
@@ -584,7 +593,8 @@ export async function buildGrandMix(o){
   if(M.holeSec>=GM.holeSec)bad.push('creux de niveau de '+(-M.holeDb)+' dB pendant '+M.holeSec+' s');
   const clkRef=Math.max(M.clicksOrig,...gm.donors.map(d=>d.clicksIn||0));M.clicksRef=clkRef;
   if(M.clicks-clkRef>GM.maxClickAdd)bad.push('craquements ('+M.clicks+'/s contre '+clkRef+'/s dans les titres d\'origine)');
-  for(const d of gm.donors)if(d.align&&d.align.ok&&Math.abs(d.align.afterMs)>GM.maxAlignMs)bad.push('calage de '+d.name.slice(0,20)+' à '+d.align.afterMs+' ms');
+  for(const d of gm.donors)if(!d.align?.ok)bad.push('calage non mesurable : '+d.name.slice(0,20));
+  else if(Math.abs(d.align.afterMs)>GM.maxAlignMs)bad.push('calage de '+d.name.slice(0,20)+' à '+d.align.afterMs+' ms');
   return {ok:!bad.length,why:bad.join(' ; '),gm,L:f.L,R:f.R,a0,n,clipT0,metrics:M,diag:f.diag};
   }catch(e){if(e?.code==='GM_LATE')return {ok:false,late:true,why:e.message,metrics:timing(true)};throw e}
 }
