@@ -264,6 +264,12 @@ export function gmGains(gm,t){
       const x=smoothstep((t-t1+fo)/(2*fo));set(s,r,1-x);set(next[r],r,x);
     }else set(s,r,1);
   }
+  // Le motif annoncé s'efface quand le titre natif entre. Éviter de jouer
+  // deux fois sa mélodie, puis laisser les instruments sortants au fondu.
+  if(gm.melodyRelease){
+    const m=gm.melodyRelease,x=smoothstep((t-m.t+m.bar/2)/m.bar);
+    g.A.other*=1-x;for(const d of g.D)d.other*=1-x;
+  }
   const c=gmCut(gm,t);g.cut=c;if(c>0)for(const r of ROLES){g.A[r]*=1-c;for(const d of g.D)d[r]*=1-c}
   // Le filtre de la voix suit le fondu de batterie, plutôt que de changer d'un coup.
   g.hp=g.D.reduce((sum,d)=>sum+d.drums,0);g.o=originalWeight(gm,t);
@@ -419,6 +425,25 @@ function rng(seed){let a=seed>>>0||1;return ()=>{a|=0;a=a+0x6D2B79F5|0;let t=Mat
 export function eligibleGrandMixDonor(candidate,incomingKey){
   return incomingKey==null||candidate.key!==incomingKey;
 }
+// Position fractionnaire d'un instant sur la grille des temps.
+function beatIndex(beats,t){
+  const i=nearestIdx(beats,t);
+  if(i<0||beats.length<2)return NaN;
+  const j=clamp(t<beats[i]?i-1:i,0,beats.length-2);
+  return j+(t-beats[j])/(beats[j+1]-beats[j]);
+}
+// Place la mélodie du prochain titre sur le même temps que son entrée réelle.
+export function incomingMelodyAnchor(master,incoming,W,plan){
+  const tf=tempoFit(master,incoming);
+  if(!tf||!gridOk(incoming)||Math.abs(tf.gap)>GM.maxGap)return null;
+  const a=beatIndex(master.grid.beats,plan.exit.time+(plan.bDelay||0)*(plan.aRate?.rA??1));
+  const b=beatIndex(incoming.grid.beats,plan.entry.time),q=1/tf.k;
+  const j=b+(W.i0-a)*q, end=j+4*W.nb*q,beats=incoming.grid.beats;
+  if(!Number.isFinite(j)||j<0||end>beats.length-1)return null;
+  const t=beatAt(beats,j);
+  if(t<(incoming.audible?.start||0)||beatAt(beats,end)>(incoming.audible?.end??incoming.durationSec))return null;
+  return {j,t,q};
+}
 export async function buildGrandMix(o){
   const {engine,A,separate}=o,log=o.log||(()=>{});
   const now=()=>(typeof performance!=='undefined'?performance.now():Date.now()),T0=now(),sr=A.buffer.sampleRate,aa=A.analysis,rnd=rng(o.seed||1),info={sep:0,sepMs:0};
@@ -453,6 +478,22 @@ export async function buildGrandMix(o){
     if(others.length){grv=others[0];bassFrom=grv}
     else{const dr=usable.filter(c=>c!==mel).sort((x,y)=>Math.abs(x.tf.gap)-Math.abs(y.tf.gap));if(dr.length){grv=dr[0];bassFrom=mel}else{grv=mel;bassFrom=mel}}}
   else{grv=usable.sort((x,y)=>(y.starts[0].lu-Math.abs(y.tf.gap)*20)-(x.starts[0].lu-Math.abs(x.tf.gap)*20))[0];bassFrom=null}
+  // En raccord, seule la mélodie du titre entrant peut remplacer celle du titre courant.
+  // Sans préambule mélodique calable, conserver la transition normale.
+  let incoming=null;
+  if(o.handoff&&o.incomingPlan){
+    const c=(o.cands||[]).find(x=>x.key===o.incomingKey);
+    const anchor=c&&incomingMelodyAnchor(aa,c.analysis,W,o.incomingPlan);
+    if(!anchor)return {ok:false,why:'préambule du titre entrant insuffisant ou tempo incompatible'};
+    const fr=await chromaOf(c);stop();
+    const bd=barsOf(fr,k=>beatAt(c.analysis.grid.beats,anchor.j+k*anchor.q),W.nb);
+    const h=harmScore(barsA,bd,0);
+    if(h.score<GM.harmMin)return {ok:false,why:'mélodie du titre entrant incompatible avec ce passage'};
+    incoming={...c,tf:tempoFit(aa,c.analysis),q:anchor.q,starts:[anchor],best:{s:0,sc:h.score,start:anchor},fr};
+    mel=incoming;
+    const rhythm=H[0]||usable[0];
+    grv=rhythm;bassFrom=rhythm;
+  }
   const donors=[];const idOf=c=>{if(!c)return null;let i=donors.indexOf(c);if(i<0){donors.push(c);i=donors.length-1}return i};
   const roles={mel:idOf(mel),drums:idOf(grv),bass:bassFrom?idOf(bassFrom):'A'};
   const stages=makeStages(W,roles,rnd),cuts=W.handoff?[]:makeCuts(W,stages,rnd);
@@ -460,17 +501,19 @@ export async function buildGrandMix(o){
   const tunA=aa.key?.tuningCents||0;
   for(const [i,c] of donors.entries()){
     const first=stages.find(s=>ROLES.some(r=>s.src[r]===i)),uf=first?first.u0:0,tonal=stages.some(s=>s.src.other===i||s.src.bass===i);
-    if(c!==mel&&!tonal)c.start=c.starts[0];else c.start=c.best.start;
+    if(c===incoming)c.start=c.best.start;
+    else if(c!==mel&&!tonal)c.start=c.starts[0];else c.start=c.best.start;
     c.kOff=16*uf;
     if(c!==mel&&tonal){ // basse d'un second titre : accord recalculé avec son vrai placement
       const barsD=barsOf(c.fr,k=>beatAt(c.analysis.grid.beats,c.start.j+(k-c.kOff)*c.q),W.nb,uf*4),h=harmScore(barsA.slice(uf*4),barsD,c.best.s);
       if(h.score-GM.shiftCost*Math.abs(c.best.s)<GM.harmMin){for(const s of stages)if(s.src.bass===i)s.src.bass=mel?roles.mel:'A';c.note='basse gardée : accord insuffisant à cet endroit ('+h.score+')'}}
     const tonal2=stages.some(s=>s.src.other===i||s.src.bass===i);
-    c.shift=tonal2?c.best.s+clamp((tunA-(c.analysis.key?.tuningCents||0))/100,-0.5,0.5):0;
+    c.shift=c===incoming?0:tonal2?c.best.s+clamp((tunA-(c.analysis.key?.tuningCents||0))/100,-0.5,0.5):0;
     c.useA=Math.min(...stages.filter(s=>ROLES.some(r=>s.src[r]===i)).map(s=>s.t0));c.useB=Math.max(...stages.filter(s=>ROLES.some(r=>s.src[r]===i)).map(s=>s.t1));
   }
   const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.6,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
   const gm={v:1,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
+    melodyRelease:incoming?{donor:roles.mel,t:o.incomingPlan.exit.time-W.w0,bar:W.bar}:null,
     donors:donors.map(c=>({key:c.key,idx:c.idx,name:c.name,shift:+c.shift.toFixed(2),gapPct:+(c.tf.gap*100).toFixed(1),harm:c.best.sc,startSec:+c.start.t.toFixed(1),note:c.note||''}))};
   // 5) clip : du début du passage − marge à la fin + traîne, échantillon pour échantillon sur le titre en cours
   const a0=Math.max(0,Math.round((W.w0-m)*sr)),clipT0=a0/sr-W.w0,n=Math.min(A.buffer.length-a0,Math.round((W.T+GM.tailSec-clipT0)*sr));
