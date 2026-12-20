@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {gmGains,grandMixHandoffEnd,gmWindow} from './grandmix.js';
+import {gmGains,grandMixHandoffEnd,gmWindow,eligibleGrandMixDonor} from './grandmix.js';
 import {planTransition} from './engine.js';
 const gm={T:16,beat:.5,bar:2,nb:8,oT0:-.6,donors:[{},{}],stages:[
  {t0:0,t1:8,src:{other:0,drums:'A',bass:'A'}},
@@ -38,4 +38,10 @@ test('GrandMix couvre le recouvrement entier, même avec tempo modifié',()=>{
  const end=grandMixHandoffEnd({exit:{time:300},Lo:10});
  const w=gmWindow(a,30,end+5,()=>0,end);
  assert.equal(w.ok,true);assert.ok(w.w1>=end);
+});
+
+test('le titre entrant ne peut pas être utilisé deux fois au raccord',()=>{
+ assert.equal(eligibleGrandMixDonor({key:'B'},'B'),false);
+ assert.equal(eligibleGrandMixDonor({key:'C'},'B'),true);
+ assert.equal(eligibleGrandMixDonor({key:'B'},null),true);
 });
