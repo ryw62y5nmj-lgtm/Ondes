@@ -45,3 +45,16 @@ test('le titre entrant ne peut pas être utilisé deux fois au raccord',()=>{
  assert.equal(eligibleGrandMixDonor({key:'C'},'B'),true);
  assert.equal(eligibleGrandMixDonor({key:'B'},null),true);
 });
+import {incomingMelodyAnchor} from './grandmix.js';
+test('la mélodie entrante rejoint son point de lecture sur la grille',()=>{
+ const beats=Array.from({length:801},(_,i)=>i*.5);
+ const song={durationSec:400,audible:{start:0,end:400},grid:{beatBPM:120,confidence:1,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}};
+ const a=incomingMelodyAnchor(song,song,{i0:80,nb:8},{exit:{time:50},entry:{time:30}});
+ assert.equal(a.j,40);assert.equal(a.q,1);
+ assert.equal(incomingMelodyAnchor(song,song,{i0:0,nb:8},{exit:{time:50},entry:{time:0}}),null);
+});
+test('la mélodie annoncée s’efface au relais',()=>{
+ const m={...gm,melodyRelease:{donor:0,t:8,bar:2}};
+ assert.equal(gmGains(m,8).D.reduce((s,d)=>s+d.other,0),0.5);
+ assert.equal(gmGains(m,9).D[1].other,0);
+});
