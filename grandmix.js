@@ -56,6 +56,12 @@ const gridOk=a=>{const g=a?.grid;return !!(g&&Number.isFinite(g.beatBPM)&&g.beat
 
 /* Passage remixé dans le titre en cours : il finit le plus près possible du début de la transition (sur un temps fort, de préférence une phrase),
    commence lui aussi sur un début de phrase, hors intro et outro, et dure le plus possible (32, 24 ou 16 mesures, 62 s au plus). */
+// Position source de la fin du recouvrement. Le rendu GrandMix doit couvrir
+// toute l'entrée du titre suivant, y compris si le sortant est étiré.
+export function grandMixHandoffEnd(plan){
+  const rate=plan.aRate?.rA??1;
+  return plan.exit.time+plan.Lo*rate+0.30;
+}
 export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0){
   if(!gridOk(a))return {ok:false,why:'grille des temps trop incertaine pour caler d\'autres titres'};
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
