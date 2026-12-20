@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {rateIntegral} from './mix-clock.js?v=2612202630';
+import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612202640';
 import {stemGains,zpf} from './dsp.js?v=2612201806';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
@@ -119,8 +119,9 @@ function tempoMatch(a,b,localA,localB){
 }
 // Mesure dans la fenêtre réellement entendue, et non le BPM médian du fichier.
 export function localGridTempo(grid,start,count,fallback){
-  const db=grid?.downbeats||[],end=Math.min(db.length-1,start+Math.max(1,count));
-  const span=db[end]-db[start],n=end-start;
+  const db=grid?.downbeats||[],end=Math.min(db.length-1,start+Math.max(0.5,count));
+  const i=Math.floor(end),q=end-i,endT=q>1e-9?db[i]+q*(db[i+1]-db[i]):db[i];
+  const span=endT-db[start],n=end-start;
   return n>0&&Number.isFinite(span)&&span>0?240*n/span:fallback;
 }
 
@@ -201,6 +202,54 @@ function rateMap(mode,r0,Lo,hold,ramp,barSec,T){
   const t1=Lo+hold*barSec,t2=t1+ramp*barSec,pts=[[0,r0],[t1,r0]];
   for(let i=1;i<=12;i++){const q=i/12,e=0.5-0.5*Math.cos(Math.PI*q);pts.push([t1+q*(t2-t1),r0+(1-r0)*e])}
   pts.push([T+1,1]);return pts;
+}
+// Les réglages de vitesse se partagent en logarithme : A × rA = B × k × rB.
+export function adaptiveDeckRates(match,{masterTempo=false,keyA=0.5,keyB=0.5}={}){
+  const R=match.rate;
+  if(match.mode==='echo'||!Number.isFinite(R)||R<=0)return {w:0,rA:1,rB:1};
+  const gap=Math.abs(Math.log(R));
+  let w=masterTempo||gap<0.003?0:clamp((gap<0.03?0.25:0.5)+0.15*(keyB-keyA),0.15,0.65);
+  let rA=clamp(Math.pow(R,-w),0.94,1.06);
+  w=gap>1e-9?-Math.log(rA)/Math.log(R):0;
+  return {w,rA,rB:R*rA};
+}
+// Correspondance des mesures : chaque segment de la courbe conserve exactement
+// la distance source B requise. L'interpolation est continue aux frontières.
+export function gridRatePoints(a,b,e,f,N,k,rA){
+  const at=(grid,x)=>{const i=Math.floor(x),q=x-i;if(i<0||i>=grid.length)return NaN;if(q<1e-9)return grid[i];return i+1<grid.length?grid[i]+q*(grid[i+1]-grid[i]):NaN};
+  // Les temps détectés servent de points d'ancrage si les deux grilles sont fiables.
+  const beatPosition=(g,start,x)=>{
+    const db=g?.downbeats||[],beats=g?.beats||[],whole=Math.floor(x),part=x-whole;
+    if(part<1e-8)return db[start+whole]??NaN;
+    const anchor=db[start+whole];if(!Number.isFinite(anchor)||beats.length<2)return NaN;
+    let lo=0,hi=beats.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(beats[m]<anchor)lo=m;else hi=m}
+    const i=Math.abs(beats[lo]-anchor)<Math.abs(beats[hi]-anchor)?lo:hi;
+    const interval=(beats[Math.min(i+1,beats.length-1)]-beats[Math.max(i-1,0)])/2;
+    if(!(interval>0)||Math.abs(beats[i]-anchor)>0.18*interval)return NaN;
+    return at(beats,i+4*part);
+  };
+  const make=sub=>{
+    const A=a?.downbeats||[],B=b?.downbeats||[],times=[],rates=[];
+    const pos=(g,db,start,x)=>sub===1?at(db,start+x):beatPosition(g,start,x);
+    for(let n=0;n<=N*sub;n++){
+      const t=(pos(a,A,e,n/sub)-A[e])/rA,source=pos(b,B,f,n/(sub*k))-B[f];
+      if(!Number.isFinite(t)||!Number.isFinite(source))return null;
+      if(n){const dt=t-times[n-1],prev=pos(b,B,f,(n-1)/(sub*k))-B[f];if(dt<=0||source<=prev)return null;rates.push((source-prev)/dt)}
+      times.push(t);
+    }
+    if(!rates.length||Math.max(...rates)-Math.min(...rates)<0.004)return null;
+    const edge=[rates[0]];for(let i=1;i<rates.length;i++)edge.push((rates[i-1]+rates[i])/2);edge.push(rates.at(-1));
+    const points=[[0,edge[0]]];
+    for(let i=0;i<rates.length;i++){
+      const mid=2*rates[i]-(edge[i]+edge[i+1])/2;
+      points.push([(times[i]+times[i+1])/2,mid],[times[i+1],edge[i+1]]);
+    }
+    return points.every(([,r])=>Number.isFinite(r)&&r>=0.76&&r<=1.30)?points:null;
+  };
+  if((a?.confidence??0)>=0.75&&(b?.confidence??0)>=0.75&&a?.beats?.length&&b?.beats?.length){
+    const beats=make(4);if(beats)return beats;
+  }
+  return make(1);
 }
 function integrate(points,t){return rateIntegral(points,t)}
 
@@ -537,16 +586,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   // « debut » : B démarre sur son premier temps fort audible (rien n'est sauté) ; « dj » : l'intro peut être sautée (jusqu'à 32 mesures)
   const s0B=(b.sections||[])[0],introEnd=entryMode!=='dj'||!s0B?b.audible.start:s0B.label==='intro?'?s0B.end:Math.min(s0B.end,b.audible.start+16*iB.barDur);
   const entriesAll=entryMode==='dj'?[0,2,4,8,12,16,24,32]:[fFirst];
-  // Partage du changement de tempo : le sortant en porte toujours une part (jamais l'entrant seul).
-  // Petit écart (≤ 3 %) : le sortant seul change de vitesse, l'entrant reste intact. Au-delà : partage, le sortant en porte 65 % (≤ 8 %) ou 50 % ;
-  // le titre le plus « tonal » (tonalité nette) est le plus protégé, car l'étirement s'entend davantage sur des notes tenues que sur des percussions.
-  const share=(()=>{if(tm.mode==='echo')return null;const R=tm.rate,g=Math.abs(Math.log(R))*100;let w=g<=3?1:g<=8?0.65:0.5;
-    if(w<1)w=clamp(w+0.15*((b.key?.conf??0.5)-(a.key?.conf??0.5)),0.35,1);
-    // Sortie travaillée : le sortant joue seul pendant au moins ~9,5 s (2 à 6 mesures) avant l'arrivée de l'entrant, et ses effets commencent là.
-    // Aucun risque de dissonance (l'entrant n'est pas encore là) : on entend le sortant se transformer, comme dans l'AutoMix d'Apple (~15 s).
-    const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6);
-    w=0; // Le sortant reste la référence ; seul l'entrant est étiré.
-    const rA=1;return {w,rA,R,leadBars,preBars:Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)))}})();
+  // Le partage est calculé par candidat, à partir des tempos dans les zones jouées.
   const gen=tech=>{
     const spec=SPEC[tech],sync=spec.sync,mode=sync?tm.mode:'echo';
     const hold=sync?cfg.holdBars:0,ramp=sync?cfg.rampBars+(Math.abs(tm.gap)>CONFIG.gap.direct?2:0):0;
@@ -562,9 +602,6 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
         if(t0<CONFIG.minPlayedFrac*a.durationSec&&!opts.allowEarly)continue;
         const t1=barTime(iA,e+N);if(t1>Ea+0.3*barA)continue;
         if(t1<Ea-CONFIG.earlyOutroSec)continue;
-        const sh=sync&&mode!=='echo'?share:null,rA=sh?sh.rA:1,preSrc=sh?sh.preBars*barA:0;
-        if(sh&&t0-preSrc<Math.max(minStart,a.audible.start+1))continue; // la rampe du sortant doit commencer après la position de lecture
-        const LoReal=(t1-t0)/rA,bs=LoReal/N;
         const phrase=Math.min(1,0.6*PHA(e+N)+0.4*PHA(e)+(secA.has(e+N)?0.3:0)+(secA.has(e)?0.2:0)),endAlign=clamp(1-Math.abs(t1-Ea)/(3*barA));
         const sect=(noveltyA[e+N]||noveltyA[e]||0)/nvA,inFade=a.fadeOut&&t0>=a.fadeOut.start-0.5;
         const outroDistance=Ea-t1;
@@ -575,13 +612,22 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           if(f>=iB.db.length)break;
           const tf=iB.db[f];if(tf<b.audible.start-0.1)continue;
           if(f>fFirst&&tf>introEnd+0.3)continue; // style DJ : on peut sauter l'intro, jamais le premier couplet ni le refrain
-          const tLocalA=240*N/(t1-t0),tLocalB=localGridTempo(b.grid,f,Math.max(1,Math.round(N/tm.k)),tm.tB);
+          const tLocalA=240*N/(t1-t0),tLocalB=localGridTempo(b.grid,f,Math.max(0.5,N/tm.k),tm.tB);
           const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
           if(sync&&mode!=='echo'&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
-          const rampN=sync&&Math.abs(local.rate*rA-1)<1e-4?0:sync?cfg.rampBars+(Math.abs(local.gap)>CONFIG.gap.direct?2:0):0;
+          const baseRates=adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
+          const sh=sync&&localMode!=='echo'?baseRates:null,rA=sh?sh.rA:1;
+          const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6),preBars=Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)));
+          const preSrc=sh?preBars*barA:0;
+          if(sh&&t0-preSrc<Math.max(minStart,a.audible.start+1))continue;
+          const LoReal=(t1-t0)/rA,bs=LoReal/N;
+          const gridPts=sh?gridRatePoints(a.grid,b.grid,e,f,N,local.k,rA):null;
+          const rTail=gridPts?gridPts.at(-1)[1]:local.rate*rA;
+          const rampN=sync&&Math.abs(rTail-1)<1e-4?0:sync?cfg.rampBars+(Math.abs(local.gap)>CONFIG.gap.direct?2:0):0;
           const T=LoReal+(sync?hold+rampN:(spec.tailBars||2))*bs;
-          const rm=rateMap(localMode,local.rate*rA,LoReal,hold,localMode==='echo'?0:rampN,bs,T),span=integrate(rm,T);
+          const tail=rateMap(localMode,rTail,LoReal,hold,localMode==='echo'?0:rampN,bs,T);
+          const rm=gridPts?[...gridPts,...tail.slice(1).filter(([t])=>t>LoReal+1e-6)]:tail,span=integrate(rm,T);
           if(tf+span+1.5>Eb)continue;
           const sEntry=0.45*(f===fFirst?0.9:secB.has(f)?0.85:PHB(f)>=1?0.75:0.5)+0.25*((noveltyB[f]||0)/nvB)+0.3*(1-clamp(f/32));
           const relA=(barLA[e]??a.loudness.integratedLUFS)-a.loudness.integratedLUFS,relB=(barLB[f]??b.loudness.integratedLUFS)-b.loudness.integratedLUFS;
@@ -597,7 +643,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           // voix en avance : l'entrant doit commencer un couplet 1 ou 2 mesures après son entrée (sa voix démarre dans le recouvrement)
           const sVoc=spec.vocal?(secB.has(f+1)?1:secB.has(f+2)?0.8:0.5*PHB(f+1)):null;
           const score=spec.vocal?0.38*sExit+0.15*sEntry+0.37*sVoc+0.1*lvl+jitter:spec.drop?0.3*sExit+0.12*sEntry+0.33*sDrop+0.17*aLive+0.08*lvl+jitter:0.5*sExit+0.3*sEntry+0.2*lvl+jitter;
-          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,score,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,aRate:sh?{w:sh.w,rA,preBars:sh.preBars,preSrc,P:2*preSrc/(1+rA)}:null});
+          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,score,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
         }
       }
       if(cands.length){cands.sort((x,y)=>y.score-x.score);byN.push({N,cands});if(byN.length>=4)break}
@@ -693,6 +739,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       else ex.push('Tempo partagé (écart de '+(Math.abs(tm.gap)*100).toFixed(1).replace('.',',')+' %'+(tm.k===1?'':', octave ×'+tm.k)+') : le sortant passe en douceur de '+f1(tm.tA)+' à '+f1(tM)+' BPM sur les '+ar.preBars+' mesures qui précèdent le mélange et porte '+Math.round(ar.w*100)+' % du changement ; l\'entrant est joué à '+f1(tBp)+' BPM au lieu de '+f1(tm.tB)+' pendant le recouvrement, puis retrouve son tempo d\'origine après la sortie complète du sortant ('+c.hold+' mesure(s) au tempo commun, puis rampe de '+c.ramp+' mesures).');
     }
     else ex.push('Écart de tempo de '+(Math.abs(tm.gap)*100).toFixed(1)+' % : l\'entrant n\'est pas étiré, il garde son tempo d\'origine ('+tm.tB.toFixed(1)+' BPM) ; aucun calage kick/clap n\'est possible, la bascule se fait sur un temps fort.');
+    if(c.gridAdaptive)ex.push('Tempo variable : la vitesse de l’entrant suit les mesures réelles, avec une courbe continue et sans saut.');
     ex.push('Phrasé : sortie au début de la mesure '+c.e+', bascule sur la mesure '+(c.e+c.N)+' ('+phraseWord(c.e+c.N)+'), entrée sur la mesure '+c.f+' de l\'entrant ('+phraseWord(c.f)+').');
     ex.push(H.text+(H.tier==='clash'&&sync?' Recouvrement limité à '+c.N+' mesures.':''));
     {const lab=v=>v<0.8?'légers':v>1.1?'marqués':'moyens';
@@ -708,7 +755,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     return {ok:true,intensity,intensityAuto:!!opts.autoReason,length:opts.length||null,entryMode,technique:tech,tempo:{...tm,tA:tm.tA,tB:tm.tB,gapPct:+(tm.gap*100).toFixed(2)},harmony:H,
       exit:{bar:c.e,time:+c.t0.toFixed(3)},clipStart:c.aRate?+(c.t0-c.aRate.preSrc).toFixed(4):null,preSec:c.aRate?+c.aRate.P.toFixed(4):0,
       aRate:c.aRate?{w:+c.aRate.w.toFixed(2),rA:+c.aRate.rA.toFixed(5),preBars:c.aRate.preBars,preSrc:+c.aRate.preSrc.toFixed(4),tempo:+(tm.tA*c.aRate.rA).toFixed(2)}:null,entry:{bar:c.f,time:+iB.db[c.f].toFixed(3)},overlapBars:c.N,Lo:+c.Lo.toFixed(3),barSec:+c.barSec.toFixed(4),beatSec:+beat.toFixed(4),
-      holdBars:c.hold,rampBars:sync&&c.mode!=='echo'?c.ramp:0,T:+c.T.toFixed(3),inputSpan:+c.span.toFixed(3),rate:{points:c.rm,overlap:tm.rate},
+      holdBars:c.hold,rampBars:sync&&c.mode!=='echo'?c.ramp:0,T:+c.T.toFixed(3),inputSpan:+c.span.toFixed(3),rate:{points:c.rm,overlap:c.rm[0][1],gridAdaptive:c.gridAdaptive},
       align:sync&&c.mode!=='echo',bDelay:0,...extra,loop:extra.loop||null,lead:lead?{P:lead.P,curves:lead.curves}:null,
       automation,effects,fx:{out:+fx.out.v.toFixed(2),in:+fx.in.v.toFixed(2)},gains:{A:normGain(a),B:normGain(b)},scores:{total:+c.score.toFixed(3),exit:+c.sExit.toFixed(3),entry:+c.sEntry.toFixed(3),level:+c.lvl.toFixed(3),...(c.sDrop!=null?{drop:+c.sDrop.toFixed(3),dropRise:+c.dropRise.toFixed(1)}:{})},
       explanation:ex,names:{a:a.id,b:b.id}};
@@ -928,7 +975,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   let Aprep=plan.aRate?(opts.prepCache&&opts.prepCache.get('A|'+aKey)):null;
   if(plan.aRate&&!Aprep){
     const rA=plan.aRate.rA,P=plan.preSec,s0=Math.round(plan.clipStart*sr),s1=Math.min(A.buffer.length,s0+Math.round((plan.aRate.preSrc+(plan.Lo+0.6)*rA+0.5)*sr));
-    const pts=[[0,1]];for(let i=1;i<=12;i++){const q=i/12;pts.push([q*P,1+(rA-1)*(0.5-0.5*Math.cos(Math.PI*q))])}pts.push([P+plan.T+2,rA]);
+    const pts=leadRatePoints(P,rA);pts.push([P+plan.T+2,rA]);
     const L=A.buffer.getChannelData(0).slice(s0,s1),R=A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)).slice(s0,s1);
     const r=await engine.call({op:'stretchTest',sr,L,R,startIn:0,n:Math.round((P+plan.Lo+0.4)*sr),rate:pts},[L.buffer,R.buffer]);
     Aprep={L:r.L,R:r.R,off:Math.round(P*sr)};if(opts.prepCache)opts.prepCache.set('A|'+aKey,Aprep);
