@@ -1,6 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
+import {rateIntegral} from './mix-clock.js?v=2612202510';
 import {stemGains,zpf} from './dsp.js?v=2612201806';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
@@ -194,7 +195,7 @@ function rateMap(mode,r0,Lo,hold,ramp,barSec,T){
   for(let i=1;i<=12;i++){const q=i/12,e=0.5-0.5*Math.cos(Math.PI*q);pts.push([t1+q*(t2-t1),r0+(1-r0)*e])}
   pts.push([T+1,1]);return pts;
 }
-function integrate(points,t){const r=tt=>{for(let i=1;i<points.length;i++)if(tt<=points[i][0]){const a=points[i-1],b=points[i];return a[1]+(b[1]-a[1])*(tt-a[0])/Math.max(1e-9,b[0]-a[0])}return points[points.length-1][1]};let s=0;const h=0.005;for(let x=0;x<t;x+=h)s+=r(x+Math.min(h,t-x)/2)*Math.min(h,t-x);return s}
+function integrate(points,t){return rateIntegral(points,t)}
 
 /* ---------------- Automation explicite par technique ---------------- */
 const Pt=(t,v,curve='lin')=>({t,v,curve});
@@ -1057,6 +1058,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   v.maxEqGain=+maxAutoGain.toFixed(3);v.energyHole={db:+holeDb.toFixed(1),sec:+holeSec.toFixed(1),at:+holeAt.toFixed(1)};
   if(maxAutoGain>1.0001)viol.push('Un gain d\'égalisation dépasse 1 (boost) : '+maxAutoGain.toFixed(2));
   if(T<CONFIG.minTransitionSec)viol.push('Durée sous '+CONFIG.minTransitionSec+' s');
+  if(opts.requireMeasuredAlign&&plan.align&&!v.align.measured)viol.push('Calage du raccord non mesurable');
   if(v.align.measured&&Math.max(Math.abs(v.align.afterMs),Math.abs(v.align.firstHalfMs),Math.abs(v.align.secondHalfMs))>V.maxAlignMs)viol.push('Calage '+v.align.firstHalfMs+' / '+v.align.secondHalfMs+' ms (> '+V.maxAlignMs+' ms)');
   if(stems.bassOverlapSec>V.maxBassOverlapSec&&!plan.allowBassOverlap)viol.push('Deux basses simultanées pendant '+stems.bassOverlapSec+' s');
   const maxDevLU=decks.stems?V.maxLoudnessDevLUStems:V.maxLoudnessDevLU; // pistes : écart au plan (estimation de l'énergie des pistes, d'où un peu plus de marge)
@@ -1086,7 +1088,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     ...(vx.tP!=null?[{type:'percBreak',start:f2(vx.tP),end:f2(vx.tC)}]:vx.clash?[{type:'melCut',start:f2(vx.Tm),end:f2(vx.Tm+0.03)}]:[{type:'melX',start:f2(vx.Tm-vx.r),end:f2(vx.Tm+vx.r)}]),
     {type:'stemCut',start:f2(vx.tC),end:f2(vx.tC+0.02)},
     {type:'voxIn',start:f2(vx.tVb??vx.Tm),end:f2((vx.tVb??vx.Tm)+(vx.beat||0.5))}].sort((a,b)=>a.start-b.start):plan.effects;
-  return {buffer:mixBuf,resume,plan:{...plan,effects,verifier:v,stemsUsed:decks.stems,stemsMs:decks.stems?sepMs:null,stemView:decks.view||null},T};
+  return {buffer:mixBuf,resume,plan:{...plan,rate:{...plan.rate,points:pointsFor(trim)},effects,verifier:v,stemsUsed:decks.stems,stemsMs:decks.stems?sepMs:null,stemView:decks.view||null},T};
 }
 /* Essaie les plans dans l'ordre et joue le premier qui passe la vérification.
    - un échec de calage ou de tempo tient au point de mix (même étirement pour toutes les techniques) : les autres plans au même point sont sautés ;
