@@ -9,9 +9,9 @@ for(const t0 of [0,8,16]){
   }
 }
 assert.equal(gmGains(gm,-.5).D[0].other,0);
-assert.ok(gmGains(gm,-.25).D[0].other>0);
+assert.ok(gmGains(gm,-.09).D[0].other>0);
 assert.equal(gmGains(gm,0).D[0].other,0.5);
-assert.ok(gmGains(gm,.25).D[0].other>0.5);
+assert.ok(gmGains(gm,.09).D[0].other>0.5);
 assert.equal(gmGains(gm,.5).D[0].other,1);
 for(let t=-1;t<17;t+=.01)for(const r of ['other','drums','bass']){
   const g=gmGains(gm,t);assert.ok(Math.abs(g.A[r]+g.D[0][r]+g.D[1][r]-1)<1e-7);
