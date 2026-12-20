@@ -501,7 +501,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const recent=opts.recentTechniques||[],forced=!!opts.technique;
   // Les effets avec coupure restent disponibles sur demande explicite.
   if(!forced){
-    const abrupt=new Set(['stem-drop','cut','brake','vocal-over','foreshadow','echo-out']);
+    const abrupt=new Set(['stem-drop','cut','brake','vocal-over','foreshadow']);
     ordered.list=ordered.list.filter(t=>!abrupt.has(t));
     if(!ordered.list.length)ordered.list=['crossfade'];
   }
@@ -713,7 +713,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const noAlignedPoint=!plans.some(p=>p.align);
   // Même si un cut tient encore, tenter un écho filtré dans ce temps restant si aucun mix calé n'est possible.
   if(!noAlignedPoint||!plans.length||(!forced&&!plans.some(p=>FILTERED_TECHNIQUES.has(p.technique)))){
-    for(const t of forced?['echo-out','cut']:['crossfade']){if(plans.some(p=>p.technique===t))continue;const g=gen(t)[0];if(g){
+    for(const t of forced||noAlignedPoint?['echo-out','cut']:['crossfade']){if(plans.some(p=>p.technique===t))continue;const g=gen(t)[0];if(g){
       g.fallback=!noAlignedPoint;
       g.explanation.unshift(noAlignedPoint?'Repli : aucun point de mix calé disponible dans le temps restant ; transition sans étirement.':'Repli : les mix calés n\'ont pas passé la vérification de calage sur ce titre ; transition sans étirement à la place.');
       if(noAlignedPoint&&t==='echo-out'&&!forced)plans.unshift(g);else plans.push(g)
