@@ -147,9 +147,15 @@ async function cloudSeparateOne(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=
       if(e instanceof TypeError)throw new Error('serveur injoignable (pas de réseau ?)');throw e}
     finally{clearTimeout(to);signal?.removeEventListener('abort',abort)}};
   const parse=async buf=>{if(buf.length<8||String.fromCharCode(buf[0],buf[1],buf[2],buf[3])!=='OND1')throw new Error('réponse inattendue du serveur');
-    const hl=new DataView(buf.buffer,buf.byteOffset+4,4).getUint32(0,true),head=JSON.parse(new TextDecoder().decode(buf.subarray(8,8+hl)));
+    const hl=new DataView(buf.buffer,buf.byteOffset+4,4).getUint32(0,true);
+    if(!hl||hl>buf.length-8||hl>65536)throw Error('En-tête audio incomplet');
+    const head=JSON.parse(new TextDecoder().decode(buf.subarray(8,8+hl)));
+    if(head.n!==n||!Array.isArray(head.stems)||head.stems.length!==3)throw Error('Pistes audio incomplètes');
     let off=8+hl;const st={};
-    for(const s of head.stems){check();const u=buf.subarray(off,off+s.bytes);off+=s.bytes;st[s.name]=s.format==='flac'?await fromFLAC(u,head.n):fromPCM(u)}
+    for(const s of head.stems){check();
+      if(!['vocals','drums','bass'].includes(s.name)||st[s.name]||!Number.isSafeInteger(s.bytes)||s.bytes<=0||s.bytes>buf.length-off||(s.format!=='flac'&&s.bytes!==4*n))throw Error('Piste audio invalide');
+      const u=buf.subarray(off,off+s.bytes);off+=s.bytes;st[s.name]=s.format==='flac'?await fromFLAC(u,head.n):fromPCM(u);if(st[s.name].L.length!==n||st[s.name].R.length!==n)throw Error('Taille de piste incorrecte')}
+    if(off!==buf.length)throw Error('Taille de réponse audio incorrecte');
     if(head.n!==n||!st.vocals||!st.drums||!st.bass)throw new Error('réponse incomplète du serveur');
     return {head,st}};
   let buf=await ask(cloudFmt),got;
