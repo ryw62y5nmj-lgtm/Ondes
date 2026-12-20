@@ -25,7 +25,7 @@ const quantile=(a,p)=>{if(!a.length)return 0;const s=Float64Array.from(a).sort()
 
 /* ---------- FFT (complex, in place, radix-2) ---------- */
 const fftCache=new Map();
-function makeFFT(n){
+export function makeFFT(n){
   if(fftCache.has(n))return fftCache.get(n);
   const levels=Math.round(Math.log2(n)),cos=new Float64Array(n/2),sin=new Float64Array(n/2),rev=new Uint32Array(n);
   for(let i=0;i<n/2;i++){cos[i]=Math.cos(2*Math.PI*i/n);sin[i]=Math.sin(2*Math.PI*i/n)}

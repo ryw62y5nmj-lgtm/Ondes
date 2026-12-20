@@ -342,3 +342,21 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .bpm-toggle{background:none;border:0;padding:4px 6px;margin:0;font:inherit;color:inherit;cursor:pointer;border-radius:8px}
 .bpm-toggle:hover:not(:disabled){background:rgba(255,255,255,.06)}
 .bpm-toggle:disabled{cursor:default}
+
+/* GrandMix */
+.gm-panel{margin-top:8px;padding:8px 10px;border-radius:12px;background:#ffffff0a;display:grid;gap:6px;font-size:11.5px;color:var(--muted,#94a3b8)}
+.gm-panel[hidden]{display:none}
+.gm-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.gm-head b{color:#e5e7eb;font-size:12.5px}
+.gm-strip{position:relative;display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden}
+.gm-strip span{display:block;height:100%;opacity:.85}
+.gm-strip i{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:#fff;left:0}
+.gm-scene{color:#e5e7eb;font-weight:600;font-size:12.5px;min-height:1.3em}
+.gm-rows{display:grid;gap:4px}
+.gm-row{display:grid;grid-template-columns:76px minmax(0,1.4fr) minmax(50px,1fr);gap:8px;align-items:center}
+.gm-row span:first-child{display:inline-flex;align-items:center;gap:5px}
+.gm-row span:first-child::before{content:'';width:8px;height:8px;border-radius:3px;background:var(--c)}
+.gm-src{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#cbd5e1}
+.gm-row .sm-bar i{background:var(--c)}
+.gm-note{line-height:1.4}
+.gm-note b{color:#cbd5e1;font-weight:600}

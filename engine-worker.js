@@ -1,6 +1,7 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
-import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612191757';
-import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612191757';
+import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612200151';
+import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612200151';
+import {gmOps} from './grandmix.js?v=2612200151';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
@@ -150,6 +151,9 @@ self.onmessage=e=>{
     }else if(m.op==='stretchTest'){
       const st=stretch(m.L,m.R,m.sr,m.startIn,m.n,makeRate(m.rate),strongOnsets(m.L,m.R,m.sr));
       self.postMessage({id:m.id,ok:true,L:st.L.slice(),R:st.R.slice()});
+    }else if(Object.prototype.hasOwnProperty.call(gmOps,m.op)){ // GrandMix (grandmix.js)
+      const r=gmOps[m.op](m),tr=r.transfer||[];delete r.transfer;
+      self.postMessage({id:m.id,ok:true,...r},tr);
     }else{throw new Error('Opération audio inconnue')}
   }catch(err){self.postMessage({id:m.id,ok:false,error:String(err&&err.stack||err)})}
 };
