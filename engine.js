@@ -223,13 +223,13 @@ function autoTech(tech,cfg,c){
   const Lo=c.Lo,bs=c.barSec,beat=bs/4,aOut=CONFIG.aOutBeats*beat,open=CONFIG.bOpenBeats*beat,fl=cfg.floorHz,f2=x=>+x.toFixed(2);
   // Filtres à la manière d'Apple (mesuré : brillance stable à ±2 dB pendant tout le mélange) : le sortant garde tout son spectre pendant 60 % du recouvrement,
   // puis ses aigus descendent jusqu'à 1,5 kHz seulement ; l'entrant arrive par le haut à partir de 900 Hz (et non 5 kHz), sans ses basses jusqu'à la bascule.
-  const aStart=Lo*0.6,aFloor=Math.max(fl,1500),bTop=Math.min(cfg.hpfStartHz,900);
+  const aStart=Lo*0.45,aFloor=Math.max(fl,1500),bTop=Math.min(cfg.hpfStartHz,900);
   const bass={type:'bass',start:f2(Lo-aOut),end:f2(Lo+open)};
-  const aGain=[Pt(0,1),Pt(Lo-aOut,1),Pt(Lo,0,'cos')];
+  const aGain=[Pt(0,1),Pt(Math.max(aStart,Lo-Math.max(aOut,Lo*0.38)),1),Pt(Lo,0,'cos')];
   const out=[],fx=[],extra={};
   const bassDown=()=>{
     out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(aStart,20000,'exp'),Pt(Lo-aOut,aFloor,'exp'),Pt(Lo,aFloor,'exp')]});
-    out.push({target:'B.gain',points:[Pt(0,0),Pt(Lo*0.28,0.12,'smooth'),Pt(Lo*0.94,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(0.4*Lo,fl,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]});
+    out.push({target:'B.gain',points:[Pt(0,0),Pt(Lo*0.20,0.12,'smooth'),Pt(Lo,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(0.4*Lo,fl,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]});
     fx.push({type:'lowpassOut',start:f2(aStart),end:f2(Lo),floorHz:aFloor},{type:'highpassIn',start:0,end:f2(Lo)},bass);
     if(cfg.echo>0)out.push({target:'A.echoSend',points:[Pt(0,0),Pt(Lo*0.55,0),Pt(Lo,cfg.echo)]}),fx.push({type:'echo',start:f2(Lo*0.55),end:f2(c.T)});
   };
