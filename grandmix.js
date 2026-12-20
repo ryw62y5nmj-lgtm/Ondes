@@ -414,6 +414,11 @@ export const gmOps={
    o.chroma : Map facultative (cache des chroma par titre) ; o.estimateSec(nb,duree) estime la préparation d'un passage ;
    o.position() : position musicale pour abandonner une préparation devenue trop tardive. Renvoie {ok, why, gm, L, R, a0, metrics, …}. */
 function rng(seed){let a=seed>>>0||1;return ()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296}}
+// Le titre entrant est déjà joué par la transition. Ne pas superposer
+// un autre extrait de ce titre, calé sur une position différente.
+export function eligibleGrandMixDonor(candidate,incomingKey){
+  return incomingKey==null||candidate.key!==incomingKey;
+}
 export async function buildGrandMix(o){
   const {engine,A,separate}=o,log=o.log||(()=>{});
   const now=()=>(typeof performance!=='undefined'?performance.now():Date.now()),T0=now(),sr=A.buffer.sampleRate,aa=A.analysis,rnd=rng(o.seed||1),info={sep:0,sepMs:0};
@@ -423,7 +428,7 @@ export async function buildGrandMix(o){
   const sepTimed=async(L,R,sr)=>{stop();const t=now();info.sep++;try{return await separate(L,R,sr,typeof o.position==='function'?Math.max(1,W.w0-GM.marginSec-o.position()-1):120)}finally{info.sepMs+=now()-t}};
   try{stop();
   // 1) titres au tempo compatible
-  let C=(o.cands||[]).filter(c=>c.key!==A.key&&gridOk(c.analysis)).map(c=>({...c,tf:tempoFit(aa,c.analysis)})).filter(c=>c.tf&&Math.abs(c.tf.gap)<=GM.maxGap);
+  let C=(o.cands||[]).filter(c=>c.key!==A.key&&eligibleGrandMixDonor(c,o.incomingKey)&&gridOk(c.analysis)).map(c=>({...c,tf:tempoFit(aa,c.analysis)})).filter(c=>c.tf&&Math.abs(c.tf.gap)<=GM.maxGap);
   if(!C.length)return {ok:false,why:'aucun titre de la bibliothèque à un tempo compatible (±12 %)'};
   C.sort((x,y)=>(Math.abs(x.tf.gap)-(x.isNext?0.03:0))-(Math.abs(y.tf.gap)-(y.isNext?0.03:0)));C=C.slice(0,GM.maxCand);
   // 2) harmonie mesurée mesure par mesure (chroma), pour chaque début possible et chaque transposition
