@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {rateIntegral} from './mix-clock.js?v=2612202510';
+import {rateIntegral} from './mix-clock.js?v=2612202630';
 import {stemGains,zpf} from './dsp.js?v=2612201806';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
@@ -111,12 +111,19 @@ const barTime=(info,i)=>i<info.db.length?info.db[i]:info.db[info.db.length-1]+(i
 // titre déjà mis à niveau au décodage (gain + limiteur appliqués au son) : plus aucun gain à appliquer
 export const normGain=(a,target=CONFIG.targetLUFS)=>{if(a&&a.preGain)return 1;const g=clamp(10**((target-a.loudness.integratedLUFS)/20),0.25,2);return a.peak>0?Math.max(0.25,Math.min(g,0.891/a.peak)):g};
 
-function tempoMatch(a,b){
-  const tA=a.grid.beatBPM,tB=b.grid.beatBPM;let best=null;
+function tempoMatch(a,b,localA,localB){
+  const tA=localA??a.grid.beatBPM,tB=localB??b.grid.beatBPM;let best=null;
   for(const k of [1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}
   const g=Math.abs(best.gap),mode=g<=CONFIG.gap.direct?'direct':g<=CONFIG.gap.ramp?'ramp':'echo';
   return {tA,tB,k:best.k,gap:best.gap,mode,rate:mode==='echo'?1:tA/(best.k*tB)};
 }
+// Mesure dans la fenêtre réellement entendue, et non le BPM médian du fichier.
+export function localGridTempo(grid,start,count,fallback){
+  const db=grid?.downbeats||[],end=Math.min(db.length-1,start+Math.max(1,count));
+  const span=db[end]-db[start],n=end-start;
+  return n>0&&Number.isFinite(span)&&span>0?240*n/span:fallback;
+}
+
 /* Harmonie : roue de Camelot. Tonalité estimée par chroma (voir analysis.js) ; sous le seuil de confiance on ne restreint rien. */
 export function harmony(a,b){
   const ka=a?.key,kb=b?.key,MIN=0.4;
@@ -557,19 +564,24 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
         if(t1<Ea-CONFIG.earlyOutroSec)continue;
         const sh=sync&&mode!=='echo'?share:null,rA=sh?sh.rA:1,preSrc=sh?sh.preBars*barA:0;
         if(sh&&t0-preSrc<Math.max(minStart,a.audible.start+1))continue; // la rampe du sortant doit commencer après la position de lecture
-        const rampN=sh&&Math.abs(tm.rate*rA-1)<1e-4?0:ramp; // entrant déjà à son tempo : pas de retour à faire
-        const LoReal=(t1-t0)/rA,bs=LoReal/N,T=LoReal+(sync?hold+rampN:(spec.tailBars||2))*bs; // durées dans le temps du clip (tempo commun)
+        const LoReal=(t1-t0)/rA,bs=LoReal/N;
         const phrase=Math.min(1,0.6*PHA(e+N)+0.4*PHA(e)+(secA.has(e+N)?0.3:0)+(secA.has(e)?0.2:0)),endAlign=clamp(1-Math.abs(t1-Ea)/(3*barA));
         const sect=(noveltyA[e+N]||noveltyA[e]||0)/nvA,inFade=a.fadeOut&&t0>=a.fadeOut.start-0.5;
         const outroDistance=Ea-t1;
         const outroFit=outroDistance>=0&&outroDistance<=CONFIG.preferredOutroSec?1:
           outroDistance<0?0.25:Math.max(0,1-(outroDistance-CONFIG.preferredOutroSec)/18);
         const sExit=0.30*phrase+0.17*sect+0.16*endAlign+0.17*(inFade?0.3:1)+0.20*outroFit;
-        const rm=rateMap(mode,tm.rate*rA,LoReal,hold,mode==='echo'?0:rampN,bs,T),span=integrate(rm,T);
         for(const f of entriesAll){
           if(f>=iB.db.length)break;
           const tf=iB.db[f];if(tf<b.audible.start-0.1)continue;
           if(f>fFirst&&tf>introEnd+0.3)continue; // style DJ : on peut sauter l'intro, jamais le premier couplet ni le refrain
+          const tLocalA=240*N/(t1-t0),tLocalB=localGridTempo(b.grid,f,Math.max(1,Math.round(N/tm.k)),tm.tB);
+          const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
+          if(sync&&mode!=='echo'&&local.mode==='echo')continue;
+          const localMode=sync?local.mode:'echo';
+          const rampN=sync&&Math.abs(local.rate*rA-1)<1e-4?0:sync?cfg.rampBars+(Math.abs(local.gap)>CONFIG.gap.direct?2:0):0;
+          const T=LoReal+(sync?hold+rampN:(spec.tailBars||2))*bs;
+          const rm=rateMap(localMode,local.rate*rA,LoReal,hold,localMode==='echo'?0:rampN,bs,T),span=integrate(rm,T);
           if(tf+span+1.5>Eb)continue;
           const sEntry=0.45*(f===fFirst?0.9:secB.has(f)?0.85:PHB(f)>=1?0.75:0.5)+0.25*((noveltyB[f]||0)/nvB)+0.3*(1-clamp(f/32));
           const relA=(barLA[e]??a.loudness.integratedLUFS)-a.loudness.integratedLUFS,relB=(barLB[f]??b.loudness.integratedLUFS)-b.loudness.integratedLUFS;
@@ -585,7 +597,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           // voix en avance : l'entrant doit commencer un couplet 1 ou 2 mesures après son entrée (sa voix démarre dans le recouvrement)
           const sVoc=spec.vocal?(secB.has(f+1)?1:secB.has(f+2)?0.8:0.5*PHB(f+1)):null;
           const score=spec.vocal?0.38*sExit+0.15*sEntry+0.37*sVoc+0.1*lvl+jitter:spec.drop?0.3*sExit+0.12*sEntry+0.33*sDrop+0.17*aLive+0.08*lvl+jitter:0.5*sExit+0.3*sEntry+0.2*lvl+jitter;
-          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,score,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode,aRate:sh?{w:sh.w,rA,preBars:sh.preBars,preSrc,P:2*preSrc/(1+rA)}:null});
+          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,score,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,aRate:sh?{w:sh.w,rA,preBars:sh.preBars,preSrc,P:2*preSrc/(1+rA)}:null});
         }
       }
       if(cands.length){cands.sort((x,y)=>y.score-x.score);byN.push({N,cands});if(byN.length>=4)break}
@@ -599,7 +611,9 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     if(short&&!sel.some(c=>c===short.cands[0]))sel.push(short.cands[0]);
     return sel.map(c=>mk(tech,c));
   };
+  const globalTempo=tm;
   const mk=(tech,c)=>{
+    const tm=c.tempo||globalTempo;
     const spec=SPEC[tech],sync=spec.sync,beat=c.barSec/4,hb=c.hold*c.barSec,rb=c.ramp*c.barSec;
     const {automation,effects,extra}=autoTech(tech,cfg,{...c,harm:H.known?H.score:undefined,clash:H.tier==='clash'});
     const fx=fxAmounts(a,b,c,{...tm,mode:sync?tm.mode:'echo'},H);applyFx(automation,fx,cfg.floorHz,tech);

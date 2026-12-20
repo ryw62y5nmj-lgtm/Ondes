@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {gmWindow,incomingMelodyAnchor,gmGains} from '../grandmix.js';
+const beats=Array.from({length:400},(_,i)=>i*.5);
+const a={grid:{beatBPM:120,beats,pulsesPerBar:4,downbeats:beats.filter((_,i)=>i%4===0),confidence:.9},durationSec:200,sections:[{startBar:0,endBar:100,label:'body'}],perBar:{barLUFS:Array(100).fill(-14)},audible:{start:0,end:200}};
+const w=gmWindow(a,0,180,()=>0,0,x=>x.w1===176);
+assert.equal(w.ok,true);
+assert.equal(w.w1,176);
+const b={...a,grid:{...a.grid,beatBPM:128,beats:beats.map(t=>t*120/128)}};
+const plan={exit:{time:100},entry:{time:60},aRate:{rA:1},bDelay:2};
+const anchor=incomingMelodyAnchor(a,b,{w0:80,w1:104,T:24},plan);
+assert.equal(anchor.rate,120/128);
+assert.equal(anchor.q,1);
+const gm={T:16,beat:.5,bar:2,nb:8,oT0:-.6,donors:[{},{}],stages:[{t0:0,t1:8,src:{other:0,drums:'A',bass:'A'}},{t0:8,t1:16,src:{other:'A',drums:1,bass:1}}],cuts:[],melodyRelease:{donor:0,t:7,bar:2}};
+assert.equal(gmGains(gm,12).A.other,1);
+console.log('Alternate alignment window, actual rate, and original-meoldy retention PASS');
