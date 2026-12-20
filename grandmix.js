@@ -9,15 +9,15 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612200940';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612200940';
+import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612200947';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612200947';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
 const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
 
 export const GM={
-  bars:[32,24,16],      // longueurs possibles du passage remixé (mesures), la plus longue qui tient
+  bars:[32,24,16,12,8], // longueurs possibles du passage remixé (mesures), la plus longue qui tient
   maxSec:62,            // durée maximale du passage remixé
   endGuardBars:4,       // retour de l'original au moins 4 mesures avant le début de la transition
   minStartSec:25,       // jamais dans les 25 premières secondes : on entend d'abord le morceau tel quel
@@ -71,7 +71,10 @@ export function gmWindow(a,earliest,limitSec){
     const i0=best.i0,w0=beats[i0],beatT=new Float64Array(4*nb+1);for(let k=0;k<=4*nb;k++)beatT[k]=beats[i0+k]-w0;
     return {ok:true,nb,i0,startBar:best.s,w0,w1:beats[i0+4*nb],T:beatT[4*nb],beatT:Array.from(beatT),beat,bar,phrase:ph.has(best.s)};
   }
-  return {ok:false,why:'pas assez de place avant la transition (il faut au moins 16 mesures après les 25 premières secondes)'};
+  // raison précise : trop tard dans le titre (le temps de préparer) ou titre trop court avant la transition
+  const room=endMax-Math.max(GM.minStartSec,(a.audible?.start||0)+20);
+  if(room>=8*bar&&earliest>Math.max(GM.minStartSec,(a.audible?.start||0)+20))return {ok:false,late:true,why:'trop tard dans ce titre (il faut environ 1 min pour préparer le passage remixé) : le GrandMix se fera sur le titre suivant'};
+  return {ok:false,why:'titre trop court avant la transition (il faut au moins 8 mesures après les 25 premières secondes)'};
 }
 
 /* Débuts possibles dans un titre donneur : débuts de phrases hors intro et outro, d'où l'on peut jouer needBeats temps,
@@ -150,16 +153,17 @@ export function measureAlign(aL,aR,bL,bR,sr,from,to){const ma=toMono22(aL,aR,sr,
   const x=xlag(ea,eb,10,0,n);return {ms:x.lag*1000/FRAME_RATE,r:x.r,ok:x.r>0.12}}
 
 /* ---------- Étapes et cuts ---------- */
+const sameSrc=(a,b)=>ROLES.every(r=>a[r]===b[r]);
 export function makeStages(W,roles,rnd){
   const U=W.nb/4,ut=u=>W.beatT[16*u];let seq;
   if(roles.mel!=null){
     const MEL={other:roles.mel,drums:'A',bass:'A'},FULL={other:roles.mel,drums:roles.drums,bass:roles.bass},GRV={other:'A',drums:roles.drums,bass:roles.bass};
-    seq=U<=4?[[1,MEL],[2,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=6?[[2,MEL],[2,FULL],[1,GRV],[1,FULL]]:[[2,MEL],[3,FULL],[1,GRV],[2,FULL]];
+    seq=U<=2?[[1,MEL],[1,FULL]]:U<=3?[[1,MEL],[1,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=4?[[1,MEL],[2,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=6?[[2,MEL],[2,FULL],[1,GRV],[1,FULL]]:[[2,MEL],[3,FULL],[1,GRV],[2,FULL]];
   }else seq=[[U,{other:'A',drums:roles.drums,bass:roles.bass}]];
-  let u=0;const st=[];for(const [len,src] of seq){st.push({u0:u,u1:u+len,t0:ut(u),t1:ut(u+len),src});u+=len}
+  const sq=[];for(const x of seq){const l=sq[sq.length-1];if(l&&sameSrc(l[1],x[1]))l[0]+=x[0];else sq.push([x[0],x[1]])} // étapes identiques fusionnées
+  let u=0;const st=[];for(const [len,src] of sq){st.push({u0:u,u1:u+len,t0:ut(u),t1:ut(u+len),src});u+=len}
   return st;
 }
-const sameSrc=(a,b)=>ROLES.every(r=>a[r]===b[r]);
 // break : instruments coupés (la voix reste) sur le dernier temps avant un changement de batterie, et toujours avant le retour de l'original ;
 // hachures sur les contretemps de deux temps avant une frontière intérieure ; le dernier temps reste plein.
 export function makeCuts(W,stages,rnd){

@@ -115,7 +115,23 @@ async function fromFLAC(u,n){const ctx=new OfflineAudioContext(2,Math.max(1,n),S
   if(ab.sampleRate!==SR||ab.length!==n)throw new Error('FLAC décodé à '+ab.length+' échantillons au lieu de '+n);
   return {L:ab.getChannelData(0).slice(),R:ab.getChannelData(ab.numberOfChannels>1?1:0).slice()}}
 export async function cloudPing(url){let r;try{r=await fetch(url.replace(/\/+$/,'')+'/',{cache:'no-store'})}catch{throw new Error('serveur injoignable')}if(!r.ok)throw new Error('serveur '+r.status);return r.json()}
-export async function cloudSeparate(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=120000}={}){
+/* Le serveur accepte 40 s au plus par envoi (sinon erreur 413). Un passage plus long est envoyé en morceaux de 36 s au plus qui se
+   chevauchent de 2 s, puis recollés par un fondu linéaire dans le chevauchement (chaque morceau a ainsi du contexte à ses bords). */
+const CLOUD_MAX_SEC=38,CLOUD_CHUNK_SEC=36,CLOUD_OVERLAP_SEC=2;
+export async function cloudSeparate(L,R,sr,onStatus,opts={}){
+  const n=L.length;if(n<=CLOUD_MAX_SEC*sr)return cloudSeparateOne(L,R,sr,onStatus,opts);
+  const O=Math.round(CLOUD_OVERLAP_SEC*sr),m=Math.ceil((n-O)/(CLOUD_CHUNK_SEC*sr-O)),step=Math.ceil((n-O)/m),out={},agg={up:0,down:0,ms:0,msGpu:0,cold:false};
+  for(const k of ['vocals','drums','bass','other'])out[k]={L:new Float32Array(n),R:new Float32Array(n)};
+  for(let c=0;c<m;c++){
+    const a=c*step,b=Math.min(n,a+step+O);
+    onStatus?.('Séparation dans le cloud : morceau '+(c+1)+'/'+m+'…');
+    const st=await cloudSeparateOne(L.subarray(a,b),R.subarray(a,b),sr,onStatus,opts),ci=info.cloud||{};
+    agg.up+=ci.up||0;agg.down+=ci.down||0;agg.ms+=ci.ms||0;agg.msGpu+=ci.msGpu||0;agg.cold=agg.cold||!!ci.cold;Object.assign(agg,{qualite:ci.qualite,gpu:ci.gpu,fmt:ci.fmt});
+    for(const k in out)for(let i=a;i<b;i++){let w=1;if(c>0&&i<a+O)w=(i-a)/O;if(c<m-1&&i>=b-O)w=Math.min(w,(b-i)/O);out[k].L[i]+=w*st[k].L[i-a];out[k].R[i]+=w*st[k].R[i-a]}
+  }
+  info.cloud={...agg,morceaux:m};return out;
+}
+async function cloudSeparateOne(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=120000}={}){
   if(!url)throw new Error('adresse du serveur absente');
   if(!token)throw new Error('connexion au compte requise');
   const [l,r]=await resample(L,R,sr,SR),body=toPCM(l,r),t0=performance.now(),n=l.length;
