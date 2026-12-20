@@ -20,7 +20,7 @@ const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
 const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
 
 export const GM={
-  bars:[32,24,16,12,8], // longueurs possibles du passage remixé (mesures), la plus longue qui tient
+  bars:[32,24,16,12,8,4], // longueurs possibles du passage remixé (mesures), la plus longue qui tient
   maxSec:62,            // durée maximale du passage remixé
   endGuardBars:0,       // le passage remixé va jusqu'à la transition : il finit sur le dernier temps fort avant son début
   minStartSec:25,       // jamais dans les 25 premières secondes : on entend d'abord le morceau tel quel
@@ -31,7 +31,7 @@ export const GM={
   maxCand:4,            // titres donneurs examinés (décodés) au plus
   chromaCacheEntries:96,chromaCacheBytes:8*1024*1024, // spectres uniquement, jamais de PCM dans ce cache
   marginSec:1.0,        // son d'origine au début du clip, avant le premier changement
-  tailSec:0.35,         // son d'origine à la fin du clip, après le retour
+  tailSec:0.75,         // son d'origine à la fin du clip, après le retour
   sepMaxSec:36,         // longueur maximale d'un envoi au serveur de séparation (il en accepte 40)
   chunkSec:26,          // le passage est séparé et rendu par morceaux de 26 s au plus (mémoire du téléphone)
   sepPadSec:1.5,        // contexte de part et d'autre de chaque morceau séparé (bords de la séparation)
@@ -66,20 +66,20 @@ export function grandMixHandoffEnd(plan){
 export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null){
   if(!gridOk(a))return {ok:false,why:'grille des temps trop incertaine pour caler d\'autres titres'};
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
-  const endMax=limitSec-GM.endGuardBars*bar-0.45,bodyStart=Math.max(GM.minStartSec,(a.audible?.start||0)+20);
-  let timeLimited=earliest>bodyStart;
+  const endMax=limitSec-GM.endGuardBars*bar-0.75;
+  let timeLimited=false;
   for(const nb of GM.bars){
     if(nb*bar>GM.maxSec+0.01)continue;
     // Le temps de préparation dépend de la durée du passage. Il vaut mieux un GrandMix court,
     // correctement calé et vérifié, qu'un long passage qui ne sera jamais prêt à temps.
     const est=typeof estimateSec==='function'?estimateSec(nb,nb*bar):0;
+    const bodyStart=nb<=4?Math.max(8,(a.audible?.start||0)+4):Math.max(GM.minStartSec,(a.audible?.start||0)+20);
     const prep=Math.max(0,Number.isFinite(est)?est:0),startMin=Math.max(earliest+prep,bodyStart);
-    if(startMin>bodyStart)timeLimited=true;
     let best=null,rank=0;
     for(let e=db.length-1;e>=nb&&rank<16;e--){
-      if(db[e]>endMax)continue;if(handoff&&db[e]<handoff+0.1)break;const s=e-nb;if(db[s]<startMin)break;rank++;
+      if(db[e]>endMax)continue;if(handoff&&db[e]<handoff+0.1)break;const s=e-nb;if(db[s]<startMin){if(db[s]>=bodyStart)timeLimited=true;break}rank++;
       const i0=nearestIdx(beats,db[s]);if(i0<0||Math.abs(beats[i0]-db[s])>0.25*beat||i0+4*nb>beats.length-1)continue;
-      const sec=sectionOf(a,s);if(sec&&/intro|outro/.test(sec.label))continue;
+      const sec=sectionOf(a,s);if(nb>4&&sec&&/intro|outro/.test(sec.label))continue;
       const lu=barLU.slice(s,e);if(lu.length&&mean(lu)<body-4)continue;
       const score=0.7*ph.has(s)-0.4*(rank-1);
       const w0=beats[i0],beatT=Array.from({length:4*nb+1},(_,k)=>beats[i0+k]-w0);
@@ -91,9 +91,8 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null){
     if(best)return best.window;
   }
   // raison précise : trop tard dans le titre (le temps de préparer) ou titre trop court avant la transition
-  const room=endMax-Math.max(GM.minStartSec,(a.audible?.start||0)+20);
-  if(room>=8*bar&&timeLimited)return {ok:false,late:true,why:'temps de préparation insuffisant avant la transition : le GrandMix se fera sur le titre suivant'};
-  return {ok:false,why:'titre trop court avant la transition (il faut au moins 8 mesures après les 25 premières secondes)'};
+  if(timeLimited)return {ok:false,late:true,why:'temps de préparation insuffisant avant la transition : lecture normale conservée'};
+  return {ok:false,why:'aucune fenêtre musicale disponible avant la transition'};
 }
 
 /* Débuts possibles dans un titre donneur : débuts de phrases hors intro et outro, d'où l'on peut jouer needBeats temps,
@@ -221,7 +220,7 @@ export function makeStages(W,roles,rnd){
   const U=W.nb/4,ut=u=>W.beatT[16*u];let seq;
   if(roles.mel!=null){
     const MEL={other:roles.mel,drums:'A',bass:'A'},FULL={other:roles.mel,drums:roles.drums,bass:roles.bass},GRV={other:'A',drums:roles.drums,bass:roles.bass};
-    seq=U<=2?[[1,MEL],[1,FULL]]:U<=3?[[1,MEL],[1,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=4?[[1,MEL],[2,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=6?[[2,MEL],[2,FULL],[1,GRV],[1,FULL]]:[[2,MEL],[3,FULL],[1,GRV],[2,FULL]];
+    seq=U<=1?[[0.5,MEL],[0.5,FULL]]:U<=2?[[1,MEL],[1,FULL]]:U<=3?[[1,MEL],[1,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=4?[[1,MEL],[2,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=6?[[2,MEL],[2,FULL],[1,GRV],[1,FULL]]:[[2,MEL],[3,FULL],[1,GRV],[2,FULL]];
   }else seq=[[U,{other:'A',drums:roles.drums,bass:roles.bass}]];
   // Une fois introduites, les pistes restent jusqu'au passage au titre suivant.
   if(W.handoff&&roles.mel!=null)for(const step of seq)step[1]={...step[1],other:roles.mel};
@@ -248,8 +247,8 @@ export function gmCut(gm,t){let c=0;for(const x of gm.cuts){if(t<=x.t0||t>=x.t1)
 // quatre temps environ, la basse et la batterie restent plus précisément calées.
 const roleFade=(gm,r)=>r==='other'?clamp(gm.beat*2,0.48,1.25):r==='bass'?clamp(gm.beat,0.24,0.65):clamp(gm.beat*0.65,0.16,0.42);
 function originalWeight(gm,t){
-  const oa=gm.oT0,ob=oa+0.20;
-  return t<=oa?1:t<ob?1-smoothstep((t-oa)/(ob-oa)):t<=gm.T-0.10?0:smoothstep((t-(gm.T-0.10))/0.25);
+  const oa=gm.oT0,ob=oa+0.45;
+  return t<=oa?1:t<ob?1-smoothstep((t-oa)/(ob-oa)):t<=gm.T-0.35?0:smoothstep((t-(gm.T-0.35))/0.80);
 }
 export function gmGains(gm,t){
   const k=gmStage(gm,t),n=gm.stages.length;
@@ -452,7 +451,7 @@ export function incomingMelodyAnchor(master,incoming,W,plan){
 // Une seule nouvelle tentative, bornée par le temps réellement restant.
 export async function buildGrandMix(o){
   const first=await buildGrandMixAttempt(o);
-  if(first.ok||!o.handoff||!o.incomingPlan||first.late||o.cancelled?.())return {...first,joined:!!(first.ok&&o.handoff)};
+  if(first.ok||first.fatal||!o.handoff||!o.incomingPlan||o.cancelled?.())return {...first,joined:!!(first.ok&&o.handoff)};
   const limit=o.incomingPlan.clipStart??o.incomingPlan.exit?.time;
   const position=typeof o.position==='function'?o.position():o.earliest;
   if(!Number.isFinite(limit)||!Number.isFinite(position)||limit<=position+4)return {...first,joined:false};
@@ -488,7 +487,7 @@ async function buildGrandMixAttempt(o){
   const chA=await chromaOf(A);stop();
   const barsA=barsOf(chA,k=>W.w0+W.beatT[k],W.nb);
   for(const c of C){
-    c.q=1/c.tf.k;c.starts=donorStarts(c.analysis,4*W.nb*c.q+16*c.q);c.best=null;
+    c.q=1/c.tf.k;c.starts=donorStarts(c.analysis,4*W.nb*c.q+(W.nb<=4?4:16)*c.q);c.best=null;
     if(!c.starts.length)continue; // ne pas décoder un donneur qui n'a aucun passage exploitable
     c.fr=await chromaOf(c);stop();
     for(const st of c.starts){const barsD=barsOf(c.fr,k=>beatAt(c.analysis.grid.beats,st.j+k*c.q),W.nb);
@@ -524,7 +523,7 @@ async function buildGrandMixAttempt(o){
   const donors=[];const idOf=c=>{if(!c)return null;let i=donors.indexOf(c);if(i<0){donors.push(c);i=donors.length-1}return i};
   if(!mel&&!grv)return {ok:false,why:'aucun élément donneur compatible avec le raccord prévu'};
   const roles={mel:idOf(mel),drums:grv?idOf(grv):'A',bass:bassFrom?idOf(bassFrom):'A'};
-  const stages=makeStages(W,roles,rnd),cuts=W.handoff?[]:makeCuts(W,stages,rnd);
+  const stages=makeStages(W,roles,rnd),cuts=[];
   // 4) calage de chaque donneur : son début choisi tombe sur sa première étape ; transposition seulement s'il apporte mélodies ou basse
   const tunA=aa.key?.tuningCents||0;
   for(const [i,c] of donors.entries()){
@@ -539,13 +538,13 @@ async function buildGrandMixAttempt(o){
     c.shift=c===incoming?0:tonal2?c.best.s+clamp((tunA-(c.analysis.key?.tuningCents||0))/100,-0.5,0.5):0;
     c.useA=Math.min(...stages.filter(s=>ROLES.some(r=>s.src[r]===i)).map(s=>s.t0));c.useB=Math.max(...stages.filter(s=>ROLES.some(r=>s.src[r]===i)).map(s=>s.t1));
   }
-  const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.6,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
+  const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.85,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
   const gm={v:1,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
     melodyRelease:incoming?{donor:roles.mel,t:o.incomingPlan.exit.time+(o.incomingPlan.bDelay||0)*(o.incomingPlan.aRate?.rA??1)-W.w0,bar:W.bar}:null,
     donors:donors.map(c=>({key:c.key,idx:c.idx,name:c.name,shift:+c.shift.toFixed(2),gapPct:+(c.tf.gap*100).toFixed(1),harm:c.best.sc,startSec:+c.start.t.toFixed(1),note:c.note||''}))};
   // 5) clip : du début du passage − marge à la fin + traîne, échantillon pour échantillon sur le titre en cours
   const a0=Math.max(0,Math.round((W.w0-m)*sr)),clipT0=a0/sr-W.w0,n=Math.min(A.buffer.length-a0,Math.round((W.T+GM.tailSec-clipT0)*sr));
-  if(n<(W.T+0.2-clipT0)*sr)return {ok:false,why:'fin du titre trop proche'};
+  if(n<(W.T+0.7-clipT0)*sr)return {ok:false,why:'fin du titre trop proche'};
   const oL=A.buffer.getChannelData(0).slice(a0,a0+n),oR=A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)).slice(a0,a0+n);
   let pk=0;for(let i=0;i<n;i++){const v=Math.max(Math.abs(oL[i]),Math.abs(oR[i]));if(v>pk)pk=v}
   log('GrandMix : passage de '+W.nb+' mesures à '+fmtT(W.w0)+' · '+gm.donors.map((d,i)=>d.name.slice(0,26)+' ('+rolesTxt(stages,i)+(d.shift?', '+(d.shift>0?'+':'')+d.shift.toFixed(1).replace('.',',')+' demi-ton':'')+', accord '+String(d.harm).replace('.',',')+')').join(' · '));
@@ -616,10 +615,11 @@ async function buildGrandMixAttempt(o){
     else if(Math.abs(d.align.afterMs)>GM.maxAlignMs)bad.push('calage de '+d.name.slice(0,20)+' à '+d.align.afterMs+' ms');
   }
   return {ok:!bad.length,why:bad.join(' ; '),gm,L:f.L,R:f.R,a0,n,clipT0,metrics:M,diag:f.diag};
-  }catch(e){if(e?.code==='GM_LATE')return {ok:false,late:true,why:e.message,metrics:timing(true)};throw e}
+  }catch(e){if(o.cancelled?.())throw e;if(e?.code==='GM_LATE')return {ok:false,late:true,why:e.message,metrics:timing(true)};return {ok:false,fatal:true,why:'préparation interrompue : '+String(e.message||e).slice(0,120),metrics:timing(true)}}
 }
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function rolesTxt(stages,i){const r=[];if(stages.some(s=>s.src.other===i))r.push('mélodies');if(stages.some(s=>s.src.drums===i))r.push('batterie');if(stages.some(s=>s.src.bass===i))r.push('basse');return r.join(' + ')}
+
 
 
 
