@@ -10,8 +10,8 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201535';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201535';
+import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201806';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201806';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
@@ -56,7 +56,7 @@ const gridOk=a=>{const g=a?.grid;return !!(g&&Number.isFinite(g.beatBPM)&&g.beat
 
 /* Passage remixé dans le titre en cours : il finit le plus près possible du début de la transition (sur un temps fort, de préférence une phrase),
    commence lui aussi sur un début de phrase, hors intro et outro, et dure le plus possible (32, 24 ou 16 mesures, 62 s au plus). */
-export function gmWindow(a,earliest,limitSec,estimateSec){
+export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0){
   if(!gridOk(a))return {ok:false,why:'grille des temps trop incertaine pour caler d\'autres titres'};
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
   const endMax=limitSec-GM.endGuardBars*bar-0.45,bodyStart=Math.max(GM.minStartSec,(a.audible?.start||0)+20);
@@ -70,7 +70,7 @@ export function gmWindow(a,earliest,limitSec,estimateSec){
     if(startMin>bodyStart)timeLimited=true;
     let best=null,rank=0;
     for(let e=db.length-1;e>=nb&&rank<16;e--){
-      if(db[e]>endMax)continue;const s=e-nb;if(db[s]<startMin)break;rank++;
+      if(db[e]>endMax)continue;if(handoff&&db[e]<handoff+0.1)break;const s=e-nb;if(db[s]<startMin)break;rank++;
       const i0=nearestIdx(beats,db[s]);if(i0<0||Math.abs(beats[i0]-db[s])>0.25*beat||i0+4*nb>beats.length-1)continue;
       const sec=sectionOf(a,s);if(sec&&/intro|outro/.test(sec.label))continue;
       const lu=barLU.slice(s,e);if(lu.length&&mean(lu)<body-4)continue;
@@ -214,6 +214,8 @@ export function makeStages(W,roles,rnd){
     const MEL={other:roles.mel,drums:'A',bass:'A'},FULL={other:roles.mel,drums:roles.drums,bass:roles.bass},GRV={other:'A',drums:roles.drums,bass:roles.bass};
     seq=U<=2?[[1,MEL],[1,FULL]]:U<=3?[[1,MEL],[1,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=4?[[1,MEL],[2,FULL],[1,rnd()<0.5?GRV:FULL]]:U<=6?[[2,MEL],[2,FULL],[1,GRV],[1,FULL]]:[[2,MEL],[3,FULL],[1,GRV],[2,FULL]];
   }else seq=[[U,{other:'A',drums:roles.drums,bass:roles.bass}]];
+  // Une fois introduites, les pistes restent jusqu'au passage au titre suivant.
+  if(W.handoff&&roles.mel!=null)for(const step of seq)step[1]={...step[1],other:roles.mel};
   const sq=[];for(const x of seq){const l=sq[sq.length-1];if(l&&sameSrc(l[1],x[1]))l[0]+=x[0];else sq.push([x[0],x[1]])} // étapes identiques fusionnées
   let u=0;const st=[];for(const [len,src] of sq){st.push({u0:u,u1:u+len,t0:ut(u),t1:ut(u+len),src});u+=len}
   return st;
@@ -404,7 +406,7 @@ function rng(seed){let a=seed>>>0||1;return ()=>{a|=0;a=a+0x6D2B79F5|0;let t=Mat
 export async function buildGrandMix(o){
   const {engine,A,separate}=o,log=o.log||(()=>{});
   const now=()=>(typeof performance!=='undefined'?performance.now():Date.now()),T0=now(),sr=A.buffer.sampleRate,aa=A.analysis,rnd=rng(o.seed||1),info={sep:0,sepMs:0};
-  const W=gmWindow(aa,o.earliest,o.limit,o.estimateSec);if(!W.ok)return {ok:false,why:W.why,late:W.late};
+  const W=gmWindow(aa,o.earliest,o.limit,o.estimateSec,o.handoff);W.handoff=o.handoff;if(!W.ok)return {ok:false,why:W.why,late:W.late};
   const stop=()=>{if(o.cancelled?.())throw new Error('GrandMix remplacé');if(typeof o.position==='function'&&o.position()>=W.w0-GM.marginSec-1)throw Object.assign(new Error('GrandMix trop tard : passage non programmé'),{code:'GM_LATE'})};
   const timing=partial=>({sepCalls:info.sep,sepMs:Math.round(info.sepMs),durationSec:W.T,ms:Math.round(now()-T0),partial});
   const sepTimed=async(L,R,sr)=>{stop();const t=now();info.sep++;try{return await separate(L,R,sr,typeof o.position==='function'?Math.max(1,W.w0-GM.marginSec-o.position()-1):120)}finally{info.sepMs+=now()-t}};
@@ -437,7 +439,7 @@ export async function buildGrandMix(o){
   else{grv=usable.sort((x,y)=>(y.starts[0].lu-Math.abs(y.tf.gap)*20)-(x.starts[0].lu-Math.abs(x.tf.gap)*20))[0];bassFrom=null}
   const donors=[];const idOf=c=>{if(!c)return null;let i=donors.indexOf(c);if(i<0){donors.push(c);i=donors.length-1}return i};
   const roles={mel:idOf(mel),drums:idOf(grv),bass:bassFrom?idOf(bassFrom):'A'};
-  const stages=makeStages(W,roles,rnd),cuts=makeCuts(W,stages,rnd);
+  const stages=makeStages(W,roles,rnd),cuts=W.handoff?[]:makeCuts(W,stages,rnd);
   // 4) calage de chaque donneur : son début choisi tombe sur sa première étape ; transposition seulement s'il apporte mélodies ou basse
   const tunA=aa.key?.tuningCents||0;
   for(const [i,c] of donors.entries()){

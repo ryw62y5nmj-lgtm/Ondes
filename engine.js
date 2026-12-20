@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612201535';
+import {stemGains,zpf} from './dsp.js?v=2612201806';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -56,7 +56,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612201535'){
+export function createEngine(url='engine-worker.js?v=2612201806'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -229,7 +229,7 @@ function autoTech(tech,cfg,c){
   const out=[],fx=[],extra={};
   const bassDown=()=>{
     out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(aStart,20000,'exp'),Pt(Lo-aOut,aFloor,'exp'),Pt(Lo,aFloor,'exp')]});
-    out.push({target:'B.gain',points:[Pt(0,0),Pt(Lo*CONFIG.bInRatio,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(0.4*Lo,fl,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]});
+    out.push({target:'B.gain',points:[Pt(0,0),Pt(Lo*0.28,0.12,'smooth'),Pt(Lo*0.94,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(0.4*Lo,fl,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]});
     fx.push({type:'lowpassOut',start:f2(aStart),end:f2(Lo),floorHz:aFloor},{type:'highpassIn',start:0,end:f2(Lo)},bass);
     if(cfg.echo>0)out.push({target:'A.echoSend',points:[Pt(0,0),Pt(Lo*0.55,0),Pt(Lo,cfg.echo)]}),fx.push({type:'echo',start:f2(Lo*0.55),end:f2(c.T)});
   };
@@ -255,12 +255,12 @@ function autoTech(tech,cfg,c){
     case 'filter-sweep':{
       const tsw=Math.max(beat,Math.round(0.3*Lo/beat)*beat),bassF={type:'bass',start:f2(0.3*Lo),end:f2(tsw+open)};
       out.push({target:'A.gain',points:[Pt(0,1),Pt(0.7*Lo,1),Pt(Lo,0,'cos')]},{target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(0.5*Lo,150,'exp'),Pt(0.9*Lo,1500,'exp'),Pt(Lo,1500,'exp')]},
-        {target:'B.gain',points:[Pt(0,0),Pt(0.12*Lo,0),Pt(0.85*Lo,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,250,'exp'),Pt(tsw,250,'exp'),Pt(tsw+open,25,'exp')]},{target:'B.lpfHz',points:[Pt(0,2500,'exp'),Pt(0.4*Lo,2500,'exp'),Pt(0.9*Lo,20000,'exp'),Pt(Lo,20000,'exp')]});
+        {target:'B.gain',points:[Pt(0,0),Pt(0.12*Lo,0),Pt(0.35*Lo,0.14,'smooth'),Pt(0.92*Lo,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,250,'exp'),Pt(tsw,250,'exp'),Pt(tsw+open,25,'exp')]},{target:'B.lpfHz',points:[Pt(0,2500,'exp'),Pt(0.4*Lo,2500,'exp'),Pt(0.9*Lo,20000,'exp'),Pt(Lo,20000,'exp')]});
       fx.push({type:'highpassOut',start:0,end:f2(0.9*Lo)},{type:'lowpassIn',start:f2(0.4*Lo),end:f2(0.9*Lo)},bassF);break}
     case 'echo-out':{
       const tb=Math.max(beat,Math.round(Lo*0.25/beat)*beat);extra.bDelay=+tb.toFixed(4);
       out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(aStart,20000,'exp'),Pt(Lo-aOut,aFloor,'exp'),Pt(Lo,aFloor,'exp')]},
-        {target:'B.gain',points:[Pt(0,0),Pt(tb,0),Pt(tb+Lo*0.45,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(tb,bTop,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]},
+        {target:'B.gain',points:[Pt(0,0),Pt(tb,0),Pt(tb+Lo*0.18,0.15,'smooth'),Pt(Lo*0.96,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(tb,bTop,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]},
         {target:'A.echoSend',points:[Pt(0,0),Pt(Lo*0.55,0),Pt(Lo,0.6)]});
       fx.push({type:'lowpassOut',start:f2(aStart),end:f2(Lo),floorHz:aFloor},{type:'echo',start:f2(Lo*0.55),end:f2(c.T)},{type:'highpassIn',start:f2(tb),end:f2(Lo)},bass);break}
     case 'cut':{
