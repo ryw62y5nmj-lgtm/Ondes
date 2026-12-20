@@ -499,6 +499,12 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     return dx-dy||Math.abs(x*barA-center)-Math.abs(y*barA-center)||y-x});
   const ordered=techniqueOrder(a,b,tm,H,intensity,seed,opts);
   const recent=opts.recentTechniques||[],forced=!!opts.technique;
+  // Les effets avec coupure restent disponibles sur demande explicite.
+  if(!forced){
+    const abrupt=new Set(['stem-drop','cut','brake','vocal-over','foreshadow']);
+    ordered.list=ordered.list.filter(t=>!abrupt.has(t));
+    if(!ordered.list.length)ordered.list=['crossfade'];
+  }
   // anti-répétition : seulement pour le choix automatique (une technique choisie à la main est toujours respectée)
   const repeated=!forced&&recent.length>=2&&recent[recent.length-1]===recent[recent.length-2]?recent[recent.length-1]:null;
   const list=ordered.list.filter(t=>t!==repeated);
@@ -531,7 +537,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     // Sortie travaillée : le sortant joue seul pendant au moins ~9,5 s (2 à 6 mesures) avant l'arrivée de l'entrant, et ses effets commencent là.
     // Aucun risque de dissonance (l'entrant n'est pas encore là) : on entend le sortant se transformer, comme dans l'AutoMix d'Apple (~15 s).
     const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6);
-    const rA=Math.pow(R,-w);return {w,rA,R,leadBars,preBars:Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)))}})();
+    w=0; // Le sortant reste la référence ; seul l'entrant est étiré.
+    const rA=1;return {w,rA,R,leadBars,preBars:Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)))}})();
   const gen=tech=>{
     const spec=SPEC[tech],sync=spec.sync,mode=sync?tm.mode:'echo';
     const hold=sync?cfg.holdBars:0,ramp=sync?cfg.rampBars+(Math.abs(tm.gap)>CONFIG.gap.direct?2:0):0;
@@ -706,7 +713,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const noAlignedPoint=!plans.some(p=>p.align);
   // Même si un cut tient encore, tenter un écho filtré dans ce temps restant si aucun mix calé n'est possible.
   if(!noAlignedPoint||!plans.length||(!forced&&!plans.some(p=>FILTERED_TECHNIQUES.has(p.technique)))){
-    for(const t of ['echo-out','cut']){if(plans.some(p=>p.technique===t))continue;const g=gen(t)[0];if(g){
+    for(const t of forced||noAlignedPoint?['echo-out','cut']:['crossfade']){if(plans.some(p=>p.technique===t))continue;const g=gen(t)[0];if(g){
       g.fallback=!noAlignedPoint;
       g.explanation.unshift(noAlignedPoint?'Repli : aucun point de mix calé disponible dans le temps restant ; transition sans étirement.':'Repli : les mix calés n\'ont pas passé la vérification de calage sur ce titre ; transition sans étirement à la place.');
       if(noAlignedPoint&&t==='echo-out'&&!forced)plans.unshift(g);else plans.push(g)
