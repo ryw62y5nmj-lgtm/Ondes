@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612201155';
+import {stemGains,zpf} from './dsp.js?v=2612201535';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -19,14 +19,14 @@ export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hp
   },
   barChoices:[2,4,8,16,32],
   aOutBeats:0.25,            // A est coupé sur le dernier quart de temps avant le premier temps d'échange
-  bOpenBeats:0.3,            // les graves de B s'ouvrent en 0,3 temps
-  bInRatio:0.5,              // B atteint son plein niveau à cette fraction du recouvrement
+  bOpenBeats:0.65,            // les graves de B s'ouvrent en 0,3 temps
+  bInRatio:0.85,              // B atteint son plein niveau à cette fraction du recouvrement
   aSweepEnd:0.92,            // le filtre de A atteint son plancher à cette fraction du recouvrement
   maxAlignShiftMs:40,
   driftTrimMs:3,
   buildBudgetMs:30000,       // au-delà, on cesse d'essayer d'autres mix calés et on passe aux replis sans étirement             // si l'écart de calage entre les deux moitiés du recouvrement dépasse cette valeur, le tempo de B est ajusté et le clip recalculé
   verify:{maxAlignMs:10,maxBassOverlapSec:0.6,maxLoudnessDevLU:2.0,maxLoudnessDevLUStems:3.0,maxStemBreakLU:14,maxTempoErrPct:0.5,maxHoleDb:6,maxHoleSec:2},
-  loudnessComp:{maxDb:4,smoothSec:1.5,thresholdLU:1.0,maxBoostDb:1.5}
+  loudnessComp:{maxDb:7,smoothSec:1.5,thresholdLU:1.0,maxBoostDb:1.5}
 };
 
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)); // bornes par défaut 0..1 (les appels à un seul argument en dépendent)
@@ -56,7 +56,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612201155'){
+export function createEngine(url='engine-worker.js?v=2612201535'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -229,7 +229,7 @@ function autoTech(tech,cfg,c){
   const out=[],fx=[],extra={};
   const bassDown=()=>{
     out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(aStart,20000,'exp'),Pt(Lo-aOut,aFloor,'exp'),Pt(Lo,aFloor,'exp')]});
-    out.push({target:'B.gain',points:[Pt(0,0),Pt(Lo*CONFIG.bInRatio,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(0.4*Lo,fl,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]});
+    out.push({target:'B.gain',points:[Pt(0,0),Pt(Lo*CONFIG.bInRatio,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(0.4*Lo,fl,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]});
     fx.push({type:'lowpassOut',start:f2(aStart),end:f2(Lo),floorHz:aFloor},{type:'highpassIn',start:0,end:f2(Lo)},bass);
     if(cfg.echo>0)out.push({target:'A.echoSend',points:[Pt(0,0),Pt(Lo*0.55,0),Pt(Lo,cfg.echo)]}),fx.push({type:'echo',start:f2(Lo*0.55),end:f2(c.T)});
   };
@@ -255,12 +255,12 @@ function autoTech(tech,cfg,c){
     case 'filter-sweep':{
       const tsw=Math.max(beat,Math.round(0.3*Lo/beat)*beat),bassF={type:'bass',start:f2(0.3*Lo),end:f2(tsw+open)};
       out.push({target:'A.gain',points:[Pt(0,1),Pt(0.7*Lo,1),Pt(Lo,0,'cos')]},{target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(0.5*Lo,150,'exp'),Pt(0.9*Lo,1500,'exp'),Pt(Lo,1500,'exp')]},
-        {target:'B.gain',points:[Pt(0,0),Pt(0.4*Lo,0),Pt(0.7*Lo,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,250,'exp'),Pt(tsw,250,'exp'),Pt(tsw+open,25,'exp')]},{target:'B.lpfHz',points:[Pt(0,2500,'exp'),Pt(0.4*Lo,2500,'exp'),Pt(0.9*Lo,20000,'exp'),Pt(Lo,20000,'exp')]});
+        {target:'B.gain',points:[Pt(0,0),Pt(0.12*Lo,0),Pt(0.85*Lo,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,250,'exp'),Pt(tsw,250,'exp'),Pt(tsw+open,25,'exp')]},{target:'B.lpfHz',points:[Pt(0,2500,'exp'),Pt(0.4*Lo,2500,'exp'),Pt(0.9*Lo,20000,'exp'),Pt(Lo,20000,'exp')]});
       fx.push({type:'highpassOut',start:0,end:f2(0.9*Lo)},{type:'lowpassIn',start:f2(0.4*Lo),end:f2(0.9*Lo)},bassF);break}
     case 'echo-out':{
-      const tb=Math.round(Lo/2/beat)*beat;extra.bDelay=+tb.toFixed(4);
+      const tb=Math.max(beat,Math.round(Lo*0.25/beat)*beat);extra.bDelay=+tb.toFixed(4);
       out.push({target:'A.gain',points:aGain},{target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(aStart,20000,'exp'),Pt(Lo-aOut,aFloor,'exp'),Pt(Lo,aFloor,'exp')]},
-        {target:'B.gain',points:[Pt(0,0),Pt(tb,0),Pt(tb+Lo*0.3,1,'sin')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(tb,bTop,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]},
+        {target:'B.gain',points:[Pt(0,0),Pt(tb,0),Pt(tb+Lo*0.45,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,bTop,'exp'),Pt(tb,bTop,'exp'),Pt(Lo,fl,'exp'),Pt(Lo+open,25,'exp')]},
         {target:'A.echoSend',points:[Pt(0,0),Pt(Lo*0.55,0),Pt(Lo,0.6)]});
       fx.push({type:'lowpassOut',start:f2(aStart),end:f2(Lo),floorHz:aFloor},{type:'echo',start:f2(Lo*0.55),end:f2(c.T)},{type:'highpassIn',start:f2(tb),end:f2(Lo)},bass);break}
     case 'cut':{
@@ -328,7 +328,7 @@ function autoTech(tech,cfg,c){
       extra.bands=true;extra.bandsHz=BANDS_HZ;extra.dynZone=[+(tVa-0.6).toFixed(3),+(Lo+0.3).toFixed(3)];extra.refSwitch=+Lo.toFixed(4);
       out.push({target:'A.gain',points:[Pt(0,1),Pt(Lo-0.012,1),Pt(Lo,0)]},
         {target:'A.gMid',points:[Pt(0,1),Pt(tVa-beat/2,1),Pt(tVo,0.55,'cos')]},{target:'A.gLow',points:[Pt(0,1),Pt(Lo,1)]},{target:'A.gHigh',points:[Pt(0,1),Pt(Lo,1)]},
-        {target:'B.gain',points:[Pt(0,0),Pt(tVo-0.08,0),Pt(tVo+0.04,0.85),Pt(Lo-0.012,0.85),Pt(Lo,1)]},
+        {target:'B.gain',points:[Pt(0,0),Pt(Math.max(0,tVo-beat),0),Pt(tVo+beat,0.85,'smooth'),Pt(Lo-0.012,0.85),Pt(Lo,1)]},
         {target:'B.hpfHz',points:[Pt(0,150,'exp'),Pt(Lo-0.002,150,'exp'),Pt(Lo+0.004,25,'exp')]},
         {target:'B.gLow',points:[Pt(0,0),Pt(Lo-0.002,0),Pt(Lo+0.004,1)]},{target:'B.gMid',points:[Pt(0,1),Pt(Lo,1)]},{target:'B.gHigh',points:[Pt(0,0.3),Pt(Lo-0.002,0.3),Pt(Lo+0.004,1)]});
       fx.push({type:'vocOut',start:f2(tVa-beat/2),end:f2(tVa)},{type:'vocIn',start:f2(tVo),end:f2(Lo)},...(cl?[{type:'vocMel',start:f2(tVo-0.03),end:f2(tVo)}]:[]),{type:'vocDrop',start:f2(Lo),end:f2(Lo+0.05)});
@@ -378,6 +378,7 @@ function curveAt(points,t){
   for(let i=1;i<points.length;i++){const p0=points[i-1],p1=points[i];if(t>p1.t)continue;
     const q=clamp((t-p0.t)/Math.max(1e-9,p1.t-p0.t),0,1);
     if(p1.curve==='exp'&&p0.v>0&&p1.v>0)return p0.v*Math.pow(p1.v/p0.v,q);
+    if(p1.curve==='smooth')return p0.v+(p1.v-p0.v)*q*q*(3-2*q);
     if(p1.curve==='sin')return p0.v+(p1.v-p0.v)*Math.sin(q*Math.PI/2);
     if(p1.curve==='cos')return p0.v+(p1.v-p0.v)*(1-Math.cos(q*Math.PI/2));
     return p0.v+(p1.v-p0.v)*q}
@@ -469,7 +470,7 @@ function techniqueOrder(a,b,tm,H,intensity,seed,opts){
     // pour garder de la variété (environ une transition sur deux quand le tempo le permet)
     // pistes séparées attendues : relance et voix en avance passent en tête (c'est là qu'elles sont le plus réussies), en alternance :
     // celle qui vient d'être jouée laisse la place à l'autre (le passage rythmique « percussions seules » devient plus rare)
-    const last=(opts.recentTechniques||[]).slice(-1)[0],boost=t=>!opts.stemsLikely?0:t==='stem-drop'?(last==='stem-drop'?-0.05:0.3):t==='vocal-over'?(last==='vocal-over'?-0.05:0.3):t==='percussion-bridge'?-0.1:0;
+    const last=(opts.recentTechniques||[]).slice(-1)[0],boost=t=>['cut','brake','stem-drop'].includes(t)?-0.45:t==='vocal-over'?(opts.stemsLikely?0.04:-0.12):['filter-blend','bass-down','long-blend','clean-blend'].includes(t)?0.22:0;
     const sc=t=>suitability(t,F,H)+0.12*hash(seed+':'+t)+boost(t);
     list=pool.slice().sort((x,y)=>sc(y)-sc(x));
     if(!list.includes('bass-down')&&H.tier!=='clash')list.push('bass-down');
@@ -624,7 +625,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       // voix de l'entrant : seulement quand l'entrant a pris la main
       v.tVb=+(v.clash?Math.max(v.tC,v.Tm):Math.min(v.Tm,v.tC)).toFixed(4)} // tonalités compatibles : voix de l'entrant sur l'instrumental du sortant ; sinon après la coupe
     // coupes rythmiques sur les techniques calées (pas sur le passage rythmique, qui a déjà ses coupes)
-    if(sync&&c.mode!=='echo'&&tech!=='percussion-bridge'&&c.N>=2&&!opts.noCuts){const k=cutsFor(tech,c,extra,effects,seed);if(k.cuts.length){applyCuts(automation,k.cuts,c.T);extra.cuts=k.cuts;effects.push(...k.fx)}}
+    if(forced&&sync&&c.mode!=='echo'&&tech!=='percussion-bridge'&&c.N>=2&&!opts.noCuts){const k=cutsFor(tech,c,extra,effects,seed);if(k.cuts.length){applyCuts(automation,k.cuts,c.T);extra.cuts=k.cuts;effects.push(...k.fx)}}
     const lead=c.aRate?exitLead(tech,automation,effects,c.aRate.P,extra):null;
     const ex=[];
     const why={
@@ -724,6 +725,7 @@ function sampleCurve(points,T,hz=200){
     if(t<=p0.t||p1===p0){out[i]=t>=points[points.length-1].t?points[points.length-1].v:p0.v;continue}
     const q=clamp((t-p0.t)/Math.max(1e-9,p1.t-p0.t),0,1);
     if(p1.curve==='exp'&&p0.v>0&&p1.v>0)out[i]=p0.v*Math.pow(p1.v/p0.v,q);
+    else if(p1.curve==='smooth')out[i]=p0.v+(p1.v-p0.v)*q*q*(3-2*q);
     else if(p1.curve==='sin')out[i]=p0.v+(p1.v-p0.v)*Math.sin(q*Math.PI/2);
     else if(p1.curve==='cos')out[i]=p0.v+(p1.v-p0.v)*(1-Math.cos(q*Math.PI/2));
     else out[i]=p0.v+(p1.v-p0.v)*q;
@@ -992,10 +994,23 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   const devOf=s=>s.map((v,i)=>{const d=v-ref(i);return inZ(i)?Math.max(0,v-Math.max(ref(i),loudTop)):d}),range=a=>a.slice(W,nn-W-1);
   let dev=devOf(sm),maxDev=Math.max(...range(dev).map(Math.abs)),maxDevAfter=maxDev,devCurve=null;
   if(maxDev>CONFIG.loudnessComp.thresholdLU){
-    const nC=Math.ceil(T*50)+1,curve=new Float32Array(nC);
-    for(let i=0;i<nC;i++){const k=clamp(Math.round(i/50/hop),0,nn-1);const t=i/50,tp=clamp(Math.min(t/1,(T-t)/1.5));curve[i]=10**(tp*clamp(-dev[k],-CONFIG.loudnessComp.maxDb,CONFIG.loudnessComp.maxBoostDb)/20)} // correction ramenée à 0 dB aux deux raccords (lecture native avant et après le clip) // soustraire plutôt qu'amplifier : correction vers le bas jusqu'à −maxDb, vers le haut plafonnée
-    mixBuf=await rend({curve,dur:T});
-    const l1=await ml(mixBuf),dev1=devOf(smoothDb(l1.momentary,W));maxDevAfter=Math.max(...range(dev1).map(Math.abs));devCurve=dev1.filter((_,i)=>i%10===0).map(v=>+v.toFixed(1));
+    const nC=Math.ceil(T*50)+1,curve=new Float32Array(nC).fill(1);
+    // Correction progressive et cumulative, bornée, en gardant uniquement les rendus améliorés.
+    for(let pass=0;pass<2;pass++){
+      const candidate=new Float32Array(nC);
+      for(let i=0;i<nC;i++){
+        const t=i/50,j=clamp(t/hop,0,nn-1),k=Math.floor(j),q=j-k;
+        const d=dev[k]*(1-q)+dev[Math.min(k+1,nn-1)]*q;
+        const taper=clamp(Math.min(t/1,(T-t)/1.5));
+        const total=clamp(20*Math.log10(curve[i])-d*taper,-CONFIG.loudnessComp.maxDb*taper,CONFIG.loudnessComp.maxBoostDb*taper);
+        candidate[i]=10**(total/20);
+      }
+      const trial=await rend({curve:candidate,dur:T});
+      const l1=await ml(trial),dev1=devOf(smoothDb(l1.momentary,W)),err=Math.max(...range(dev1).map(Math.abs));
+      if(!Number.isFinite(err)||err>=maxDevAfter)break;
+      mixBuf=trial;curve.set(candidate);dev=dev1;maxDevAfter=err;devCurve=dev1.filter((_,i)=>i%10===0).map(v=>+v.toFixed(1));
+      if(err<=CONFIG.loudnessComp.thresholdLU)break;
+    }
   }
   // limiteur : plafond −1 dBFS, puis mesure du pic réel
   {const x=arrays(mixBuf),r=await engine.call({op:'limit',sr,L:x.L,R:x.R,ceil:0.891},[x.L.buffer,x.R.buffer]);
