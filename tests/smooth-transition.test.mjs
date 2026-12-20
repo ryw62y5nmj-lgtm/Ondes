@@ -10,7 +10,7 @@ function track(bpm,id){
  return analyseTrack({L,R:L,id});
 }
 const a=track(120,'A'),b=track(128,'B');
-const p=planTransition(a,b,'long');
+const p=planTransition(a,b,'long',{masterTempo:true});
 assert(p.ok,p.reason);
 for(const x of p.plans){
  assert(!['stem-drop','cut','brake','vocal-over','foreshadow','echo-out'].includes(x.technique));
