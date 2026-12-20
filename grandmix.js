@@ -23,7 +23,7 @@ export const GM={
   maxSec:62,            // durée maximale du passage remixé
   endGuardBars:0,       // le passage remixé va jusqu'à la transition : il finit sur le dernier temps fort avant son début
   minStartSec:25,       // jamais dans les 25 premières secondes : on entend d'abord le morceau tel quel
-  maxGap:0.12,          // écart de tempo maximal avec un titre donneur (octave comprise)
+  maxGap:0.18,          // écart de tempo maximal avec un titre donneur (octave comprise)
   maxShift:2,           // transposition maximale des mélodies et de la basse d'un donneur (demi-tons)
   harmMin:0.5,          // accord harmonique minimal (voir harmScore) pour prendre les mélodies ou la basse d'un titre
   shiftCost:0.03,       // pénalité par demi-ton de transposition
@@ -62,7 +62,7 @@ export function grandMixHandoffEnd(plan){
   const rate=plan.aRate?.rA??1;
   return plan.exit.time+plan.Lo*rate+0.30;
 }
-export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0){
+export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null){
   if(!gridOk(a))return {ok:false,why:'grille des temps trop incertaine pour caler d\'autres titres'};
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
   const endMax=limitSec-GM.endGuardBars*bar-0.45,bodyStart=Math.max(GM.minStartSec,(a.audible?.start||0)+20);
@@ -85,7 +85,9 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0){
     }
     if(!best)continue;
     const i0=best.i0,w0=beats[i0],beatT=new Float64Array(4*nb+1);for(let k=0;k<=4*nb;k++)beatT[k]=beats[i0+k]-w0;
-    return {ok:true,nb,i0,startBar:best.s,prepSec:prep,w0,w1:beats[i0+4*nb],T:beatT[4*nb],beatT:Array.from(beatT),beat,bar,phrase:ph.has(best.s)};
+    const window={ok:true,nb,i0,startBar:best.s,prepSec:prep,w0,w1:beats[i0+4*nb],T:beatT[4*nb],beatT:Array.from(beatT),beat,bar,phrase:ph.has(best.s)};
+    if(accept&&!accept(window))continue;
+    return window;
   }
   // raison précise : trop tard dans le titre (le temps de préparer) ou titre trop court avant la transition
   const room=endMax-Math.max(GM.minStartSec,(a.audible?.start||0)+20);
@@ -447,14 +449,23 @@ export function incomingMelodyAnchor(master,incoming,W,plan){
 export async function buildGrandMix(o){
   const {engine,A,separate}=o,log=o.log||(()=>{});
   const now=()=>(typeof performance!=='undefined'?performance.now():Date.now()),T0=now(),sr=A.buffer.sampleRate,aa=A.analysis,rnd=rng(o.seed||1),info={sep:0,sepMs:0};
-  const W=gmWindow(aa,o.earliest,o.limit,o.estimateSec,o.handoff);W.handoff=o.handoff;if(!W.ok)return {ok:false,why:W.why,late:W.late};
+  const next=o.handoff&&o.incomingPlan?(o.cands||[]).find(c=>c.key===o.incomingKey):null;
+  if(o.handoff&&o.incomingPlan){
+    if(!next||!gridOk(next.analysis))return {ok:false,why:'grille du titre entrant insuffisamment fiable'};
+    const fit=tempoFit(aa,next.analysis);
+    if(!fit||Math.abs(fit.gap)>GM.maxGap)return {ok:false,why:'écart de tempo supérieur à 18 %'};
+  }
+  const accept=next?w=>!!incomingMelodyAnchor(aa,next.analysis,w,o.incomingPlan):null;
+  const W=gmWindow(aa,o.earliest,o.limit,o.estimateSec,o.handoff,accept);
+  W.handoff=o.handoff;
+  if(!W.ok)return {ok:false,why:next&&!W.late?'aucune fenêtre GrandMix avec assez de préambule dans le titre entrant':W.why,late:W.late};
   const stop=()=>{if(o.cancelled?.())throw new Error('GrandMix remplacé');if(typeof o.position==='function'&&o.position()>=W.w0-GM.marginSec-1)throw Object.assign(new Error('GrandMix trop tard : passage non programmé'),{code:'GM_LATE'})};
   const timing=partial=>({sepCalls:info.sep,sepMs:Math.round(info.sepMs),durationSec:W.T,ms:Math.round(now()-T0),partial});
   const sepTimed=async(L,R,sr)=>{stop();const t=now();info.sep++;try{return await separate(L,R,sr,typeof o.position==='function'?Math.max(1,W.w0-GM.marginSec-o.position()-1):120)}finally{info.sepMs+=now()-t}};
   try{stop();
   // 1) titres au tempo compatible
   let C=(o.cands||[]).filter(c=>c.key!==A.key&&eligibleGrandMixDonor(c,o.incomingKey)&&gridOk(c.analysis)).map(c=>({...c,tf:tempoFit(aa,c.analysis)})).filter(c=>c.tf&&Math.abs(c.tf.gap)<=GM.maxGap);
-  if(!C.length)return {ok:false,why:'aucun titre de la bibliothèque à un tempo compatible (±12 %)'};
+  if(!C.length)return {ok:false,why:'aucun titre de la bibliothèque à un tempo compatible (±18 %)'};
   C.sort((x,y)=>(Math.abs(x.tf.gap)-(x.isNext?0.03:0))-(Math.abs(y.tf.gap)-(y.isNext?0.03:0)));C=C.slice(0,GM.maxCand);
   // 2) harmonie mesurée mesure par mesure (chroma), pour chaque début possible et chaque transposition
   const chromaOf=t=>precomputeGrandMixChroma(t,engine,o.chroma,{cancelled:()=>{stop();return false},loadChroma:o.loadChroma,saveChroma:o.saveChroma});
@@ -484,7 +495,10 @@ export async function buildGrandMix(o){
   if(o.handoff&&o.incomingPlan){
     const c=(o.cands||[]).find(x=>x.key===o.incomingKey);
     const anchor=c&&incomingMelodyAnchor(aa,c.analysis,W,o.incomingPlan);
-    if(!anchor)return {ok:false,why:'préambule du titre entrant insuffisant ou tempo incompatible'};
+    if(!c||!gridOk(c.analysis))return {ok:false,why:'grille du titre entrant insuffisamment fiable'};
+    const fit=tempoFit(aa,c.analysis);
+    if(!fit||Math.abs(fit.gap)>GM.maxGap)return {ok:false,why:'écart de tempo supérieur à 18 %'};
+    if(!anchor)return {ok:false,why:'pas assez de mélodie avant le point d’entrée choisi'};
     const fr=await chromaOf(c);stop();
     const bd=barsOf(fr,k=>beatAt(c.analysis.grid.beats,anchor.j+k*anchor.q),W.nb);
     const h=harmScore(barsA,bd,0);
