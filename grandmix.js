@@ -10,8 +10,8 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201012';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201012';
+import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201013';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201013';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;

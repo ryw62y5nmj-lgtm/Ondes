@@ -1,11 +1,11 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {SITE} from './config.js?v=2612201012';
-import {readBpmTag} from './tags.js?v=2612201012';
-import {stemGains} from './dsp.js?v=2612201012';
-import {buildGrandMix,gmGains,gmScene} from './grandmix.js?v=2612201012';
-import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612201012';
+import {SITE} from './config.js?v=2612201013';
+import {readBpmTag} from './tags.js?v=2612201013';
+import {stemGains} from './dsp.js?v=2612201013';
+import {buildGrandMix,gmGains,gmScene} from './grandmix.js?v=2612201013';
+import {createEngine,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612201013';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-4',DB_NAME='onde-v9';
@@ -40,7 +40,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612201012'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612201013'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -66,7 +66,7 @@ async function addFiles(list){
   ensureCtx();
   const files=[...list].filter(f=>f.type.startsWith('audio/')||/\.(mp3|flac|m4a|wav|ogg|opus|aac|aif|aiff)$/i.test(f.name));
   if(!files.length){status('Aucun fichier audio reconnu.',true);return}
-  S.importing=true;$('import').disabled=true;
+  S.importing=true;$('import').setAttribute('aria-disabled','true');$('files').disabled=true;
   const first=S.tracks.length===0,fresh=[],dup=[],bad=[];
   for(const f of files){
     const t={id:S.nextId++,file:f,name:cleanName(f.name),status:'busy',buffer:null,analysis:null,peaks:null,duration:0,noMix:/\b(podcast|audiobook|livre audio)\b/i.test(f.name)};
@@ -84,15 +84,22 @@ async function addFiles(list){
     renderAll();
   }
   for(let i=S.tracks.length-1;i>=0;i--)if(S.tracks[i].status==='err'){if(i===S.cur)continue;S.tracks.splice(i,1)}
-  S.importing=false;$('import').disabled=false;
+  S.importing=false;$('import').removeAttribute('aria-disabled');$('files').disabled=false;
   const ok=fresh.filter(t=>t.status==='ok').length;
   status(bad.length?'Fichiers illisibles : '+bad.join(', '):ok+' titre(s) analysé(s). '+(dup.length?dup.length+' doublon(s) ignoré(s). ':'')+(S.tracks.filter(t=>t.status==='ok').length>=2?'Sélectionne « Écouter la transition ».':'Ajoute un autre titre pour tester AutoMix.'),bad.length>0);
   if(S.cur<0&&S.tracks.some(t=>t.status==='ok'))showIdle();
   else if(S.cur>=0&&P.srcA&&!S.mix&&!P.sched)prepareNext({why:'titres ajoutés'});
   renderAll();
 }
+const pendingBuffers=new Map();
 async function getBuffer(i){
-  const t=S.tracks[i];if(t.buffer)return t.buffer;
+  const t=S.tracks[i];if(!t)throw new Error('Titre introuvable');
+  if(t.buffer)return t.buffer;
+  if(pendingBuffers.has(t.id))return pendingBuffers.get(t.id);
+  const task=decodeTrackBuffer(t);pendingBuffers.set(t.id,task);
+  try{return await task}finally{if(pendingBuffers.get(t.id)===task)pendingBuffers.delete(t.id)}
+}
+async function decodeTrackBuffer(t){
   const c=ensureCtx();let buf=await c.decodeAudioData(await t.file.arrayBuffer());
   // crête d'échantillon : le gain de normalisation ne la fait jamais dépasser −1 dBFS (sinon le titre serait écrêté ou compressé en direct)
   let pk=0;for(let ch=0;ch<buf.numberOfChannels;ch++){const x=buf.getChannelData(ch);for(let k=0;k<x.length;k++){const v=x[k]<0?-x[k]:x[k];if(v>pk)pk=v}}
@@ -116,6 +123,12 @@ async function getBuffer(i){
   return t.buffer;
 }
 function evictBuffers(){const keep=new Set([S.cur,S.nextIdx,P.sched?.j]);S.tracks.forEach((t,i)=>{if(!keep.has(i))t.buffer=null})}
+function releaseFinishedMix(sc,keepIncoming=false){
+  if(!sc)return;
+  const nodes=keepIncoming?[sc.srcClip]:[sc.srcClip,sc.gB,sc.gateB];
+  for(const node of nodes)try{node?.disconnect()}catch{}
+  if(sc.res){sc.res.buffer=null;sc.res=null}
+}
 
 /* ---------- Choix du titre suivant (tour complet avant de rejouer, jamais le titre courant) ---------- */
 const mixEnabled=()=>$('mixEnabled').checked;
@@ -232,7 +245,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612201012'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612201013'));
 // Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
 // montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
 const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
@@ -409,7 +422,7 @@ function killSched(){
   const sc=P.sched;if(!sc)return;
   for(const n of [sc.srcClip,sc.srcB]){if(n){try{n.onended=null;n.stop()}catch{}try{n.disconnect()}catch{}}}
   if(P.gainA){const t=ctx.currentTime;P.gainA.gain.cancelScheduledValues(t);P.gainA.gain.setValueAtTime(P.baseGain??1,t)}
-  P.sched=null;
+  P.sched=null;releaseFinishedMix(sc);
 }
 function stopAll(fade=0.06){
   if(!ctx)return;
@@ -417,7 +430,9 @@ function stopAll(fade=0.06){
   const t=ctx.currentTime;
   killSched();
   if(P.srcA){const src=P.srcA,g=P.gainA;src.onended=null;try{g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(0,t,fade/3);src.stop(t+fade+0.02)}catch{}}
-  P.srcA=null;P.gainA=null;
+  if(P.gainA){const n=P.gainA;setTimeout(()=>{try{n.disconnect()}catch{}},Math.ceil((fade+0.15)*1000))}
+  if(P.gateA){const n=P.gateA;setTimeout(()=>{try{n.disconnect()}catch{}},Math.ceil((fade+0.15)*1000))}
+  P.srcA=null;P.gainA=null;P.gateA=null;
 }
 async function startTrack(i,pos=0,opts={}){
   if(!ready(i))return;
@@ -625,7 +640,7 @@ function handoff(){
   gmKill();P.srcA=sc.srcB;P.gainA=sc.gB;P.gateA=sc.gateB||null;P.baseGain=sc.gB.gain.value;P.startedAt=sc.tSwap;P.startPos=sc.resume;S.cur=sc.j;
   S.mix=null;P.sched=null;S.nextIdx=-1;S.override=null;
   try{old.onended=null;old.stop();old.disconnect()}catch{}
-  evictBuffers();renderAll();status('Lecture · préparation du prochain titre');prepareNext({why:'après la transition'});
+  releaseFinishedMix(sc,true);evictBuffers();renderAll();status('Lecture · préparation du prochain titre');prepareNext({why:'après la transition'});
 }
 
 async function togglePlay(){
@@ -1045,19 +1060,19 @@ function playlistPanel(){
  const actions=document.createElement('div');actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px;min-width:0';panel.append(actions);
  const note=document.createElement('p');note.className='muted';note.textContent='Sauvegarde locale sur cet appareil.';note.setAttribute('role','status');
  const refresh=async()=>{const owner=playlistOwner();const rows=owner?(await playlistOp('readonly',s=>s.getAll())).filter(p=>p.owner===owner):[];const previous=select.value;select.replaceChildren(new Option('Choisir une playlist',''));for(const p of rows.sort((a,b)=>a.name.localeCompare(b.name)))select.add(new Option(p.name+' · '+p.files.length+' titres',p.id));if(rows.some(p=>p.id===previous))select.value=previous;};
- const run=fn=>async()=>{try{if(!playlistOwner()||!accountActive())throw Error('Connecte-toi avec un accès actif.');await fn()}catch(e){note.textContent='Playlist : '+(e.message||e)}};
+ const run=fn=>async()=>{try{if(!playlistOwner()||!accountActive())throw Error('Connecte-toi avec un accès actif.');await fn()}catch(e){note.textContent='Playlist : '+(e?.name==='QuotaExceededError'?'espace de stockage insuffisant sur cet appareil.':e.message||e)}};
  const selected=async()=>{const p=await playlistOp('readonly',s=>s.get(select.value));if(!p||p.owner!==playlistOwner())throw Error('Choisis une playlist.');return p};
  const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='flex:1 1 120px;min-width:0;padding:10px 12px;font-size:14px';b.onclick=run(fn);actions.append(b)};
- button('Enregistrer',async()=>{if(S.importing||!S.tracks.length)throw Error('Ajoute des titres et attends la fin de leur analyse.');const name=prompt('Nom de la playlist');if(!name?.trim())return;const p={id:crypto.randomUUID(),owner:playlistOwner(),name:name.trim().slice(0,100),files:S.tracks.filter(t=>t.status==='ok').map(t=>t.file)};if(!p.files.length)throw Error('Aucun titre prêt.');await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;note.textContent='Playlist enregistrée.'});
+ button('Enregistrer',async()=>{if(S.importing||!S.tracks.length)throw Error('Ajoute des titres et attends la fin de leur analyse.');const name=nameInput.value.trim();if(!name){nameInput.focus();throw Error('Saisis un nom de playlist avant d’enregistrer.')}const p={id:crypto.randomUUID(),owner:playlistOwner(),name:name.trim().slice(0,100),files:S.tracks.filter(t=>t.status==='ok').map(t=>t.file)};if(!p.files.length)throw Error('Aucun titre prêt.');await playlistOp('readwrite',s=>s.put(p));await refresh();select.value=p.id;nameInput.value='';note.textContent='Playlist enregistrée sur cet appareil.'});
  button('Charger',async()=>{const p=await selected();if(S.importing)throw Error('Import en cours.');if(S.tracks.length&&!confirm('Remplacer la bibliothèque actuelle ?'))return;while(S.tracks.length)removeTrack(S.tracks.length-1);await addFiles(p.files);note.textContent='Playlist chargée : '+p.name});
  const extra=document.createElement('details');extra.style.cssText='width:100%;min-width:0';const summary=document.createElement('summary');summary.textContent='Options de playlist';summary.style.cssText='cursor:pointer;font-size:14px;padding:8px 0';extra.append(summary);panel.append(extra);
  button('Supprimer',async()=>{const p=await selected();if(!confirm('Supprimer la playlist '+p.name+' ?'))return;await playlistOp('readwrite',s=>s.delete(p.id));await refresh();note.textContent='Playlist supprimée.'});const del=actions.lastElementChild;actions.removeChild(del);del.style.cssText='width:100%;max-width:180px;padding:8px 12px;font-size:14px';extra.append(del);
- note.style.cssText='margin:0;font-size:12px;overflow-wrap:anywhere';panel.append(note);$('import').parentElement.after(panel);select.addEventListener('focus',()=>refresh().catch(e=>{note.textContent='Playlist : '+(e.message||e)}));
+ note.style.cssText='margin:0;font-size:12px;overflow-wrap:anywhere';panel.append(note);$('import').parentElement.after(panel);select.addEventListener('focus',()=>refresh().catch(e=>{note.textContent='Playlist : '+(e.message||e)}));refresh().catch(()=>{});
 }
 playlistPanel();
 
 const fileIn=$('files');
-$('import').onclick=()=>fileIn.click();
+// Le sélecteur natif est directement dans le bouton visuel : indispensable sur iOS/PWA.
 $('learnEnabled').addEventListener('change',()=>{learn.enabled=$('learnEnabled').checked;saveLearn();previewMemo.clear();renderLearn();rePrep('apprentissage activé/désactivé')});
 
 fileIn.onchange=()=>{if(fileIn.files.length)addFiles([...fileIn.files]);fileIn.value=''};
@@ -1081,6 +1096,6 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';$('grandMix').checked=ls('grandMix')==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612201012').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612201013').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,GMS,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
