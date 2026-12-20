@@ -1,7 +1,7 @@
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {stemGains,zpf} from './dsp.js?v=2612201013';
+import {stemGains,zpf} from './dsp.js?v=2612201030';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -56,7 +56,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612201013'){
+export function createEngine(url='engine-worker.js?v=2612201030'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -873,6 +873,7 @@ const arrays=buf=>({L:buf.getChannelData(0).slice(),R:buf.getChannelData(Math.mi
 
 /* ---------------- Construction et vérification d'une transition ---------------- */
 export async function buildTransition(ctx,engine,A,B,plan,opts={}){
+  const check=opts.check||(()=>{});check();
   const sr=ctx.sampleRate,T=plan.T,outLen=Math.round(T*sr),t0=performance.now();
   const bd=Math.round((plan.bDelay||0)*sr);
   const segStart=Math.max(0,plan.entry.time-0.15),segEnd=Math.min(B.buffer.duration,plan.entry.time+plan.inputSpan+1.5);
@@ -923,9 +924,9 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   }
   const Bclip=ctx.createBuffer(2,outLen,sr);Bclip.getChannelData(0).set(prep.L,bd);Bclip.getChannelData(1).set(prep.R,bd);
   const resume=(i0+prep.resume)/sr; // position exacte (en échantillons entiers) du titre B natif où reprend la lecture
-  const tSep=performance.now(),decks=await makeDecks(ctx,engine,A,plan,Bclip,Aprep,opts.stems||null),sepMs=Math.round(performance.now()-tSep);
+  check();const tSep=performance.now(),decks=await makeDecks(ctx,engine,A,plan,Bclip,Aprep,opts.stems||null),sepMs=Math.round(performance.now()-tSep);
   if(decks.vox&&decks.vox!==plan.vox)plan={...plan,vox:decks.vox}; // moments de voix recalés sur les phrases
-  const rend=master=>renderGraph({sr,plan,decks,master});
+  const rend=async master=>{check();const b=await renderGraph({sr,plan,decks,master});check();return b};
   let mixBuf=await rend(null),viol=[],limitedDb=0;
   // volume : référence = niveau de A au début, niveau de B à la fin ; correction mesurée puis ré-rendu
   const ml=async buf=>{const x=arrays(buf);return engine.call({op:'loudness',sr,L:x.L,R:x.R},[x.L.buffer,x.R.buffer])};
@@ -991,7 +992,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     let run=0;
     for(let i=W;i<lim;i++){const t=i*hop;if(vw.some(([a,b])=>t>=a&&t<=b)){run=0;continue}const d=base-sf[i];if(d>CONFIG.verify.maxHoleDb){run++;holeDb=Math.max(holeDb,d);if(run*hop>holeSec){holeSec=run*hop;holeAt=t-holeSec}}else run=0}}
   // mesures sur les pistes isolées : une seule basse, descente du spectre
-  const soloA=await renderGraph({sr,plan,decks,solo:'A'}),soloB=await renderGraph({sr,plan,decks,solo:'B'});
+  check();const soloA=await renderGraph({sr,plan,decks,solo:'A'});check();const soloB=await renderGraph({sr,plan,decks,solo:'B'});check();
   const sa=arrays(soloA),sb=arrays(soloB);
   const stems=(await engine.call({op:'stems',A:sa,B:sb,sr,Lo:plan.Lo},[sa.L.buffer,sa.R.buffer,sb.L.buffer,sb.R.buffer])).report;
   // tempo de B dans le recouvrement (mesuré sur le signal étiré)
@@ -1067,13 +1068,15 @@ async function buildStems(ctx,engine,A,B,p,opts){
   return r2;
 }
 export async function buildBest(ctx,engine,A,B,plans,opts={}){
+  const check=opts.check||(()=>{});check();
   const t0=performance.now(),budget=opts.budgetMs??CONFIG.buildBudgetMs,prepCache=new Map(),badPoints=new Set(),log=[];
+  const cacheSet=prepCache.set.bind(prepCache);prepCache.set=(k,v)=>{cacheSet(k,v);while(prepCache.size>2)prepCache.delete(prepCache.keys().next().value);return prepCache};
   const pointOf=p=>[p.exit.bar,p.entry.bar,p.overlapBars,p.align?1:0].join('|');
   const order=[...plans.filter(p=>!p.fallback),...plans.filter(p=>p.fallback)];
   for(const p of order){
-    if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
+    check();if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
     if(p.align&&log.length&&performance.now()-t0>budget){log.push({technique:p.technique,skipped:'budget de calcul écoulé'});continue}
-    const r=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache}),v=r.plan.verifier;
+    const r=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache}),v=r.plan.verifier;check();
     log.push({technique:p.technique,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
     if(v.passed){r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
       // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
@@ -1082,7 +1085,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
         // la remplace par la version séparée si celle-ci est prête à temps et passe la vérification
         const base=r;
         r.upgrade=async()=>{
-          const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
+          check();const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
           if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:base.plan.attempts,attemptLog:log,buildTotalMs:base.plan.buildTotalMs});
             r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
           base.plan.explanation=[...(base.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
@@ -1093,7 +1096,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
           if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0)});
             r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
           r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
-        }catch(e){r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
+        }catch(e){check();r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
       }
       return r}
     if(v.violations.some(x=>/^Calage|^Tempo|^Réanalyse/.test(x)))badPoints.add(pointOf(p));
@@ -1111,3 +1114,4 @@ export function viewCurve(plan,side,T,hz=100){
   return out;
 }
 export {sampleCurve,integrate,autoOf};
+

@@ -10,8 +10,8 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201013';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201013';
+import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201030';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201030';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
@@ -370,13 +370,13 @@ export async function buildGrandMix(o){
   for(let k=0;k+1<edges.length;k++){
     const i0=idx(edges[k]),i1=idx(edges[k+1]),r0=Math.max(0,i0-X),r1=Math.min(n,i1+X),s0=Math.max(0,i0-pad),s1=Math.min(n,i1+pad);
     const act=DS.map((d,i)=>stages.some(s=>ROLES.some(r=>s.src[r]===i)&&s.t0<edges[k+1]+0.1&&s.t1>edges[k]-0.1));
-    const jobs=[separate(oL.slice(s0,s1),oR.slice(s0,s1),sr)];info.sep++;
-    const dWin=DS.map((d,i)=>{if(!act[i])return null;const a=Math.max(s0,d.i0),b=Math.min(s1,d.i0+d.L.length);if(b-a<sr)return null;jobs.push(separate(d.L.slice(a-d.i0,b-d.i0),d.R.slice(a-d.i0,b-d.i0),sr));info.sep++;return [a,b]});
-    log('GrandMix : séparation '+(k+1)+'/'+(edges.length-1)+' ('+jobs.length+' envoi'+(jobs.length>1?'s':'')+')');
-    const res=await Promise.all(jobs);stop();
+    const dWin=DS.map((d,i)=>{if(!act[i])return null;const a=Math.max(s0,d.i0),b=Math.min(s1,d.i0+d.L.length);return b-a<sr?null:[a,b]});
+    log('GrandMix : séparation '+(k+1)+'/'+(edges.length-1)+' ('+(1+dWin.filter(Boolean).length)+' envois successifs)');
     const cut=(st,from,to,keys)=>{const o2={};for(const key of keys){const z=x=>{const y=new Float32Array(r1-r0);for(let i=Math.max(r0,from);i<Math.min(r1,to);i++)y[i-r0]=x[i-from];return y};o2[key]={L:z(st[key].L),R:z(st[key].R)}}return o2};
-    const AS=cut(res[0],s0,s1,['vocals',...ROLES]);let q=1;
-    const DD=dWin.map((w,i)=>{if(!w)return null;const st=res[q++];return cut(st,w[0],w[1],DS[i].roles)});
+    stop();info.sep++;const AS=cut(await separate(oL.slice(s0,s1),oR.slice(s0,s1),sr),s0,s1,['vocals',...ROLES]);stop();
+    const DD=[];
+    for(const [i,w] of dWin.entries()){stop();if(!w){DD.push(null);continue}
+      const d=DS[i];info.sep++;DD.push(cut(await separate(d.L.slice(w[0]-d.i0,w[1]-d.i0),d.R.slice(w[0]-d.i0,w[1]-d.i0),sr),w[0],w[1],d.roles));stop()}
     const tr=[];for(const s of [AS,...DD.filter(Boolean)])for(const v of Object.values(s))tr.push(v.L.buffer,v.R.buffer);
     const r=await engine.call({op:'gmRender',sr,clipT0,i0:r0,len:r1-r0,gm,lev,A:AS,D:DD,oL:oL.slice(r0,r1),oR:oR.slice(r0,r1)},tr);stop();
     lev=r.lev;Object.assign(stats,r.stats);vs+=r.vocShare*(i1-i0);vn+=i1-i0;
@@ -396,3 +396,4 @@ export async function buildGrandMix(o){
 }
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function rolesTxt(stages,i){const r=[];if(stages.some(s=>s.src.other===i))r.push('mélodies');if(stages.some(s=>s.src.drums===i))r.push('batterie');if(stages.some(s=>s.src.bass===i))r.push('basse');return r.join(' + ')}
+

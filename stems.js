@@ -89,15 +89,15 @@ export async function thermal(){
 
 // Sépare un extrait stéréo (Float32Array, fréquence sr quelconque) en 4 pistes de même longueur et même fréquence.
 export async function separate(L,R,sr,onStatus,opts={}){
-  const p=await ready(onStatus,opts);
-  const [l,r]=await resample(L,R,sr,SR);
+  const check=()=>{if(opts.signal?.aborted)throw new Error('préparation remplacée')};check();const p=await ready(onStatus,opts);check();
+  const [l,r]=await resample(L,R,sr,SR);check();
   if(p==='native'){
-    nativeStatus=onStatus;const out=await NATIVE.separate({pcm:toB64(l,r)}),res={};if(out&&out.thermal!=null)info.thermal=out.thermal;
+    nativeStatus=onStatus;const out=await NATIVE.separate({pcm:toB64(l,r)}),res={};check();if(out&&out.thermal!=null)info.thermal=out.thermal;
     for(const k of ['vocals','drums','bass','other']){const [a0,b0]=fromB64(out[k]);const [a,b]=await resample(a0,b0,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
     return res;
   }
   p.onProgress=({progress})=>onStatus?.('Séparation IA : '+Math.min(100,Math.round(progress*100))+' %');
-  const out=await p.separate(l,r),res={};
+  const out=await p.separate(l,r),res={};check();
   for(const k of ['vocals','drums','bass','other']){const [a,b]=await resample(out[k].left,out[k].right,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
   return res;
 }
@@ -119,11 +119,11 @@ export async function cloudPing(url){let r;try{r=await fetch(url.replace(/\/+$/,
    chevauchent de 2 s, puis recollés par un fondu linéaire dans le chevauchement (chaque morceau a ainsi du contexte à ses bords). */
 const CLOUD_MAX_SEC=38,CLOUD_CHUNK_SEC=36,CLOUD_OVERLAP_SEC=2;
 export async function cloudSeparate(L,R,sr,onStatus,opts={}){
-  const n=L.length;if(n<=CLOUD_MAX_SEC*sr)return cloudSeparateOne(L,R,sr,onStatus,opts);
+  if(opts.signal?.aborted)throw new Error('préparation remplacée');const n=L.length;if(n<=CLOUD_MAX_SEC*sr)return cloudSeparateOne(L,R,sr,onStatus,opts);
   const O=Math.round(CLOUD_OVERLAP_SEC*sr),m=Math.ceil((n-O)/(CLOUD_CHUNK_SEC*sr-O)),step=Math.ceil((n-O)/m),out={},agg={up:0,down:0,ms:0,msGpu:0,cold:false};
   for(const k of ['vocals','drums','bass','other'])out[k]={L:new Float32Array(n),R:new Float32Array(n)};
   for(let c=0;c<m;c++){
-    const a=c*step,b=Math.min(n,a+step+O);
+    if(opts.signal?.aborted)throw new Error('préparation remplacée');const a=c*step,b=Math.min(n,a+step+O);
     onStatus?.('Séparation dans le cloud : morceau '+(c+1)+'/'+m+'…');
     const st=await cloudSeparateOne(L.subarray(a,b),R.subarray(a,b),sr,onStatus,opts),ci=info.cloud||{};
     agg.up+=ci.up||0;agg.down+=ci.down||0;agg.ms+=ci.ms||0;agg.msGpu+=ci.msGpu||0;agg.cold=agg.cold||!!ci.cold;Object.assign(agg,{qualite:ci.qualite,gpu:ci.gpu,fmt:ci.fmt});
@@ -131,35 +131,37 @@ export async function cloudSeparate(L,R,sr,onStatus,opts={}){
   }
   info.cloud={...agg,morceaux:m};return out;
 }
-async function cloudSeparateOne(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=120000}={}){
+async function cloudSeparateOne(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=120000,signal}={}){
+  const check=()=>{if(signal?.aborted)throw new Error('préparation remplacée')};check();
   if(!url)throw new Error('adresse du serveur absente');
   if(!token)throw new Error('connexion au compte requise');
-  const [l,r]=await resample(L,R,sr,SR),body=toPCM(l,r),t0=performance.now(),n=l.length;
-  const ask=async fmt=>{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),timeoutMs);
+  const [l,r]=await resample(L,R,sr,SR);check();const body=toPCM(l,r),t0=performance.now(),n=l.length;
+  const ask=async fmt=>{check();const ac=new AbortController(),abort=()=>ac.abort(),to=setTimeout(abort,timeoutMs);signal?.addEventListener('abort',abort,{once:true});
     onStatus?.('Séparation dans le cloud : envoi de '+(body.length/1e6).toFixed(1).replace('.',',')+' Mo…');
     try{const res=await fetch(url.replace(/\/+$/,'')+'/separate',{method:'POST',body,signal:ac.signal,cache:'no-store',
         headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Ondes-Format':fmt,'X-Ondes-Qualite':qual}});
       if(!res.ok){let m='';try{m=(await res.json()).error||''}catch{}throw new Error('serveur '+res.status+(m?' : '+m:''))}
       onStatus?.('Séparation dans le cloud : réception des pistes…');
       return new Uint8Array(await res.arrayBuffer())}
-    catch(e){if(e&&e.name==='AbortError')throw new Error('pas de réponse du serveur en '+Math.round(timeoutMs/1000)+' s');
+    catch(e){check();if(e&&e.name==='AbortError')throw new Error('pas de réponse du serveur en '+Math.round(timeoutMs/1000)+' s');
       if(e instanceof TypeError)throw new Error('serveur injoignable (pas de réseau ?)');throw e}
-    finally{clearTimeout(to)}};
+    finally{clearTimeout(to);signal?.removeEventListener('abort',abort)}};
   const parse=async buf=>{if(buf.length<8||String.fromCharCode(buf[0],buf[1],buf[2],buf[3])!=='OND1')throw new Error('réponse inattendue du serveur');
     const hl=new DataView(buf.buffer,buf.byteOffset+4,4).getUint32(0,true),head=JSON.parse(new TextDecoder().decode(buf.subarray(8,8+hl)));
     let off=8+hl;const st={};
-    for(const s of head.stems){const u=buf.subarray(off,off+s.bytes);off+=s.bytes;st[s.name]=s.format==='flac'?await fromFLAC(u,head.n):fromPCM(u)}
+    for(const s of head.stems){check();const u=buf.subarray(off,off+s.bytes);off+=s.bytes;st[s.name]=s.format==='flac'?await fromFLAC(u,head.n):fromPCM(u)}
     if(head.n!==n||!st.vocals||!st.drums||!st.bass)throw new Error('réponse incomplète du serveur');
     return {head,st}};
   let buf=await ask(cloudFmt),got;
   try{got=await parse(buf)}
-  catch(e){ // FLAC non lu par ce navigateur : on redemande le son brut, puis on garde ce format
+  catch(e){check(); // FLAC non lu par ce navigateur : on redemande le son brut, puis on garde ce format
     if(cloudFmt!=='flac'||!/FLAC|EncodingError|decode/i.test(String(e&&e.message)+' '+String(e&&e.name)))throw e;
     cloudFmt='pcm';buf=await ask('pcm');got=await parse(buf)}
   const {head,st}=got,o={L:new Float32Array(n),R:new Float32Array(n)};
   for(let i=0;i<n;i++){o.L[i]=l[i]-st.vocals.L[i]-st.drums.L[i]-st.bass.L[i];o.R[i]=r[i]-st.vocals.R[i]-st.drums.R[i]-st.bass.R[i]}
   st.other=o;const res={};
-  for(const k of ['vocals','drums','bass','other']){const [a,b]=await resample(st[k].L,st[k].R,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
-  info.cloud={qualite:head.qualite||qual,gpu:head.gpu||'',msGpu:head.ms_gpu||0,cold:!!head.cold,loadMs:head.load_ms||0,up:body.length,down:buf.length,fmt:cloudFmt,ms:Math.round(performance.now()-t0)};
+  for(const k of ['vocals','drums','bass','other']){check();const [a,b]=await resample(st[k].L,st[k].R,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
+  check();info.cloud={qualite:head.qualite||qual,gpu:head.gpu||'',msGpu:head.ms_gpu||0,cold:!!head.cold,loadMs:head.load_ms||0,up:body.length,down:buf.length,fmt:cloudFmt,ms:Math.round(performance.now()-t0)};
   return res;
 }
+
