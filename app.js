@@ -91,8 +91,15 @@ async function addFiles(list){
   else if(S.cur>=0&&P.srcA&&!S.mix&&!P.sched)prepareNext({why:'titres ajoutés'});
   renderAll();
 }
+const pendingBuffers=new Map();
 async function getBuffer(i){
-  const t=S.tracks[i];if(t.buffer)return t.buffer;
+  const t=S.tracks[i];if(!t)throw new Error('Titre introuvable');
+  if(t.buffer)return t.buffer;
+  if(pendingBuffers.has(t.id))return pendingBuffers.get(t.id);
+  const task=decodeTrackBuffer(t);pendingBuffers.set(t.id,task);
+  try{return await task}finally{if(pendingBuffers.get(t.id)===task)pendingBuffers.delete(t.id)}
+}
+async function decodeTrackBuffer(t){
   const c=ensureCtx();let buf=await c.decodeAudioData(await t.file.arrayBuffer());
   // crête d'échantillon : le gain de normalisation ne la fait jamais dépasser −1 dBFS (sinon le titre serait écrêté ou compressé en direct)
   let pk=0;for(let ch=0;ch<buf.numberOfChannels;ch++){const x=buf.getChannelData(ch);for(let k=0;k<x.length;k++){const v=x[k]<0?-x[k]:x[k];if(v>pk)pk=v}}
@@ -116,6 +123,12 @@ async function getBuffer(i){
   return t.buffer;
 }
 function evictBuffers(){const keep=new Set([S.cur,S.nextIdx,P.sched?.j]);S.tracks.forEach((t,i)=>{if(!keep.has(i))t.buffer=null})}
+function releaseFinishedMix(sc,keepIncoming=false){
+  if(!sc)return;
+  const nodes=keepIncoming?[sc.srcClip]:[sc.srcClip,sc.gB,sc.gateB];
+  for(const node of nodes)try{node?.disconnect()}catch{}
+  if(sc.res){sc.res.buffer=null;sc.res=null}
+}
 
 /* ---------- Choix du titre suivant (tour complet avant de rejouer, jamais le titre courant) ---------- */
 const mixEnabled=()=>$('mixEnabled').checked;
@@ -409,7 +422,7 @@ function killSched(){
   const sc=P.sched;if(!sc)return;
   for(const n of [sc.srcClip,sc.srcB]){if(n){try{n.onended=null;n.stop()}catch{}try{n.disconnect()}catch{}}}
   if(P.gainA){const t=ctx.currentTime;P.gainA.gain.cancelScheduledValues(t);P.gainA.gain.setValueAtTime(P.baseGain??1,t)}
-  P.sched=null;
+  P.sched=null;releaseFinishedMix(sc);
 }
 function stopAll(fade=0.06){
   if(!ctx)return;
@@ -417,7 +430,9 @@ function stopAll(fade=0.06){
   const t=ctx.currentTime;
   killSched();
   if(P.srcA){const src=P.srcA,g=P.gainA;src.onended=null;try{g.gain.cancelScheduledValues(t);g.gain.setTargetAtTime(0,t,fade/3);src.stop(t+fade+0.02)}catch{}}
-  P.srcA=null;P.gainA=null;
+  if(P.gainA){const n=P.gainA;setTimeout(()=>{try{n.disconnect()}catch{}},Math.ceil((fade+0.15)*1000))}
+  if(P.gateA){const n=P.gateA;setTimeout(()=>{try{n.disconnect()}catch{}},Math.ceil((fade+0.15)*1000))}
+  P.srcA=null;P.gainA=null;P.gateA=null;
 }
 async function startTrack(i,pos=0,opts={}){
   if(!ready(i))return;
@@ -625,7 +640,7 @@ function handoff(){
   gmKill();P.srcA=sc.srcB;P.gainA=sc.gB;P.gateA=sc.gateB||null;P.baseGain=sc.gB.gain.value;P.startedAt=sc.tSwap;P.startPos=sc.resume;S.cur=sc.j;
   S.mix=null;P.sched=null;S.nextIdx=-1;S.override=null;
   try{old.onended=null;old.stop();old.disconnect()}catch{}
-  evictBuffers();renderAll();status('Lecture · préparation du prochain titre');prepareNext({why:'après la transition'});
+  releaseFinishedMix(sc,true);evictBuffers();renderAll();status('Lecture · préparation du prochain titre');prepareNext({why:'après la transition'});
 }
 
 async function togglePlay(){
