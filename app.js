@@ -226,7 +226,10 @@ function learnBias(ctx){
 }
 function recordAttempts(i,j,log){
   if(!learn.enabled||!log)return;const ctx=ctxOf(i,j);if(!ctx)return;const pair=(S.tracks[i].hash||'?')+':'+(S.tracks[j].hash||'?');
-  for(const x of log)if(!x.skipped)learn.obs.push({id:uuid(),kind:'mesure',ctx,tech:x.technique,passed:!!x.passed,t:Date.now(),pair});
+  // Une seule observation par technique et par préparation, même après plusieurs essais.
+  const attempts=new Map();
+  for(const x of log)if(!x.skipped&&x.technique&&(!attempts.has(x.technique)||x.passed))attempts.set(x.technique,x);
+  for(const x of attempts.values())learn.obs.push({id:uuid(),kind:'mesure',ctx,tech:x.technique,passed:!!x.passed,t:Date.now(),pair});
   learn.obs=learn.obs.slice(-400);saveLearn();renderLearn();queueFlush();
 }
 function renderLearn(){
@@ -278,7 +281,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612201806'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612201810'));
 // Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
 // montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
 const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
@@ -716,7 +719,7 @@ async function prepareGrandMix(why,signal,worker){
   const src=ctx.createBufferSource(),g=ctx.createGain(),base=P.baseGain??1,gate=P.gateA;src.buffer=buf;src.connect(g);g.connect(masterIn);
   g.gain.setValueAtTime(0,ctx.currentTime);g.gain.setValueAtTime(0,tG0+0.01);g.gain.linearRampToValueAtTime(base,tG0+0.016);if(!join){g.gain.setValueAtTime(base,tG1-0.11);g.gain.linearRampToValueAtTime(0,tG1-0.104)}
   gate.gain.cancelScheduledValues(ctx.currentTime);gate.gain.setValueAtTime(1,ctx.currentTime);
-  gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.016);if(!join){gate.gain.setValueAtTime(0,tG1-0.11);gate.gain.linearRampToValueAtTime(1,tG1-0.104)}
+  gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.016);if(join)gate.gain.setValueAtTime(1,tG1);else{gate.gain.setValueAtTime(0,tG1-0.11);gate.gain.linearRampToValueAtTime(1,tG1-0.104)}
   src.start(tG0);src.stop(join?tG1:tG1+0.02);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{};if(GMS.sched?.src===src){GMS.sched=null;renderGm(true)}};
   GMS.sched={tG0,tG1,src,g,gate,gm:res.gm,clipT0:res.clipT0,idx:i,metrics:res.metrics};GMS.note='';
   const M=res.metrics;prepLog('GrandMix · programmé à '+time(res.gm.w0)+' : '+res.gm.nb+' mesures · '+M.sepCalls+' séparations · '+Math.round(M.ms/1000)+' s de préparation · niveau '+M.medianDevDb+' dB (bosse max '+M.bumpDb+') · limiteur '+M.limitDb+' dB');
@@ -843,10 +846,16 @@ function prevTrack(){
 async function tryMix(){
   if(S.tracks.filter((t,i)=>ready(i)).length<2){status('Il faut au moins deux titres analysés.');return}
   if(S.cur<0||!P.srcA){const first=S.tracks.findIndex((t,i)=>ready(i));S.cur=first;P.startPos=0;S.played.clear()}
-  const i=S.cur;let j=chooseNext();
+  const i=S.cur;
+  const approved=S.mix;
+  if(approved?.i===i&&approved.j===S.nextIdx&&approved.res?.plan?.grandMixJoined&&approved.res.buffer&&ready(approved.j)){
+    const p=approved.res.plan;
+    return startTrack(i,Math.max(0,(p.clipStart??p.exit.time)-2),{mix:approved.res,j:approved.j,keepNext:true});
+  }
+  let j=chooseNext();
   if(j<0)j=candidates()[0];if(j==null||j<0){status('Pas de titre suivant.');return}
   if(S.tracks[i].noMix||S.tracks[j].noMix){status('Un des deux titres est réglé sur « Lire sans mix ».');return}
-  setCycle('Préparation…');status('Préparation de la transition à écouter…');S.nextIdx=j;S.loading=true;renderAll();
+  setCycle('Préparation…');status(gmOn()?'Aperçu AutoMix seul · GrandMix en attente de validation':'Préparation de la transition à écouter…');S.nextIdx=j;S.loading=true;renderAll();
   const gen=advanceGeneration('preview');killSched();gmKill();S.mix=null;
   return queuePrep(gen,async signal=>{const worker=preparationEngine(gen,signal);try{
     const r=await buildMix(i,j,{minStart:0,allowEarly:true},{gen,signal,worker});checkGeneration(gen,signal);
@@ -1257,7 +1266,7 @@ document.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer?.files
 $('play').onclick=()=>togglePlay();$('next').onclick=nextTrack;$('prev').onclick=prevTrack;$('tryMix').onclick=tryMix;$('exportClip').onclick=exportClip;
 $('seek').addEventListener('input',()=>{S.seeking=true});
 $('seek').addEventListener('change',()=>{S.seeking=false;seekTo(+$('seek').value)});
-const rePrep=(why='réglage modifié')=>{if(S.cur>=0&&P.srcA){prepareNext({why})}else if(S.cur>=0){S.nextIdx=chooseNext();renderAll()}};
+const rePrep=(why='réglage modifié')=>{if(inMixSafe()){status('Réglage enregistré pour la prochaine transition');return}if(S.cur>=0&&P.srcA){prepareNext({why})}else if(S.cur>=0){S.nextIdx=chooseNext();renderAll()}};
 $('mixEnabled').addEventListener('change',()=>{ls('mix',mixEnabled()?'1':'0');rePrep('AutoMix activé/désactivé')});
 $('playOrder').addEventListener('change',()=>{ls('order',$('playOrder').value);S.override=null;S.shuffleChoice=null;rePrep('ordre de lecture modifié')});
 $('repeatPlaylist').addEventListener('change',()=>{ls('repeat',repeatOn()?'1':'0');S.shuffleChoice=null;rePrep('répétition modifiée')});
