@@ -10,7 +10,7 @@
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {incomingSourceAt} from './mix-clock.js?v=2612202510';
+import {incomingSourceAt} from './mix-clock.js?v=2612202630';
 import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201806';
 import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612201806';
 
@@ -81,14 +81,14 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null){
       const i0=nearestIdx(beats,db[s]);if(i0<0||Math.abs(beats[i0]-db[s])>0.25*beat||i0+4*nb>beats.length-1)continue;
       const sec=sectionOf(a,s);if(sec&&/intro|outro/.test(sec.label))continue;
       const lu=barLU.slice(s,e);if(lu.length&&mean(lu)<body-4)continue;
-      const score=0.7*ph.has(s)-0.4*(rank-1); // au plus près de la transition ; un début de phrase vaut au plus 1 mesure d'écart
-      if(!best||score>best.score)best={s,e,i0,score};
+      const score=0.7*ph.has(s)-0.4*(rank-1);
+      const w0=beats[i0],beatT=Array.from({length:4*nb+1},(_,k)=>beats[i0+k]-w0);
+      const window={ok:true,nb,i0,startBar:s,prepSec:prep,w0,w1:beats[i0+4*nb],T:beatT[4*nb],beatT,beat,bar,phrase:ph.has(s)};
+      // Tester chaque placement, pas seulement le meilleur avant le test de raccord.
+      if(window.T>GM.maxSec||accept&&!accept(window))continue;
+      if(!best||score>best.score)best={score,window};
     }
-    if(!best)continue;
-    const i0=best.i0,w0=beats[i0],beatT=new Float64Array(4*nb+1);for(let k=0;k<=4*nb;k++)beatT[k]=beats[i0+k]-w0;
-    const window={ok:true,nb,i0,startBar:best.s,prepSec:prep,w0,w1:beats[i0+4*nb],T:beatT[4*nb],beatT:Array.from(beatT),beat,bar,phrase:ph.has(best.s)};
-    if(accept&&!accept(window))continue;
-    return window;
+    if(best)return best.window;
   }
   // raison précise : trop tard dans le titre (le temps de préparer) ou titre trop court avant la transition
   const room=endMax-Math.max(GM.minStartSec,(a.audible?.start||0)+20);
@@ -271,7 +271,7 @@ export function gmGains(gm,t){
   // deux fois sa mélodie, puis laisser les instruments sortants au fondu.
   if(gm.melodyRelease){
     const m=gm.melodyRelease,x=smoothstep((t-m.t+m.bar/2)/m.bar);
-    g.A.other*=1-x;for(const d of g.D)d.other*=1-x;
+    if(g.D[m.donor])g.D[m.donor].other*=1-x;
   }
   const c=gmCut(gm,t);g.cut=c;if(c>0)for(const r of ROLES){g.A[r]*=1-c;for(const d of g.D)d[r]*=1-c}
   // Le filtre de la voix suit le fondu de batterie, plutôt que de changer d'un coup.
@@ -446,7 +446,7 @@ export function incomingMelodyAnchor(master,incoming,W,plan){
   const j=beatIndex(beats,t);
   if(!Number.isFinite(j)||j<0||end>beats.length-1)return null;
   if(t<(incoming.audible?.start||0)||beatAt(beats,end)>(incoming.audible?.end??incoming.durationSec))return null;
-  return {j,t,q};
+  return {j,t,q,rate};
 }
 export async function buildGrandMix(o){
   const {engine,A,separate}=o,log=o.log||(()=>{});
@@ -467,7 +467,7 @@ export async function buildGrandMix(o){
   // 1) titres au tempo compatible
   let C=(o.cands||[]).filter(c=>c.key!==A.key&&eligibleGrandMixDonor(c,o.incomingKey)&&gridOk(c.analysis)).map(c=>({...c,tf:tempoFit(aa,c.analysis)})).filter(c=>c.tf&&Math.abs(c.tf.gap)<=GM.maxGap);
   // Réutiliser la batterie du titre courant si aucun donneur n'est disponible.
-  if(!C.length)C=[{key:A.key+'-rythme',name:A.name,analysis:aa,buffer:A.buffer,
+  if(!C.length&&!o.handoff)C=[{key:A.key+'-rythme',name:A.name,analysis:aa,buffer:A.buffer,
     tf:{k:1,gap:0},load:async()=>A.buffer}];
   C.sort((x,y)=>(Math.abs(x.tf.gap)-(x.isNext?0.03:0))-(Math.abs(y.tf.gap)-(y.isNext?0.03:0)));C=C.slice(0,GM.maxCand);
   // 2) harmonie mesurée mesure par mesure (chroma), pour chaque début possible et chaque transposition
@@ -484,7 +484,7 @@ export async function buildGrandMix(o){
     c.harm=!!(c.best&&c.best.sc>=GM.harmMin);
   }
   const usable=C.filter(c=>c.best),val=c=>c.best.sc+(c.isNext?0.06:0)-0.5*Math.abs(c.tf.gap);
-  if(!usable.length)return {ok:false,why:'titres compatibles trop courts pour ce passage'};
+  if(!usable.length&&!o.handoff)return {ok:false,why:'titres compatibles trop courts pour ce passage'};
   const H=usable.filter(c=>c.harm).sort((x,y)=>val(y)-val(x));
   // 3) rôles : mélodies du meilleur accord harmonique (bonus pour le titre suivant : il s'annonce), batterie + basse d'un autre titre
   let mel=H[0]||null,grv=null,bassFrom=null;
@@ -499,18 +499,19 @@ export async function buildGrandMix(o){
     const c=next,anchor=canPreview?incomingMelodyAnchor(aa,c.analysis,W,o.incomingPlan):null;
     if(anchor){
       const fr=await chromaOf(c);stop();
-      const bd=barsOf(fr,k=>incomingSourceAt(o.incomingPlan,W.w0+W.beatT[k],anchor.q),W.nb);
+      const bd=barsOf(fr,k=>incomingSourceAt(o.incomingPlan,W.w0+W.beatT[k],anchor.rate),W.nb);
       const h=harmScore(barsA,bd,0);
       if(h.score>=GM.harmMin)
         incoming={...c,tf:fit,q:anchor.q,starts:[anchor],best:{s:0,sc:h.score,start:anchor},fr};
     }
     mel=incoming;
     // Si l'annonce est impossible, conserver les mélodies et la basse du titre courant.
-    grv=H[0]||usable[0];bassFrom=incoming?grv:null;
+    grv=H[0]||usable[0]||null;bassFrom=incoming?grv:null;
     if(!incoming)log('GrandMix : passage rythmique, mélodie originale conservée');
   }
   const donors=[];const idOf=c=>{if(!c)return null;let i=donors.indexOf(c);if(i<0){donors.push(c);i=donors.length-1}return i};
-  const roles={mel:idOf(mel),drums:idOf(grv),bass:bassFrom?idOf(bassFrom):'A'};
+  if(!mel&&!grv)return {ok:false,why:'aucun élément donneur compatible avec le raccord prévu'};
+  const roles={mel:idOf(mel),drums:grv?idOf(grv):'A',bass:bassFrom?idOf(bassFrom):'A'};
   const stages=makeStages(W,roles,rnd),cuts=W.handoff?[]:makeCuts(W,stages,rnd);
   // 4) calage de chaque donneur : son début choisi tombe sur sa première étape ; transposition seulement s'il apporte mélodies ou basse
   const tunA=aa.key?.tuningCents||0;
@@ -528,7 +529,7 @@ export async function buildGrandMix(o){
   }
   const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.6,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
   const gm={v:1,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
-    melodyRelease:incoming?{donor:roles.mel,t:o.incomingPlan.exit.time-W.w0,bar:W.bar}:null,
+    melodyRelease:incoming?{donor:roles.mel,t:o.incomingPlan.exit.time+(o.incomingPlan.bDelay||0)*(o.incomingPlan.aRate?.rA??1)-W.w0,bar:W.bar}:null,
     donors:donors.map(c=>({key:c.key,idx:c.idx,name:c.name,shift:+c.shift.toFixed(2),gapPct:+(c.tf.gap*100).toFixed(1),harm:c.best.sc,startSec:+c.start.t.toFixed(1),note:c.note||''}))};
   // 5) clip : du début du passage − marge à la fin + traîne, échantillon pour échantillon sur le titre en cours
   const a0=Math.max(0,Math.round((W.w0-m)*sr)),clipT0=a0/sr-W.w0,n=Math.min(A.buffer.length-a0,Math.round((W.T+GM.tailSec-clipT0)*sr));
@@ -547,7 +548,7 @@ export async function buildGrandMix(o){
         beatAt(g.beats,c.start.j+(k-c.kOff)*c.q);
       mapP.push([masterTime-W.w0,donorTime]);
     }
-    const tA=Math.max(clipT0,c.useA-W.bar-0.5),tB=Math.min(clipT0+n/sr,c.useB+0.5),dA=mapAt(mapP,tA).d-2,dB=mapAt(mapP,tB).d+2;
+    const tA=Math.max(clipT0,c.useA-W.bar-0.5),tB=Math.min(clipT0+n/sr,c.useB+1.30),dA=mapAt(mapP,tA).d-2,dB=mapAt(mapP,tB).d+2;
     const buf=await c.load();stop();const s0=clamp(Math.floor(dA*buf.sampleRate),0,buf.length),s1=clamp(Math.ceil(dB*buf.sampleRate),0,buf.length);
     const L=buf.getChannelData(0).slice(s0,s1),R=buf.getChannelData(Math.min(1,buf.numberOfChannels-1)).slice(s0,s1);c.release&&c.release();
     // pour le calage, seule la partie du titre en cours où ce donneur joue est envoyée (mémoire du téléphone)
@@ -571,7 +572,7 @@ export async function buildGrandMix(o){
   let lev={},vs=0,vn=0;const stats={};
   for(let k=0;k+1<edges.length;k++){
     const i0=idx(edges[k]),i1=idx(edges[k+1]),r0=Math.max(0,i0-X),r1=Math.min(n,i1+X),s0=Math.max(0,i0-pad),s1=Math.min(n,i1+pad);
-    const act=DS.map((d,i)=>stages.some(s=>ROLES.some(r=>s.src[r]===i)&&s.t0<edges[k+1]+0.55&&s.t1>edges[k]-0.55));
+    const act=DS.map((d,i)=>stages.some(s=>ROLES.some(r=>s.src[r]===i)&&s.t0<edges[k+1]+1.30&&s.t1>edges[k]-1.30));
     const dWin=DS.map((d,i)=>{if(!act[i])return null;const a=Math.max(s0,d.i0),b=Math.min(s1,d.i0+d.L.length);return b-a<sr?null:[a,b]});
     log('GrandMix : séparation '+(k+1)+'/'+(edges.length-1)+' ('+(1+dWin.filter(Boolean).length)+' envois successifs)');
     const cut=(st,from,to,keys)=>{const o2={};for(const key of keys){const z=x=>{const y=new Float32Array(r1-r0);for(let i=Math.max(r0,from);i<Math.min(r1,to);i++)y[i-r0]=x[i-from];return y};o2[key]={L:z(st[key].L),R:z(st[key].R)}}return o2};
@@ -600,5 +601,6 @@ export async function buildGrandMix(o){
 }
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function rolesTxt(stages,i){const r=[];if(stages.some(s=>s.src.other===i))r.push('mélodies');if(stages.some(s=>s.src.drums===i))r.push('batterie');if(stages.some(s=>s.src.bass===i))r.push('basse');return r.join(' + ')}
+
 
 
