@@ -93,7 +93,7 @@ const bpmOf=t=>t?.analysis?.grid?.beatBPM;
 const tagFactor=t=>{const tb=t?.tagBpm,b=bpmOf(t);if(!tb||!Number.isFinite(b))return null;for(const f of [1,2,0.5,4,0.25])if(Math.abs(b*f/tb-1)<0.04)return f;return null};
 const bpmFactor=t=>{const o=t?.hash?ls('bpmX:'+t.hash):null;if(o==='2'||o==='1'||o==='0.5')return +o;const tf=tagFactor(t);if(tf)return tf;const g=t?.analysis?.grid;return g&&g.pulsesPerBar===8&&g.beatBPM>=55&&g.beatBPM<75.3?2:1}; // 75,3 : « Money in the Bank » (Lil Scrappy) est publié à 76, la trap à 140-150
 const dispBpm=t=>{const b=bpmOf(t);return Number.isFinite(b)?b*bpmFactor(t):NaN};
-const bpmTxt=t=>Number.isFinite(dispBpm(t))?frNum(dispBpm(t),1)+' BPM'+(t?.analysis?.grid?.tempoStatus==='variable'?' (variable)':t?.analysis?.grid?.tempoStatus==='uncertain'||(t?.analysis?.grid?.confidence??0)<0.65?' ?':''):'—';
+const bpmTxt=t=>t?.analysis?.grid?.tempoStatus!=='unknown'&&Number.isFinite(dispBpm(t))?frNum(dispBpm(t),1)+' BPM'+(t?.analysis?.grid?.tempoStatus==='variable'?' (variable)':t?.analysis?.grid?.tempoStatus==='uncertain'||(t?.analysis?.grid?.confidence??0)<0.65?' ?':''):'—';
 async function addFiles(list){
   ensureCtx();
   const files=[...list].filter(f=>f.type.startsWith('audio/')||/\.(mp3|flac|m4a|wav|ogg|opus|aac|aif|aiff)$/i.test(f.name));
