@@ -20,8 +20,12 @@ import time
 
 import modal
 
-APP_NAME = "ondes-stems"
-LABEL = "ondes-stems"  # adresse : https://<espace Modal>--ondes-stems.modal.run
+# Un essai utilise une application éphémère séparée et ne modifie pas le service.
+BENCH_GPU = os.environ.get("ONDES_BENCH_GPU", "")
+if BENCH_GPU and BENCH_GPU not in ("T4", "L40S"):
+    raise ValueError("ONDES_BENCH_GPU doit valoir T4 ou L40S")
+APP_NAME = "ondes-stems-bench" if BENCH_GPU else "ondes-stems"
+LABEL = "ondes-stems-bench" if BENCH_GPU else "ondes-stems"  # adresse : https://<espace Modal>--ondes-stems.modal.run
 SUPABASE_URL = "https://nxujafnzmphabstohmab.supabase.co"
 SUPABASE_KEY = "sb_publishable_48zeKJpozgIUFKzVxKB20A_U5XHsjiU"  # clé publique (« publishable »), déjà présente dans le site
 ORIGINS = [o for o in os.environ.get(
@@ -244,7 +248,8 @@ async def supabase_access(auth: str):
 
 # ---------- Modal ----------
 
-@app.cls(image=gpu_image, gpu="T4", scaledown_window=30, timeout=240, max_containers=3)
+@app.cls(image=gpu_image, gpu=BENCH_GPU or "T4", scaledown_window=2 if BENCH_GPU else 30,
+         timeout=240, max_containers=1 if BENCH_GPU else 3)
 class Separator:
     @modal.enter()
     def load(self):
@@ -325,3 +330,4 @@ def api():
         return await Separator().separate.remote.aio(body, fmt, qual)
 
     return make_web(sep_call, supabase_access, quota)
+
