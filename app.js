@@ -2,12 +2,13 @@
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
 import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition} from './mix-clock.js?v=2612202640';
+import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612210300';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612210100';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612202640';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612210300';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612210300';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-6',DB_NAME='onde-v9';
@@ -208,10 +209,52 @@ const intensityFor=()=>'dj',lengthFor=(i,j)=>autoFor(i,j).intensity;
 const autoReasonFor=(i,j)=>autoFor(i,j).reason;
 /* ---------- Apprentissage local : mesures du vérificateur + avis 👍/👎, stockés sur cet appareil ---------- */
 const uuid=()=>{try{return crypto.randomUUID()}catch{const h=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32)}};
-const learn=(()=>{let d={enabled:true,obs:[],fb:[]};try{const j=JSON.parse(ls('learn')||'null');if(j&&Array.isArray(j.obs)&&Array.isArray(j.fb))d={enabled:j.enabled!==false,obs:j.obs.slice(-400),fb:j.fb.slice(-300)}}catch{}
-  for(const o of d.obs){o.id??=uuid();o.kind='mesure'}for(const f of d.fb){f.id??=uuid();f.kind='avis'}return d})();
+const learn=(()=>{let d={enabled:true,obs:[],fb:[]};try{const j=JSON.parse(ls('learn')||'null');if(j&&Array.isArray(j.obs)&&Array.isArray(j.fb))d={enabled:j.enabled!==false,obs:j.obs.slice(-400),fb:j.fb}}catch{}
+  for(const o of d.obs){o.id??=uuid();o.kind='mesure'}for(const f of d.fb){f.id??=uuid();f.kind??='avis'}d.fb=trimFeedback(d.fb);return d})();
+let lastGmDone=null;
 let lastDone=null; // dernière transition jouée jusqu'au bout : {ctx,tech,a,b,voted}
-const saveLearn=()=>ls('learn',JSON.stringify(learn));
+let rankerMemo=null,gmRankerMemo=null;
+const saveLearn=()=>{rankerMemo=null;gmRankerMemo=null;ls('learn',JSON.stringify(learn))};
+function trimFeedback(rows){
+  const keep=new Set([...rows.filter(x=>x.kind==='avis').slice(-300),...rows.filter(x=>x.kind!=='avis').slice(-100)]);
+  return rows.filter(x=>keep.has(x));
+}
+const learningUid=()=>ACC.user?.id||null;
+const shareLearning=uid=>!!uid&&ls('learnShare-'+uid)==='1';
+const ownEvents=events=>events.filter(e=>!!learningUid()&&e.owner===learningUid());
+function localRanker(){
+  const uid=learningUid();
+  if(!rankerMemo||rankerMemo.uid!==uid)rankerMemo={uid,model:fitRanker(ownEvents(learn.fb).filter(e=>!e.tech?.startsWith('gm-')))};
+  return rankerMemo.model;
+}
+function localGmRanker(){
+  const uid=learningUid();
+  if(!gmRankerMemo||gmRankerMemo.uid!==uid)gmRankerMemo={uid,model:fitRanker(ownEvents(learn.fb).filter(e=>e.tech?.startsWith('gm-')))};
+  return gmRankerMemo.model;
+}
+function gmDonorBias(source,donor,role){
+  if(!learn.enabled||!source?.analysis||!donor?.analysis)return 0;
+  const c=pairContext(source.analysis,donor.analysis),ctxKey=c.mode+'|'+c.harm,tech='gm-'+role;
+  const local=scoreRanker(localGmRanker(),ctxKey,tech);
+  const shared=ACC.model.find(m=>m.ctx===ctxKey&&m.tech===tech);
+  return Math.max(-1,Math.min(1,local+(shared?Number(shared.score||0)*Math.min(1,Number(shared.users||0)/3):0)));
+}
+function renderGmFeedback(){
+  const el=$('gmFeedback'),uid=learningUid(),d=lastGmDone;
+  el.hidden=!(learn.enabled&&uid&&d?.owner===uid);
+  if(el.hidden)return;
+  for(const b of el.querySelectorAll('[data-gm-role]')){
+    const r=d.roles[b.dataset.gmRole];b.disabled=!r||r.voted;
+    b.setAttribute('aria-label',(b.dataset.v==='1'?'Apprécier ':'Critiquer ')+({melody:'la mélodie',drums:'la batterie',bass:'la basse'}[b.dataset.gmRole]));
+  }
+  $('gmFeedbackStatus').textContent=Object.values(d.roles).some(r=>!r.voted)?'Note les éléments disponibles.':'Merci pour tes avis.';
+}
+function voteGm(role,v){
+  const d=lastGmDone,r=d?.roles[role];
+  if(!learn.enabled||!r||r.voted||d.owner!==learningUid()||![-1,1].includes(v))return;
+  learn.fb.push({id:uuid(),kind:'avis',owner:d.owner,ctx:r.ctx,tech:'gm-'+role,v,t:Date.now(),pair:r.pair});
+  learn.fb=trimFeedback(learn.fb);r.voted=true;saveLearn();renderLearn();queueFlush();
+}
 const ctxOf=(i,j)=>{const A=S.tracks[i]?.analysis,B=S.tracks[j]?.analysis;if(!A||!B)return '';const c=pairContext(A,B);return c.mode+'|'+c.harm};
 const CTX_TXT={direct:'tempos proches',ramp:'tempos à rapprocher',echo:'tempos éloignés',proche:'tonalités proches',moyen:'tonalités voisines',eloigne:'tonalités éloignées',inconnu:'tonalités incertaines'};
 const ctxText=k=>k.split('|').map(x=>CTX_TXT[x]||x).join(', ');
@@ -219,41 +262,51 @@ const ctxText=k=>k.split('|').map(x=>CTX_TXT[x]||x).join(', ');
 function learnBias(ctx){
   if(!learn.enabled||!ctx)return null;
   const bias={},add=(t,v)=>{bias[t]=(bias[t]||0)+v};
-  for(const f of learn.fb)add(f.tech,(f.ctx===ctx?1:0.25)*(f.v>0?1:-1.5)*(f.kind==='auto'?0.5:1)); // avis automatiques : moitié du poids
-  const by={};for(const o of learn.obs)if(o.ctx===ctx)(by[o.tech]=by[o.tech]||[]).push(o.passed?1:0);
+  for(const f of ownEvents(learn.fb).filter(f=>f.kind==='auto'))add(f.tech,(f.ctx===ctx?1:0.25)*(f.v>0?1:-1.5)*0.5); // avis automatiques : moitié du poids
+  const by={};for(const o of ownEvents(learn.obs))if(o.ctx===ctx)(by[o.tech]=by[o.tech]||[]).push(o.passed?1:0);
   for(const [t,a] of Object.entries(by))if(a.length>=3)add(t,2*(a.reduce((x,y)=>x+y,0)/a.length-0.5));
+  const trained=localRanker();
+  if(trained.ready){for(const t of new Set(ownEvents(learn.fb).filter(f=>f.kind==='avis').map(f=>f.tech)))add(t,2*scoreRanker(trained,ctx,t));}
   // modèle commun (tous les comptes, une voix par compte) : pèse pleinement à partir de 3 comptes
   for(const m of ACC.model)if(m.ctx===ctx)add(m.tech,Math.max(-1.5,Math.min(1,Number(m.score)||0))*Math.min(1,(Number(m.users)||0)/3));
   return bias;
 }
 function recordAttempts(i,j,log){
-  if(!learn.enabled||!log)return;const ctx=ctxOf(i,j);if(!ctx)return;const pair=(S.tracks[i].hash||'?')+':'+(S.tracks[j].hash||'?');
+  if(!learn.enabled||!learningUid()||!log)return;const ctx=ctxOf(i,j);if(!ctx)return;const pair=(S.tracks[i].hash||'?')+':'+(S.tracks[j].hash||'?');
   // Une seule observation par technique et par préparation, même après plusieurs essais.
   const attempts=new Map();
   for(const x of log)if(!x.skipped&&x.technique&&(!attempts.has(x.technique)||x.passed))attempts.set(x.technique,x);
-  for(const x of attempts.values())learn.obs.push({id:uuid(),kind:'mesure',ctx,tech:x.technique,passed:!!x.passed,t:Date.now(),pair});
+  for(const x of attempts.values())learn.obs.push({id:uuid(),kind:'mesure',owner:learningUid(),ctx,tech:x.technique,passed:!!x.passed,t:Date.now(),pair});
   learn.obs=learn.obs.slice(-400);saveLearn();renderLearn();queueFlush();
 }
 function renderLearn(){
   $('learnEnabled').checked=learn.enabled;
-  const n=learn.obs.length,f=learn.fb.length;
-  $('learnStatus').textContent=n+' observation'+(n!==1?'s':'')+' locale'+(n!==1?'s':'')+' · '+f+' avis · '+(lastDone?(lastDone.voted?'Avis enregistré pour « '+techLabel(lastDone.tech)+' » ('+ctxText(lastDone.ctx)+')':'Dernière transition : '+techLabel(lastDone.tech)+' ('+lastDone.a+' → '+lastDone.b+')'):'Aucune transition terminée');
+  const n=ownEvents(learn.obs).length,f=ownEvents(learn.fb).filter(x=>x.kind==='avis').length;
+  const uid=learningUid();$('learnShare').disabled=!uid;$('learnShare').checked=shareLearning(uid);
+  const model=localRanker(),gm=localGmRanker();
+  $('rankerStatus').textContent='AutoMix · '+(model.ready?'modèle validé':model.reason)+' GrandMix · '+(gm.ready?'modèle validé':gm.reason);
+  renderGmFeedback();
+  const canVote=!!(learn.enabled&&lastDone&&!lastDone.voted&&lastDone.owner===uid&&uid);
+  $('voteGood').disabled=$('voteBad').disabled=!canVote;
+  $('feedbackStatus').textContent=canVote?'Évalue la dernière transition · '+techLabel(lastDone.tech):lastDone?.voted?'Merci pour ton avis.':'Évalue une transition après son passage.';
+  $('learnStatus').textContent=n+' observation'+(n!==1?'s':'')+' locale'+(n!==1?'s':'')+' · '+f+' avis · '+(lastDone&&lastDone.owner===uid?(lastDone.voted?'Avis enregistré pour « '+techLabel(lastDone.tech)+' » ('+ctxText(lastDone.ctx)+')':'Dernière transition : '+techLabel(lastDone.tech)+' ('+lastDone.a+' → '+lastDone.b+')'):'Aucune transition terminée');
 }
 // Apprentissage automatique, sans demander d'avis : une transition écoutée jusqu'au bout sans toucher à rien pendant 30 s compte comme réussie ;
 // passer au titre suivant, revenir ou se déplacer pendant le mélange ou dans les 20 s qui suivent compte comme ratée.
 function autoFeedback(ctx,tech,pair,v){
-  if(!learn.enabled||!ctx||!tech)return;
-  learn.fb.push({id:uuid(),kind:'auto',ctx,tech,v,t:Date.now(),pair});learn.fb=learn.fb.slice(-300);saveLearn();renderLearn();previewMemo.clear();queueFlush();
+  if(!learn.enabled||!learningUid()||!ctx||!tech)return;
+  const id=uuid();learn.fb.push({id,kind:'auto',owner:learningUid(),ctx,tech,v,t:Date.now(),pair});learn.fb=trimFeedback(learn.fb);saveLearn();renderLearn();previewMemo.clear();queueFlush();return id;
 }
 let autoTimer=null;
 function userInterrupted(){
   const sc=P.sched;
   if(sc&&sc.kind==='mix'&&sc.plan&&inMixSafe()){autoFeedback(ctxOf(S.cur,sc.j),sc.plan.technique,(S.tracks[S.cur].hash||'?')+':'+(S.tracks[sc.j].hash||'?'),-1);return}
-  if(lastDone&&!lastDone.voted&&Date.now()-lastDone.at<20000){lastDone.voted=true;clearTimeout(autoTimer);autoFeedback(lastDone.ctx,lastDone.tech,lastDone.pair,-1)}
+  if(lastDone&&!lastDone.voted&&lastDone.owner===learningUid()&&Date.now()-lastDone.at<20000){clearTimeout(autoTimer);lastDone.autoId=autoFeedback(lastDone.ctx,lastDone.tech,lastDone.pair,-1)}
 }
 function vote(v){
-  if(!lastDone||lastDone.voted||!learn.enabled)return;
-  learn.fb.push({id:uuid(),kind:'avis',ctx:lastDone.ctx,tech:lastDone.tech,v,t:Date.now(),pair:lastDone.pair});learn.fb=learn.fb.slice(-300);lastDone.voted=true;saveLearn();renderLearn();previewMemo.clear();
+  if(!lastDone||lastDone.voted||!learn.enabled||!learningUid()||lastDone.owner!==learningUid())return;
+  if(lastDone.autoId){learn.fb=learn.fb.filter(f=>f.id!==lastDone.autoId);}
+  learn.fb.push({id:uuid(),kind:'avis',owner:learningUid(),ctx:lastDone.ctx,tech:lastDone.tech,v,t:Date.now(),pair:lastDone.pair});learn.fb=trimFeedback(learn.fb);lastDone.voted=true;saveLearn();renderLearn();previewMemo.clear();
   queueFlush();
   if(S.cur>=0&&P.srcA&&!inMixSafe())rePrep('avis'); // l'avis s'applique dès la transition suivante
 }
@@ -418,7 +471,7 @@ function renderAccount(){
     t='Connecté : '+(a.email||u.email||'')+' · '+(a.is_admin?'administrateur, accès complet':prem?'accès complet jusqu’au '+fmtDate(a.premium_until)+(a.subscribed?' · abonnement renouvelé automatiquement chaque mois (arrêt possible à tout moment dans PayPal, rubrique des paiements automatiques)':' · renouvellement arrêté, aucun nouveau prélèvement'):trial?'essai gratuit jusqu’au '+fmtDate(a.trial_ends_at):'essai terminé');
     t+=' · modèle commun : '+(ACC.model.length?ACC.model.length+' réglage'+(ACC.model.length>1?'s':'')+' appris':'pas encore de données');
   }
-  $('accountStatus').textContent=t;renderStemCacheStatus();
+  $('accountStatus').textContent=t;renderStemCacheStatus();renderLearn();
 }
 async function refreshAccess(){
   if(!A)return;
@@ -434,15 +487,15 @@ async function refreshAccess(){
 }
 async function loadSharedModel(force=false){
   if(!accountActive()||(!force&&Date.now()-ACC.modelAt<5*60e3))return;
-  try{ACC.model=(await A.sharedModel())||[];ACC.modelAt=Date.now();previewMemo.clear();renderAccount()}catch(e){console.warn('modèle commun indisponible',e)}
+  try{const uid=learningUid(),model=(await A.sharedModel())||[];if(uid!==learningUid())return;ACC.model=model;ACC.modelAt=Date.now();previewMemo.clear();renderAccount()}catch(e){console.warn('modèle commun indisponible',e)}
 }
 let flushing=false,flushTimer=0;
 function queueFlush(){clearTimeout(flushTimer);flushTimer=setTimeout(flushLearning,2500)}
 async function flushLearning(){
-  if(!accountActive()||flushing||!learn.enabled)return;
-  const evs=[...learn.obs,...learn.fb].filter(e=>!e.sent);if(!evs.length)return;
+  const uid=learningUid();if(!accountActive()||flushing||!learn.enabled||!shareLearning(uid))return;
+  const evs=ownEvents([...learn.obs,...learn.fb]).filter(e=>!e.sent&&(e.kind==='mesure'||e.kind==='avis'));if(!evs.length)return;
   flushing=true;
-  try{await A.pushLearning(evs);for(const e of evs)e.sent=true;saveLearn()}catch(e){console.warn('apprentissage non envoyé',e)}
+  try{await A.pushLearning(evs,uid);for(const e of evs)e.sent=true;saveLearn()}catch(e){console.warn('apprentissage non envoyé',e)}
   flushing=false;
 }
 async function loadAdmin(){
@@ -730,7 +783,7 @@ async function prepareGrandMix(why,signal,worker){
   const keyOf=gmTrackKey;
   const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:t.analysis,isNext:k===S.nextIdx,
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
-  const common={engine:worker,A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,separate:gmSepFor(gen,signal,quality),
+  const common={engine:worker,donorBias:(c,role)=>gmDonorBias(tr,c,role),A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,separate:gmSepFor(gen,signal,quality),
     estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
   const standalone=()=>buildGrandMix({...common,incomingKey:null,incomingPlan:null,earliest:curPos()+2,
     limit:join?(sc.plan.clipStart??sc.plan.exit.time):limit,handoff:0});
@@ -788,7 +841,20 @@ async function prepareGrandMix(why,signal,worker){
   g.gain.setValueAtTime(0,ctx.currentTime);g.gain.setValueAtTime(0,tG0+0.01);g.gain.linearRampToValueAtTime(base,tG0+0.11);if(!installed){g.gain.setValueAtTime(base,tG1-0.26);g.gain.linearRampToValueAtTime(0,tG1-0.02)}
   gate.gain.cancelScheduledValues(ctx.currentTime);gate.gain.setValueAtTime(1,ctx.currentTime);
   gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.11);if(installed)gate.gain.setValueAtTime(1,tG1);else{gate.gain.setValueAtTime(0,tG1-0.26);gate.gain.linearRampToValueAtTime(1,tG1-0.02)}
-  src.start(tG0);src.stop(installed?tG1:tG1+0.02);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{};if(GMS.sched?.src===src){GMS.sched=null;renderGm(true)}};
+  const gmOwner=learningUid(),gmRoles={};
+  if(gmOwner&&tr.hash)for(const d of res.gm.donors||[]){
+    const donor=S.tracks[d.idx];if(!donor?.hash||donor.hash===tr.hash)continue;
+    const c=pairContext(tr.analysis,donor.analysis),key=c.mode+'|'+c.harm;
+    for(const role of d.roles||[]){const name=role==='other'?'melody':role;
+      if(['melody','drums','bass'].includes(name))gmRoles[name]={ctx:key,pair:tr.hash+':'+donor.hash,voted:false};}
+  }
+  src.start(tG0);src.stop(installed?tG1:tG1+0.02);src.onended=()=>{
+    try{src.disconnect();g.disconnect()}catch{};
+    if(GMS.sched?.src===src&&gmOwner&&gmOwner===learningUid()&&ctx?.currentTime>=tG1-0.12&&Object.keys(gmRoles).length){
+      lastGmDone={owner:gmOwner,roles:gmRoles};renderGmFeedback();
+    }
+    if(GMS.sched?.src===src){GMS.sched=null;renderGm(true)}
+  };
   GMS.sched={tG0,tG1,src,g,gate,gm:res.gm,clipT0:res.clipT0,idx:i,metrics:res.metrics};GMS.note='';
   const M=res.metrics;prepLog('GrandMix · programmé à '+time(res.gm.w0)+' : '+res.gm.nb+' mesures · '+M.sepCalls+' séparations · '+Math.round(M.ms/1000)+' s de préparation · niveau '+M.medianDevDb+' dB (bosse max '+M.bumpDb+') · limiteur '+M.limitDb+' dB');
   renderGm(true);
@@ -875,8 +941,8 @@ function handoff(){
   const sc=P.sched;if(!sc)return;
   const old=P.srcA,oldGain=P.gainA,oldGate=P.gateA;advanceGeneration('handoff');
   if(sc.kind==='mix'&&sc.plan){S.recentTechniques.push(sc.plan.technique);S.recentTechniques=S.recentTechniques.slice(-4);
-    lastDone={ctx:ctxOf(S.cur,sc.j),tech:sc.plan.technique,a:S.tracks[S.cur].name,b:S.tracks[sc.j].name,pair:(S.tracks[S.cur].hash||'?')+':'+(S.tracks[sc.j].hash||'?'),voted:false,at:Date.now()};renderLearn();
-    {const d=lastDone;clearTimeout(autoTimer);autoTimer=setTimeout(()=>{if(lastDone===d&&!d.voted&&S.playing){d.voted=true;autoFeedback(d.ctx,d.tech,d.pair,1)}},30000)}} // anti-répétition : seules les transitions jouées comptent
+    lastDone={owner:learningUid(),ctx:ctxOf(S.cur,sc.j),tech:sc.plan.technique,a:S.tracks[S.cur].name,b:S.tracks[sc.j].name,pair:(S.tracks[S.cur].hash||'?')+':'+(S.tracks[sc.j].hash||'?'),voted:false,at:Date.now()};renderLearn();
+    {const d=lastDone;clearTimeout(autoTimer);autoTimer=setTimeout(()=>{if(lastDone===d&&!d.voted&&d.owner===learningUid()&&S.playing){d.autoId=autoFeedback(d.ctx,d.tech,d.pair,1)}},30000)}} // anti-répétition : seules les transitions jouées comptent
   S.history.push(S.cur);if(S.history.length>50)S.history.shift();
   markPlayed(sc.j);
   gmKill();P.srcA=sc.srcB;P.gainA=sc.gB;P.gateA=sc.gateB||null;P.baseGain=sc.gB.gain.value;P.startedAt=sc.tSwap;P.startPos=sc.resume;S.cur=sc.j;
@@ -1353,6 +1419,9 @@ const diagButton=document.createElement('button');diagButton.type='button';diagB
 
 const fileIn=$('files');
 // Le sélecteur natif est directement dans le bouton visuel : indispensable sur iOS/PWA.
+for(const b of $('gmFeedback').querySelectorAll('[data-gm-role]'))b.onclick=()=>voteGm(b.dataset.gmRole,Number(b.dataset.v));
+$('voteGood').onclick=()=>vote(1);$('voteBad').onclick=()=>vote(-1);
+$('learnShare').onchange=()=>{const uid=learningUid();if(!uid)return;ls('learnShare-'+uid,$('learnShare').checked?'1':'0');renderLearn();if(shareLearning(uid))queueFlush()};
 $('learnEnabled').addEventListener('change',()=>{learn.enabled=$('learnEnabled').checked;saveLearn();previewMemo.clear();renderLearn();rePrep('apprentissage activé/désactivé')});
 
 fileIn.onchange=()=>{if(fileIn.files.length)addFiles([...fileIn.files]);fileIn.value=''};
@@ -1376,9 +1445,10 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';$('grandMix').checked=ls('grandMix')==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612201806').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612210300').then(async m=>{A=m;bindAccount();await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,GMS,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
+
 
 
 

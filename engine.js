@@ -571,8 +571,11 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     list.unshift(...ordered.list.filter(t=>FILTERED_TECHNIQUES.has(t)&&!list.includes(t)));
   // apprentissage local (avis et mesures sur cet appareil) : ne fait que réordonner les techniques déjà admises pour cette paire
   if(!forced&&opts.learnBias){
-    const lb=t=>opts.learnBias[t]||0,pos=list.filter(t=>lb(t)>=1).sort((x,y)=>lb(y)-lb(x)),neg=list.filter(t=>lb(t)<=-1).sort((x,y)=>lb(y)-lb(x)),mid=list.filter(t=>lb(t)>-1&&lb(t)<1);
-    list.splice(0,list.length,...pos,...mid,...neg);
+    const lb=t=>clamp(Number(opts.learnBias[t])||0,-2,2),base=new Map(list.map((t,i)=>[t,i]));
+    // Les préférences ajustent l'ordre des techniques admissibles avec une influence bornée.
+    const tier=t=>lb(t)>=1?-1:lb(t)<=-1?1:0;
+    list.sort((x,y)=>tier(x)-tier(y)||(tier(x)!==0?lb(y)-lb(x):0)||
+      (base.get(x)-1.5*lb(x))-(base.get(y)-1.5*lb(y)));
   }
   // Préférence automatique : garder l'ordre musical/appris dans chaque famille, mais essayer les balayages
   // avant les mixes épurés. Ceux-ci restent disponibles si les filtres ne passent pas le vérificateur.
@@ -1217,4 +1220,5 @@ export function viewCurve(plan,side,T,hz=100){
   return out;
 }
 export {sampleCurve,integrate,autoOf};
+
 

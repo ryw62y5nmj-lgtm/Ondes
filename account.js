@@ -33,10 +33,11 @@ export async function requestImmediateStart() { return fail(await sb.rpc('reques
 export async function myAccess() { return fail(await sb.rpc('my_access')) || null; }
 
 /* Apprentissage partagé : chaque mesure ou avis est envoyé une fois (même identifiant = ignoré). */
-export async function pushLearning(events) {
+export async function pushLearning(events, expectedUid) {
+  const user=await currentUser();if(!expectedUid||user?.id!==expectedUid)throw new Error("Compte changé");
   const rows = events.filter((e) => e && UUID.test(String(e.id)) && (e.kind === 'mesure' || e.kind === 'avis' || e.kind === 'auto')).map((e) => ({
-    id: e.id, kind: e.kind, ctx: String(e.ctx || '').slice(0, 40), tech: String(e.tech || '').slice(0, 40),
-    passed: e.kind === 'mesure' ? !!e.passed : null, v: e.kind === 'avis' || e.kind === 'auto' ? (e.v > 0 ? 1 : -1) : null, pair: String(e.pair || '').slice(0, 140),
+    id: e.id, user_id: expectedUid, kind: e.kind, ctx: String(e.ctx || '').slice(0, 40), tech: String(e.tech || '').slice(0, 40),
+    passed: e.kind === 'mesure' ? !!e.passed : null, v: e.kind === 'avis' || e.kind === 'auto' ? (e.v > 0 ? 1 : -1) : null, pair: '',
   }));
   for (let i = 0; i < rows.length; i += 200) fail(await sb.from('learning_events').upsert(rows.slice(i, i + 200), { onConflict: 'id', ignoreDuplicates: true }));
   return rows.length;
@@ -81,3 +82,4 @@ export function paypalUrl(uid) {
   });
   return 'https://www.paypal.com/cgi-bin/webscr?' + q.toString();
 }
+

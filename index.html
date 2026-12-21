@@ -53,6 +53,19 @@
 </div>
 <p id="mixSummary" class="muted">AutoMix · activé</p>
 <p id="liveMixInfo" class="tempo-route" aria-label="Tempo de lecture">Tempo de lecture : —</p>
+<div class="feedback-panel" aria-label="Évaluer la dernière transition">
+<p id="feedbackStatus" class="muted" role="status">Évalue une transition après son passage.</p>
+<button id="voteGood" type="button" disabled>👍 Transition réussie</button>
+<button id="voteBad" type="button" disabled>👎 À améliorer</button>
+</div>
+<details id="gmFeedback" hidden>
+<summary>Évaluer les éléments GrandMix</summary>
+<p class="muted">Note chaque élément entendu pour améliorer le choix des titres donneurs.</p>
+<div>Mélodie <button type="button" data-gm-role="melody" data-v="1">👍</button> <button type="button" data-gm-role="melody" data-v="-1">👎</button></div>
+<div>Batterie <button type="button" data-gm-role="drums" data-v="1">👍</button> <button type="button" data-gm-role="drums" data-v="-1">👎</button></div>
+<div>Basse <button type="button" data-gm-role="bass" data-v="1">👍</button> <button type="button" data-gm-role="bass" data-v="-1">👎</button></div>
+<p id="gmFeedbackStatus" class="muted" role="status"></p>
+</details>
 <p id="status" class="notice" role="status">Ajoute au moins deux titres pour tester AutoMix.</p>
 </section>
 
@@ -98,10 +111,13 @@
 </section>
 </div>
 
-<details class="admin-only" style="margin:16px 0"><summary style="cursor:pointer;padding:10px">Apprentissage AutoMix</summary><section id="learnPanel" class="cloud-panel learn-panel admin-only" aria-label="Apprentissage adaptatif">
-<h2>Apprentissage AutoMix</h2>
-<p class="learn-intro">Ondes apprend seul : mesures de chaque transition, transitions écoutées jusqu’au bout ou interrompues, et modèle commun nourri par tous les comptes. Les contraintes audio restent prioritaires.</p>
-<label class="learn-toggle"><input id="learnEnabled" type="checkbox" checked> Activer l’apprentissage</label>
+<details style="margin:16px 0"><summary style="cursor:pointer;padding:10px">Apprentissage des transitions</summary><section id="learnPanel" class="cloud-panel learn-panel" aria-label="Apprentissage adaptatif">
+<h2>Apprentissage AutoMix et GrandMix</h2>
+<p class="learn-intro">Ondes utilise tes avis pour adapter les choix de transition sur cet appareil lorsque leur nombre permet une validation. Les contraintes audio restent prioritaires.</p>
+<label class="learn-toggle"><input id="learnEnabled" type="checkbox" checked> Activer l’apprentissage local</label>
+<label class="learn-toggle"><input id="learnShare" type="checkbox" disabled> Partager mes mesures et avis locaux avec Ondes</label>
+<p class="muted">Le partage est facultatif. Seuls le contexte, la technique et le résultat sont envoyés, sans audio ni empreinte des titres.</p>
+<p id="rankerStatus" class="muted" role="status">Modèle local en attente d’avis.</p>
 <p id="learnStatus" class="learn-status" role="status">0 observations locales · 0 avis · Aucune transition terminée</p>
 </section>
 
@@ -160,9 +176,10 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612210200"></script>
+<script type="module" src="app.js?v=2612210300"></script>
 </body>
 </html>
+
 
 
 

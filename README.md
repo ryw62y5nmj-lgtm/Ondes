@@ -87,3 +87,20 @@ stem-cache.js si le modèle ou le traitement du serveur change.
 Les pistes restent sur l’appareil et ne sont pas ajoutées à Supabase. Ce
 stockage n’est pas chiffré par Ondes. Sur un appareil partagé, utiliser
 l’effacement local et garder l’accès au profil de navigateur protégé.
+
+
+
+## Apprentissage des transitions
+
+Après un raccord, les boutons permettent de noter la transition. Les avis
+entraînent localement un petit modèle de préférence par technique et contexte.
+Le modèle est utilisé après validation sur des titres disjoints et seulement
+pour réordonner des techniques admissibles. Les mesures automatiques restent
+des indices séparés. En l’absence de données suffisantes, le moteur conserve
+ses règles habituelles.
+
+Le partage facultatif se règle dans « Apprentissage des transitions ». Il
+envoie le contexte, la technique et le résultat, sans audio ni empreinte de
+titre. Le modèle commun existant utilise des agrégats de ces événements.
+La procédure de validation et le programme d’entraînement local sont décrits
+dans `docs/transition-ranker.md`.
