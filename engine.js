@@ -585,10 +585,10 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   }
   if(route){
     const choices={
-      release:['echo-out'],
-      separate:['percussion-bridge','highpass-release','echo-out'],
-      guarded:['clean-blend','bass-down'],
-      natural:['clean-blend','bass-swap','bass-down','filter-blend']
+      release:['echo-out','reverb-out'],
+      separate:['filter-sweep','highpass-release','percussion-bridge','echo-out'],
+      guarded:['filter-blend','highpass-release','bass-down','clean-blend'],
+      natural:['filter-sweep','filter-blend','highpass-release','bass-down','blend-eq','bass-swap','clean-blend']
     };
     ordered.list=choices[route.kind];
   }
@@ -615,7 +615,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   }
   // Préférence automatique : garder l'ordre musical/appris dans chaque famille, mais essayer les balayages
   // avant les mixes épurés. Ceux-ci restent disponibles si les filtres ne passent pas le vérificateur.
-  if(!forced&&!route){
+  if(!forced){
     const filtered=list.filter(t=>FILTERED_TECHNIQUES.has(t)),other=list.filter(t=>!FILTERED_TECHNIQUES.has(t));
     list.splice(0,list.length,...filtered,...other);
   }
