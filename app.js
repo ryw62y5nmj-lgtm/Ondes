@@ -7,8 +7,8 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612210600';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612210600';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612212334';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612212334';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-7',DB_NAME='onde-v9';
@@ -37,7 +37,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612210600');
+  const worker=createEngine('engine-worker.js?v=2612212334');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -75,7 +75,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612210600'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612212334'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -460,7 +460,14 @@ async function cloudToggle(){const on=$('stemsCloud').checked;ls('stemsCloud',on
   cloudMsg('Connexion au serveur…');await cloudCheck();rePrep('cloud activé')}
 function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
   document.body.classList.toggle('vue-client',!adm||asClient);$('adminPanel').hidden=!adm||asClient;$('clientPreview').hidden=!(adm&&asClient);
-  $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';if(typeof renderAll==='function')try{renderAll()}catch{}
+  $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';
+  const melodyControl=$('incomingMelodyControl'),melodyToggle=$('incomingMelody'),melodyInfo=$('incomingMelodyInfo');
+  const melodyAvailable=!!(ACC.access&&(ACC.access.is_admin?isAdminView():clientAI()));
+  melodyControl.hidden=!melodyAvailable;melodyToggle.checked=ls('incomingMelody')==='1';
+  melodyToggle.disabled=!melodyAvailable||!cloudUrl();
+  if(!cloudUrl())melodyInfo.textContent='Option indisponible : le serveur de séparation audio n’est pas configuré.';
+  else melodyInfo.textContent='Quand le raccord s’y prête, la mélodie instrumentale du titre suivant s’ajoute à la fin du titre en cours, calée sur le tempo. Les extraits sont traités temporairement par le serveur ; AutoMix reste le repli.';
+  if(typeof renderAll==='function')try{renderAll()}catch{}
   try{if(typeof gmOn==='function'&&!gmOn())gmKill()}catch{}}
 function renderAccount(){
   const a=ACC.access,u=ACC.user;
@@ -731,8 +738,9 @@ async function saveChroma(key,frames){
     tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error)
   })}catch{}finally{db?.close()}
 }
-const gmAllowed=()=>!!(ACC.access&&ACC.access.is_admin&&isAdminView()&&cloudUrl());
-const gmOn=()=>gmAllowed()&&ls('grandMix')==='1';
+const gmAllowed=()=>!!(ACC.access&&(ACC.access.is_admin?isAdminView():clientAI())&&cloudUrl());
+const melodyPreviewOn=()=>ls('incomingMelody')==='1';
+const gmOn=()=>gmAllowed()&&((ACC.access?.is_admin&&ls('grandMix')==='1')||melodyPreviewOn());
 function warmPlaylistChroma(){
   if(!gmOn()||P.srcA||S.loading||S.importing)return;
   const priority=[S.tracks[S.cur],S.tracks[S.nextIdx]];
@@ -786,7 +794,7 @@ async function prepareGrandMix(why,signal,worker){
   const keyOf=gmTrackKey;
   const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&k===sc.j&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:t.analysis,isNext:k===sc.j,
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
-  const common={engine:worker,maxBars,donorBias:(c,role)=>gmDonorBias(tr,c,role),A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,separate:gmSepFor(gen,signal,quality),
+  const common={engine:worker,maxBars,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn(),A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands, separate:gmSepFor(gen,signal,quality),
     estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
   let res;
   try{
@@ -1313,7 +1321,7 @@ function frame(){
   {const nowP=performance.now(),every=inMixSafe()?33:S.playing?100:250;if(nowP-lastPaint<every-4)return;lastPaint=nowP}
   const a=S.tracks[S.cur],sc=P.sched,inside=inMixSafe();
   const lock=inside||S.loading;if(lock!==lastLock){lastLock=lock;buttons();for(const el of document.querySelectorAll('.track-option'))el.disabled=lock}
-  $('grandMix').disabled=lock;$('mixEnabled').disabled=lock;$('repeatPlaylist').disabled=lock;
+  $('grandMix').disabled=lock;$('incomingMelody').disabled=lock||!gmAllowed();$('mixEnabled').disabled=lock;$('repeatPlaylist').disabled=lock;
   const summary=$('mixSummary');
   if(summary){
     const auto=mixEnabled()?(inside?'en cours':P.sched?.kind==='mix'?'prêt':S.loading?'préparation':'activé'):'désactivé';
@@ -1325,7 +1333,8 @@ function frame(){
       /préambule|intro/i.test(note)?'introduction trop courte':
       /grille|tempo incompatible|calage non mesurable|pulsation/i.test(note)?'rythme incertain':
       /sépar|serveur|cloud/i.test(note)?'séparation indisponible':'';
-    const label='AutoMix · '+auto+(gmAllowed()?'  |  GrandMix · '+grand+(reason&&grand==='non retenu'?' · '+reason:''):'');
+    const enhancement=ACC.access?.is_admin?'GrandMix':'Mélodie anticipée';
+    const label='AutoMix · '+auto+(gmAllowed()?'  |  '+enhancement+' · '+grand+(reason&&grand==='non retenu'?' · '+reason:''):'');
     if(summary.textContent!==label)summary.textContent=label;
   }
   if(!a){const live=$('liveMixInfo');if(live)live.textContent='Tempo de lecture : —';for(const id of ['wave','waveB']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
@@ -1445,7 +1454,14 @@ $('playOrder').addEventListener('change',()=>{ls('order',$('playOrder').value);S
 $('repeatPlaylist').addEventListener('change',()=>{ls('repeat',repeatOn()?'1':'0');S.shuffleChoice=null;rePrep('répétition modifiée')});
 $('grandMix').addEventListener('change',()=>{const on=$('grandMix').checked;ls('grandMix',on?'1':'0');
   if(on){GMS.note=cloudUrl()?'':'Serveur de calcul absent : GrandMix indisponible.';rePrep('GrandMix activé');if(!S.playing){GMS.note='Activé : le prochain titre lu sera remixé si sa bibliothèque le permet.';warmPlaylistChroma()}renderGm(true)}
-  else{gmKill();GMS.note='';rePrep('GrandMix désactivé');renderGm(true)}});
+  else{if(!gmOn())gmKill();GMS.note='';rePrep('GrandMix désactivé');renderGm(true)}});
+$('incomingMelody').addEventListener('change',()=>{
+  const on=$('incomingMelody').checked;ls('incomingMelody',on?'1':'0');
+  if(on&&!cloudUrl()){$('incomingMelody').checked=false;ls('incomingMelody','0');return}
+  if(on&&!S.playing)warmPlaylistChroma();
+  if(!on&&!gmOn())gmKill();
+  GMS.note='';rePrep(on?'mélodie anticipée activée':'mélodie anticipée désactivée');renderGm(true)
+});
 $('pairPick').addEventListener('change',()=>{const v=$('pairPick').value,cur=S.tracks[S.cur];S.override=v&&cur?{from:cur.id,to:+v}:null;rePrep('titre suivant choisi')});
 $('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;S.played.clear();S.history=[];S.recentTechniques=[];S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName||'')){e.preventDefault();togglePlay()}});

@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
 <title>Ondes</title>
-<meta name="ondes-build" content="2612210600">
+<meta name="ondes-build" content="2612212334">
 <meta name="theme-color" content="#151922">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="assets/icone-180.png">
 <link rel="icon" type="image/png" href="assets/icone-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ondes">
-<link rel="stylesheet" href="style.css?v=2612201806">
+<link rel="stylesheet" href="style.css?v=2612212334">
 </head>
 <body class="vue-client">
 <main>
@@ -79,6 +79,10 @@
 <label class="switch repeat-setting"><input id="repeatPlaylist" type="checkbox" checked><span class="switch-track"></span>Répéter la playlist</label>
 <label class="switch repeat-setting gm-setting admin-only" title="Si le raccord le permet, annonce la mélodie ou la section rythmique du prochain titre"><input id="grandMix" type="checkbox"><span class="switch-track"></span>GrandMix</label>
 <span id="cycleStatus" class="muted" role="status"></span>
+</div>
+<div id="incomingMelodyControl" class="melody-preview-control" hidden>
+<label class="switch"><input id="incomingMelody" type="checkbox"><span class="switch-track"></span>Mélodie anticipée</label>
+<p id="incomingMelodyInfo" class="muted">Quand le raccord s’y prête, la mélodie instrumentale du titre suivant s’ajoute à la fin du titre en cours, calée sur le tempo. En cas d’indisponibilité, AutoMix reste inchangé.</p>
 </div>
 <progress id="mixProgress" max="1" value="0" aria-label="Progression de la transition"></progress>
 <details class="admin-only" id="mixTools" style="margin:12px 0"><summary style="cursor:pointer;padding:10px 0">Technique, tempo et effets</summary>
@@ -178,7 +182,7 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612210600"></script>
+<script type="module" src="app.js?v=2612212334"></script>
 </body>
 </html>
 

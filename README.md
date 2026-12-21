@@ -41,6 +41,14 @@ et 24 secondes. L’annonce porte sur la mélodie ou la batterie avec la basse
 du morceau suivant. Les autres éléments du master restent dans le signal
 original. Les cuts de fin de phrase modulent uniquement l’annonce.
 
+Le réglage « Mélodie anticipée », disponible aux comptes actifs lorsque le
+service cloud est configuré, utilise ce calage pour faire entrer la piste
+instrumentale du titre suivant avant le relais AutoMix. Il privilégie toujours
+la mélodie, après vérification du tempo et de l’harmonie. Il est désactivé par
+défaut ; si le passage ne convient pas ou si le service est indisponible,
+AutoMix reste inchangé. Le traitement cloud est temporaire et ne conserve pas
+les extraits audio.
+
 Le relais commence lorsque B entre, puis l’annonce décroît sur 40 % du
 recouvrement, entre une demi-mesure et 1,85 mesure. Le reste de la
 transition utilise les titres complets. Le second rendu conserve la courbe
@@ -48,8 +56,9 @@ de tempo et le décalage du premier. Si le calage, l’accord local, le niveau,
 les délais ou le service de séparation ne conviennent pas, AutoMix reste
 programmé. Aucune annonce autonome sur un troisième titre.
 
-Les droits administrateur et le service Modal configuré restent nécessaires
-pour la séparation. Les analyses de version 7 sont recalculées à l’import.
+GrandMix complet reste une option administrateur ; la mélodie anticipée
+nécessite un compte actif et le service Modal configuré. Les analyses de
+version 7 sont recalculées à l’import.
 Les anciennes analyses restent intactes. Aucune migration SQL.
 
 ## Vérification et limites

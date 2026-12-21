@@ -563,7 +563,7 @@ async function buildGrandMixAttempt(o){
     const r=await engine.call({op:'gmStretch',sr,L,R,segT0:s0/buf.sampleRate,map:mapP,tA,tB,useA:c.useA,useB:c.useB,clipT0,n,shift:c.shift,preserveClock:true,oL:xa,oR:xb,oOff:u0},[L.buffer,R.buffer,xa.buffer,xb.buffer]);stop();
     // L'alternative batterie + basse exige un accord local acceptable et
     // un calage mesuré. Ce choix précède tout appel au séparateur.
-    if(preferGroove&&r.align?.ok&&Math.abs(r.align.afterMs)<=GM.maxAlignMs){
+    if(preferGroove&&!o.incomingMelodyOnly&&r.align?.ok&&Math.abs(r.align.afterMs)<=GM.maxAlignMs){
       stages[0].src=incomingStage(W,false,release).stages[0].src;
       gm.melodyRelease.roles=['drums','bass'];
     }

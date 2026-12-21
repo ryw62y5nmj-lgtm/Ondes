@@ -50,6 +50,9 @@ border: 1px solid #394253; box-shadow: 10px 10px 28px #080b11b8,-6px -6px 21px #
 .player { padding: clamp(16px,3vw,30px); position: relative; overflow: hidden }
 .player::before { content:''; position:absolute; pointer-events:none; inset:0; background:radial-gradient(ellipse at 20% 18%,#52b9ed08,transparent 37%),radial-gradient(ellipse at 81% 18%,#a58af818,transparent 36%); z-index:0 }
 .player > * { position:relative }
+.melody-preview-control { margin: 8px 0; }
+.melody-preview-control p { margin: 4px 0 0; font-size: .84rem; }
+.melody-preview-control[hidden] { display: none; }
 .deck-heading { margin-bottom: 14px }
 .eyebrow { font-size: .78rem; font-weight: 680; color: var(--accent); text-transform: uppercase; letter-spacing: .10em }
 .status-dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--accent); box-shadow:0 0 10px var(--accent); margin-right:8px; vertical-align:2px }
