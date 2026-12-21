@@ -341,11 +341,11 @@ function autoTech(tech,cfg,c){
         const wh=Math.min(Lo,4*beat);out.push({target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(Lo-wh,150,'exp'),Pt(Lo,1700,'exp')]});
         fx.push({type:'highpassOut',start:f2(Lo-wh),end:f2(Lo)},{type:'eqMidOut',start:f2(m0),end:f2(m1)},{type:'eqMidIn',start:f2(m0),end:f2(m1)});
       }else if(tech==='filter-blend'){
-        const w8=Math.min(Lo,8*beat),wb=Math.min(w8,Lo/2);
-        out.push({target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(Lo-w8,20000,'exp'),Pt(Lo,310,'exp')]},{target:'B.lpfHz',points:[Pt(0,2500,'exp'),Pt(wb,16000,'exp'),Pt(Lo,16000,'exp')]});
+        const w8=Math.min(Lo,Math.max(8*beat,Lo*0.55)),wb=Math.min(w8,Lo*0.55);
+        out.push({target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(Lo-w8,20000,'exp'),Pt(Lo,310,'exp')]},{target:'B.lpfHz',points:[Pt(0,1200,'exp'),Pt(wb,20000,'exp'),Pt(Lo,20000,'exp')]});
         fx.push({type:'lowpassOut',start:f2(Lo-w8),end:f2(Lo),floorHz:310},{type:'lowpassIn',start:0,end:f2(wb)});
       }else if(tech==='highpass-release'){
-        const wh=Math.min(Lo,6*beat);out.push({target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(Lo-wh,150,'exp'),Pt(Lo,1700,'exp')]});
+        const wh=Math.min(Lo,Math.max(6*beat,Lo*0.5));out.push({target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(Lo-wh,150,'exp'),Pt(Lo,1700,'exp')]});
         fx.push({type:'highpassOut',start:f2(Lo-wh),end:f2(Lo)});
       }
       fx.push(bassX);break}
@@ -719,6 +719,12 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const tm=c.tempo||globalTempo;
     const spec=SPEC[tech],sync=spec.sync,beat=c.barSec/4,hb=c.hold*c.barSec,rb=c.ramp*c.barSec;
     const {automation,effects,extra}=autoTech(tech,cfg,{...c,harm:H.known?H.score:undefined,clash:H.tier==='clash'});
+    // Même les raccords EQ de secours reçoivent un balayage doux, sans séparation.
+    if(route&&sync&&['clean-blend','bass-swap','blend-eq'].includes(tech)){
+      const Lo=c.Lo, start=Lo*0.55, end=Lo*0.55;
+      automation.push({target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(start,20000,'exp'),Pt(Lo,900,'exp')]},{target:'B.lpfHz',points:[Pt(0,1800,'exp'),Pt(end,20000,'exp'),Pt(Lo,20000,'exp')]});
+      effects.push({type:'lowpassOut',start,end:Lo,floorHz:900},{type:'lowpassIn',start:0,end});
+    }
     const fx=fxAmounts(a,b,c,{...tm,mode:sync?tm.mode:'echo'},H);applyFx(automation,fx,cfg.floorHz,tech);
     // Voix une à la fois : pendant le recouvrement, une seule des deux pistes garde ses médiums (250 Hz – 3,5 kHz, la zone des voix) au premier plan.
     // L'entrant arrive médiums baissés de 15 dB ; sur une barre de mesure vers 55 % du mélange, ses médiums montent pendant que ceux du sortant s'effacent.
