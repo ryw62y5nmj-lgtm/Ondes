@@ -27,7 +27,7 @@ test('annulation, manque de temps ou échec de GrandMix ne détruisent pas la tr
  }
 });
 test('cache des séparations : empreinte complète, qualité distincte et données Float32 bit pour bit',async()=>{
- const s=vm.createContext({Float32Array,sha256:async x=>Buffer.from(await webcrypto.subtle.digest('SHA-256',x)).toString('hex')});
+ const s=vm.createContext({Float32Array,MAX_ENTRY_BYTES:48*1024*1024,STEM_MODEL_REV:'test',ACC:{user:{id:'test'}},ls:()=>null,sha256:async x=>Buffer.from(await webcrypto.subtle.digest('SHA-256',x)).toString('hex')});
  vm.runInContext(section('const STEM_MEMO=', 'let stemsRuns=')+';this.fp=stemFp;this.put=stemToMemo;this.get=stemFromMemo;this.memo=STEM_MEMO;',s);
  const a=new Float32Array(400).fill(.12345678),b=a.slice(),c=a.slice();c[3]+=.00001;
  const k=await s.fp(a,b,44100,'pro');
