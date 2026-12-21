@@ -18,8 +18,8 @@ const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
 const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
 
 export const GM={
-  bars:[32,24,16,12,8,4], // longueurs possibles du passage remixé (mesures), la plus longue qui tient
-  maxSec:62,            // durée maximale du passage remixé
+  bars:[8,4],             // huit mesures par défaut, quatre si le temps ou le réglage l’impose
+  maxSec:32,            // durée maximale du passage remixé
   endGuardBars:0,       // le passage remixé va jusqu'à la transition : il finit sur le dernier temps fort avant son début
   minStartSec:25,       // jamais dans les 25 premières secondes : on entend d'abord le morceau tel quel
   maxGap:0.18,          // écart de tempo maximal avec un titre donneur (octave comprise)
@@ -32,7 +32,7 @@ export const GM={
   tailSec:0.75,         // son d'origine à la fin du clip, après le retour
   sepMaxSec:36,         // longueur maximale d'un envoi au serveur de séparation (il en accepte 40)
   chunkSec:26,          // le passage est séparé et rendu par morceaux de 26 s au plus (mémoire du téléphone)
-  sepPadSec:1.5,        // contexte de part et d'autre de chaque morceau séparé (bords de la séparation)
+  sepPadSec:2,        // contexte de part et d'autre de chaque morceau séparé (bords de la séparation)
   vocHpHz:140,          // voix du titre en cours filtrée sous 140 Hz quand la batterie vient d'un autre titre (fuite de grosse caisse)
   maxBumpDb:3,holeDb:6,holeSec:2,maxAlignMs:20,maxClickAdd:1.2,
   levelTargetDb:0.8,maxLevelCutDb:9,maxLevelBoostDb:3,levelPasses:2
@@ -61,12 +61,13 @@ export function grandMixHandoffEnd(plan){
   const rate=plan.aRate?.rA??1;
   return plan.exit.time+plan.Lo*rate+0.30;
 }
-export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null){
+export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,maxBars=8){
   if(!gridOk(a))return {ok:false,why:'grille des temps trop incertaine pour caler d\'autres titres'};
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
   const endMax=limitSec-GM.endGuardBars*bar-0.75;
   let timeLimited=false;
   for(const nb of GM.bars){
+    if(nb>(maxBars===4?4:8))continue;
     if(nb*bar>GM.maxSec+0.01)continue;
     // Le temps de préparation dépend de la durée du passage. Il vaut mieux un GrandMix court,
     // correctement calé et vérifié, qu'un long passage qui ne sera jamais prêt à temps.
@@ -469,7 +470,7 @@ async function buildGrandMixAttempt(o){
   const fit=next&&gridOk(next.analysis)?tempoFit(aa,next.analysis):null;
   const canPreview=!!(fit&&Math.abs(fit.gap)<=GM.maxGap);
   const accept=canPreview?w=>!!incomingMelodyAnchor(aa,next.analysis,w,o.incomingPlan):null;
-  let W=gmWindow(aa,o.earliest,o.limit,o.estimateSec,o.handoff,accept);
+  let W=gmWindow(aa,o.earliest,o.limit,o.estimateSec,o.handoff,accept,o.maxBars);
   if(!next&&o.handoff)return {ok:false,why:'aucun donneur compatible pour le prochain titre'};
   W.handoff=o.handoff;
   if(!W.ok)return {ok:false,why:W.why,late:W.late};

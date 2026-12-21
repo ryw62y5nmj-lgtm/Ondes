@@ -113,3 +113,8 @@ suivant, avec des cuts calés en fin de mesure. Le son original est conservé
 si le passage entrant ne peut pas être ancré sur l’horloge du raccord.
 Chaque tranche nécessite encore la séparation du courant et du suivant.
 Les contrôles de niveau, de calage et les limites de préparation restent actifs.
+
+GrandMix privilégie désormais huit mesures au plus, avec un repli à quatre
+mesures. Le réglage « Durée maximale GrandMix » permet de choisir quatre mesures
+dans les outils administrateur. Les séparations incluent deux secondes de
+contexte de chaque côté des tranches lorsque le son source est disponible.

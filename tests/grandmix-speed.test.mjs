@@ -14,10 +14,10 @@ test('GrandMix adapte la durée au coût du passage et conserve sa fin près de 
   const a=track();
   const normal=gmWindow(a,50,110);
   assert.equal(normal.ok,true);
-  assert.equal(normal.nb,24);
-  const adapted=gmWindow(a,50,110,(_,sec)=>sec*1.1);
+  assert.equal(normal.nb,8);
+  const adapted=gmWindow(a,50,110,(_,sec)=>sec*5);
   assert.equal(adapted.ok,true);
-  assert.equal(adapted.nb,12);
+  assert.equal(adapted.nb,4);
   assert.ok(adapted.w0>=50+adapted.prepSec);
   assert.ok(adapted.w1<=110);
   assert.ok(adapted.w1>=106);
@@ -63,3 +63,4 @@ test('ne décode pas les donneurs dont aucun début de phrase ne convient',async
   assert.equal(result.ok,false);assert.match(result.why,/trop courts/);
   assert.equal(calls,0);assert.equal(decodes,0);
 });
+
