@@ -1,0 +1,60 @@
+{
+  "gpu_demande": "T4",
+  "secondes_audio": 20.0,
+  "format": "flac",
+  "mesures": {
+    "rapide": {
+      "appels": [
+        {
+          "aller_retour_s": 16.44,
+          "decodage_s": 0.081,
+          "calcul_ms": 4278,
+          "froid": true,
+          "chargement_ms": 1132
+        },
+        {
+          "aller_retour_s": 3.681,
+          "decodage_s": 0.061,
+          "calcul_ms": 1216,
+          "froid": false,
+          "chargement_ms": 0
+        },
+        {
+          "aller_retour_s": 3.588,
+          "decodage_s": 0.062,
+          "calcul_ms": 1111,
+          "froid": false,
+          "chargement_ms": 0
+        }
+      ],
+      "mediane_deux_derniers_s": 3.635
+    },
+    "haute": {
+      "appels": [
+        {
+          "aller_retour_s": 9.925,
+          "decodage_s": 0.061,
+          "calcul_ms": 7747,
+          "froid": false,
+          "chargement_ms": 0
+        },
+        {
+          "aller_retour_s": 7.632,
+          "decodage_s": 0.061,
+          "calcul_ms": 4492,
+          "froid": false,
+          "chargement_ms": 0
+        },
+        {
+          "aller_retour_s": 7.582,
+          "decodage_s": 0.06,
+          "calcul_ms": 4512,
+          "froid": false,
+          "chargement_ms": 0
+        }
+      ],
+      "mediane_deux_derniers_s": 7.607
+    }
+  },
+  "gpu_reel": "Tesla T4"
+}

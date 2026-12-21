@@ -1,0 +1,4 @@
+Comparaison Modal, secondes aller-retour (médiane des 2 derniers appels)
+rapide : T4 3.635s ; L40S 1.423s ; rapport 2.55x
+haute : T4 7.607s ; L40S 1.970s ; rapport 3.86x
+Mesures directes Modal, hors HTTP/Supabase. Coûts et qualité musicale à vérifier séparément.

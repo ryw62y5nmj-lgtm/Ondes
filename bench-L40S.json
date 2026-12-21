@@ -1,0 +1,60 @@
+{
+  "gpu_demande": "L40S",
+  "secondes_audio": 20.0,
+  "format": "flac",
+  "mesures": {
+    "rapide": {
+      "appels": [
+        {
+          "aller_retour_s": 8.718,
+          "decodage_s": 0.066,
+          "calcul_ms": 1977,
+          "froid": true,
+          "chargement_ms": 592
+        },
+        {
+          "aller_retour_s": 1.339,
+          "decodage_s": 0.063,
+          "calcul_ms": 212,
+          "froid": false,
+          "chargement_ms": 0
+        },
+        {
+          "aller_retour_s": 1.507,
+          "decodage_s": 0.063,
+          "calcul_ms": 207,
+          "froid": false,
+          "chargement_ms": 0
+        }
+      ],
+      "mediane_deux_derniers_s": 1.423
+    },
+    "haute": {
+      "appels": [
+        {
+          "aller_retour_s": 3.965,
+          "decodage_s": 0.063,
+          "calcul_ms": 2761,
+          "froid": false,
+          "chargement_ms": 0
+        },
+        {
+          "aller_retour_s": 1.96,
+          "decodage_s": 0.063,
+          "calcul_ms": 819,
+          "froid": false,
+          "chargement_ms": 0
+        },
+        {
+          "aller_retour_s": 1.979,
+          "decodage_s": 0.063,
+          "calcul_ms": 816,
+          "froid": false,
+          "chargement_ms": 0
+        }
+      ],
+      "mediane_deux_derniers_s": 1.97
+    }
+  },
+  "gpu_reel": "NVIDIA L40S"
+}

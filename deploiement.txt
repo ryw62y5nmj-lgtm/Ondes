@@ -1,0 +1,9 @@
+✓ Created objects.
+├── ✓ Uploaded /home/runner/work/Ondes/Ondes/serveur/ondes_stems.py
+├── ✓ Created Function api
+│   └── https://jk593--ondes-stems.us-east.modal.run (unauthenticated)
+├── ✓ Created Function _download_model.
+└── ✓ Created Function Separator.*.
+✓ App deployed in 1.381s! 🎉
+
+View Deployment: https://modal.com/apps/jk593/main/deployed/ondes-stems

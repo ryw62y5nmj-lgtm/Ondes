@@ -1,0 +1,66 @@
+OK   niveau pro calculé sans repli : ['pro', 'pro']
+     pro, part d'énergie : {'vocals': 0.0, 'drums': 0.222, 'bass': 0.583}
+OK   3 pistes de la bonne longueur
+OK   calcul sur la carte graphique attendue : NVIDIA L40S
+OK   FLAC et brut identiques à 0 pas de 16 bits près
+     part d'énergie : {'vocals': 0.0, 'drums': 0.226, 'bass': 0.599, 'other': 0.175}
+OK   batterie et basse détectées (part ≥ 20 %)
+     adresse : https://jk593--ondes-stems.us-east.modal.run
+OK   adresse publique joignable
+OK   sans jeton : refus (401)
+OK   faux jeton refusé par Supabase (401 : b'{"error":"session invalide ou expir\xc3\xa9e : reconnecte-toi"}')
+OK   CORS : le site Ondes est autorisé
+
+{
+ "niveaux": {
+  "pro": [
+   {
+    "aller_retour_s": 11.5,
+    "calcul_ms": 7677,
+    "niveau_utilise": "pro",
+    "chargement_ms": 0
+   },
+   {
+    "aller_retour_s": 5.7,
+    "calcul_ms": 1844,
+    "niveau_utilise": "pro",
+    "chargement_ms": 0
+   }
+  ],
+  "haute": [
+   {
+    "aller_retour_s": 4.0,
+    "calcul_ms": 834,
+    "niveau_utilise": "haute",
+    "chargement_ms": 0
+   }
+  ],
+  "rapide": [
+   {
+    "aller_retour_s": 4.5,
+    "calcul_ms": 213,
+    "niveau_utilise": "rapide",
+    "chargement_ms": 0
+   }
+  ]
+ },
+ "carte": "NVIDIA L40S",
+ "premier_appel_s": 13.6,
+ "second_appel_s": 15.4,
+ "calcul_gpu_ms": [
+  2243,
+  220
+ ],
+ "chargement_modele_ms": 620,
+ "demarrage_a_froid": true,
+ "taille_flac_mo": 2.88,
+ "taille_brute_mo": 10.58,
+ "part_energie": {
+  "vocals": 0.0,
+  "drums": 0.226,
+  "bass": 0.599,
+  "other": 0.175
+ },
+ "adresse": "https://jk593--ondes-stems.us-east.modal.run",
+ "resultat": "tout est bon"
+}
