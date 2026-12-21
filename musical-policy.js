@@ -22,16 +22,16 @@ export function musicalRoute(a,b,tm,H){
   const uncertain=grids.some(g=>g.tempoStatus==='uncertain');
   if(unknown||!Number.isFinite(conf)||conf<.55||variable&&conf<.68)
     return {kind:'free',reason:'Pulsation fragile, fondu court aux vitesses originales',maxBars:2};
-  if(tm.mode==='echo'||Math.abs(tm.gap)>.16)
+  if(tm.mode==='echo')
     return {kind:'release',reason:'Écart important, sortie sans étirement',maxBars:2};
   if(H.tier==='clash')
-    return {kind:'separate',reason:'Tonalités éloignées, recouvrement réduit',maxBars:4};
+    return {kind:'separate',reason:'Tonalités éloignées, recouvrement réduit',maxBars:8};
   if(variable||uncertain||conf<.75||Math.abs(tm.gap)>.14)
-    return {kind:'guarded',reason:variable?'Tempo variable, calage local contrôlé':'Calage prudent sur un passage court',maxBars:4};
-  return {kind:'natural',reason:'Pulsations compatibles, passage progressif des graves',maxBars:8};
+    return {kind:'guarded',reason:variable?'Tempo variable, calage local contrôlé':'Calage prudent sur un passage court',maxBars:16};
+  return {kind:'natural',reason:'Pulsations compatibles, passage progressif des graves',maxBars:32};
 }
 export function enhancementPolicy(route,tech,align,evidence,rate,entry,first){
-  const stable=route.kind==='natural'&&align&&rate.every(([,r])=>r>=.92&&r<=1.08);
+  const stable=['natural','guarded','separate'].includes(route.kind)&&align&&rate.every(([,r])=>r>=.90&&r<=1.10);
   const grandMix=stable&&entry>first&&!['loop','percussion-bridge'].includes(tech);
   const separate=align&&route.kind==='separate'&&evidence.density!=null&&evidence.density>.55;
   const reason=grandMix?'Annonce possible sur le préambule du titre suivant':
