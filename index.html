@@ -109,6 +109,10 @@
 <details id="accountPanel" class="cloud-panel">
 <summary>Compte Ondes</summary>
 <p id="accountStatus" class="muted cloud-status" role="status">Connexion…</p>
+<p><label><input id="stemCacheOpt" type="checkbox" disabled> Conserver les séparations audio sur cet appareil</label></p>
+<p class="muted">Facultatif, jusqu’à 256 Mo partagés entre les comptes de cet appareil. Aucun fichier audio n’est enregistré dans Supabase.</p>
+<button id="stemCacheClear" type="button" disabled>Effacer mes séparations locales</button>
+<p id="stemCacheStatus" class="muted" role="status">Cache local désactivé.</p>
 <div class="learn-actions"><a id="manageSub" class="btn-link" href="https://www.paypal.com/myaccount/autopay/" target="_blank" rel="noopener">Gérer mon abonnement PayPal</a><button id="logout" type="button">Se déconnecter</button></div>
 </details>
 
@@ -156,7 +160,7 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612210100"></script>
+<script type="module" src="app.js?v=2612210200"></script>
 </body>
 </html>
 

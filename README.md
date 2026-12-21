@@ -69,3 +69,21 @@ Les coupures créatives automatiques sont désactivées pour privilégier la
 continuité. Les passages vers le son original utilisent des fondus plus longs.
 Une séparation cloud trop lente ou indisponible peut encore empêcher GrandMix ;
 le raccord AutoMix préparé reste disponible.
+
+## Cache des séparations sur l’appareil
+
+Dans « Compte Ondes », une option facultative permet de conserver les
+séparations dans IndexedDB sur cet appareil. Elle est désactivée par défaut.
+Le bouton d’effacement retire les séparations du compte. Le cache partagé
+entre comptes sur cette origine est limité à 256 Mio, 64 entrées et 48 Mio
+par entrée, avec éviction des moins récemment utilisées. Si le navigateur
+refuse le stockage, le moteur conserve son cache temporaire en mémoire.
+
+Les clés incluent le compte, l’empreinte exacte de l’extrait, le service,
+la qualité et la révision du modèle. Deux extraits différents ne réutilisent
+pas automatiquement la même séparation. Incrémenter STEM_MODEL_REV dans
+stem-cache.js si le modèle ou le traitement du serveur change.
+
+Les pistes restent sur l’appareil et ne sont pas ajoutées à Supabase. Ce
+stockage n’est pas chiffré par Ondes. Sur un appareil partagé, utiliser
+l’effacement local et garder l’accès au profil de navigateur protégé.

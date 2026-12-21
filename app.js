@@ -2,6 +2,7 @@
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
 import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition} from './mix-clock.js?v=2612202640';
+import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
@@ -299,12 +300,13 @@ const STEM_BUDGET_MS=window.Capacitor?.isNativePlatform?.()?150000:90000;  // da
 // journal des préparations (administrateur) : chaque relance de la préparation du prochain mix, avec sa raison
 const PREP_LOG=[];
 function prepLog(t){PREP_LOG.push(new Date().toLocaleTimeString('fr-FR')+' · '+t);if(PREP_LOG.length>12)PREP_LOG.shift();const e=$('prepLog');if(e)e.textContent='Journal des préparations :\n'+PREP_LOG.slice().reverse().join('\n')}
-// Cache commun AutoMix/GrandMix, strictement mémoire. Identité SHA-256 exacte, qualité et backend inclus.
+// Cache commun AutoMix/GrandMix. Identité SHA-256 exacte, qualité et backend inclus.
  // Les deux consommateurs copient les extraits avant de les modifier ou transférer ; le cache ne quantifie pas le son.
 const STEM_MEMO=new Map(),STEM_CACHE_BYTES=32*1024*1024;
 async function stemFp(L,R,sr,backend){
-  if((L.byteLength+R.byteLength)*4>STEM_CACHE_BYTES)return null;
-  try{return [backend,sr,L.length,await sha256(L),await sha256(R)].join('|')}catch{return null}
+  if((L.byteLength+R.byteLength)*4>MAX_ENTRY_BYTES)return null;
+  const uid=ACC.user?.id||'anonymous';
+  try{return [STEM_MODEL_REV,uid,cacheRevision(uid),backend,sr,L.length,await sha256(L),await sha256(R)].join('|')}catch{return null}
 }
 function stemToMemo(fp,r){
   if(!fp)return;const bytes=Object.values(r).reduce((n,v)=>n+v.L.byteLength+v.R.byteLength,0);
@@ -316,6 +318,46 @@ function stemToMemo(fp,r){
 function stemFromMemo(fp){
   const hit=fp&&STEM_MEMO.get(fp);if(!hit)return null;STEM_MEMO.delete(fp);STEM_MEMO.set(fp,hit);return hit.r;
 }
+// La persistance est facultative et propre au compte sur cet appareil.
+let stemCacheEpoch=0;
+const cacheUid=()=>ACC.access?.active||ACC.access?.is_admin?ACC.user?.id||null:null;
+const cacheOpt=uid=>!!uid&&ls('stemCache-'+uid)==='1';
+const cacheRevision=uid=>uid?ls('stemCacheRev-'+uid)||'0':'0';
+const cacheTicket=()=>({uid:cacheUid(),epoch:stemCacheEpoch,rev:cacheRevision(cacheUid())});
+const ticketValid=t=>t&&t.uid===cacheUid()&&t.epoch===stemCacheEpoch&&t.rev===cacheRevision(t.uid);
+async function stemLookup(fp,n,t){
+  const mem=stemFromMemo(fp);if(mem)return mem;
+  if(!fp||!ticketValid(t)||!cacheOpt(t.uid))return null;
+  const r=await readStems(t.uid,fp,n);
+  if(!ticketValid(t)||!cacheOpt(t.uid))return null;
+  if(r)stemToMemo(fp,r);
+  return r;
+}
+function stemStore(fp,r,t){
+  if(!ticketValid(t))return;
+  stemToMemo(fp,r);
+  if(fp&&cacheOpt(t.uid))writeStems(t.uid,fp,r,()=>ticketValid(t)&&cacheOpt(t.uid),t.rev).then(()=>renderStemCacheStatus());
+}
+async function renderStemCacheStatus(){
+  const el=$('stemCacheStatus'),box=$('stemCacheOpt'),clear=$('stemCacheClear');if(!el||!box||!clear)return;
+  const uid=cacheUid();box.disabled=!uid;box.checked=cacheOpt(uid);clear.disabled=!uid;
+  if(!uid){el.textContent='Connecte-toi pour gérer le cache.';return}
+  const u=await stemUsage(uid);if(uid!==cacheUid())return;
+  el.textContent=u?u.count+' séparation(s) · '+(u.bytes/1024/1024).toFixed(1)+' Mo sur cet appareil.': 'Stockage local indisponible ou bloqué par le navigateur.';
+}
+function bindStemCache(){
+  $('stemCacheOpt').onchange=async e=>{
+    const uid=cacheUid();if(!uid)return;
+    const on=e.target.checked;stemCacheEpoch++;ls('stemCache-'+uid,on?'1':'0');
+    let cleared=true;
+    if(!on){STEM_MEMO.clear();const rev=Date.now()+'-'+Math.random();ls('stemCacheRev-'+uid,rev);cleared=await clearStems(uid,rev,()=>cacheRevision(uid)===rev);}
+    await renderStemCacheStatus();if(!cleared)$('stemCacheStatus').textContent='Effacement non confirmé. Vérifie le stockage du navigateur.';
+  };
+  $('stemCacheClear').onclick=async()=>{
+    const uid=cacheUid();if(!uid)return;
+    stemCacheEpoch++;STEM_MEMO.clear();const rev=Date.now()+'-'+Math.random();ls('stemCacheRev-'+uid,rev);const cleared=await clearStems(uid,rev,()=>cacheRevision(uid)===rev);await renderStemCacheStatus();if(!cleared)$('stemCacheStatus').textContent='Effacement non confirmé. Vérifie le stockage du navigateur.';
+  };
+}
 const cloudStemBackend=(url,quality)=>'cloud|'+url+'|'+quality;
 let stemsRuns=0; // séparations lancées depuis l'ouverture : permet de voir tout de suite une répétition anormale
 // Une transition demande 2 séparations : l'extrait du titre en cours (1/2), puis celui du titre suivant (2/2).
@@ -323,8 +365,8 @@ let stemsRuns=0; // séparations lancées depuis l'ouverture : permet de voir to
 let stemsSec=0,stemsAudioSec=0;
 const stemSepFor=(gen,signal)=>{let k=0;return async(L,R,sr)=>{
   if(gen!==P.gen)throw new Error('préparation remplacée');
-  const m=await loadStems();checkGeneration(gen,signal);const t0=performance.now(),part=++k,label='Séparation IA '+part+'/2 ('+(part===1?'titre en cours':'titre suivant')+') · ';
-  const isCloud=cloudOn(),quality=cloudQual(),url=cloudUrl(),fp=await stemFp(L,R,sr,isCloud?cloudStemBackend(url,quality):'local');checkGeneration(gen,signal);const hit=stemFromMemo(fp);
+  const ticket=cacheTicket(),m=await loadStems();checkGeneration(gen,signal);const t0=performance.now(),part=++k,label='Séparation IA '+part+'/2 ('+(part===1?'titre en cours':'titre suivant')+') · ';
+  const isCloud=cloudOn(),quality=cloudQual(),url=cloudUrl(),fp=await stemFp(L,R,sr,isCloud?cloudStemBackend(url,quality):'local');checkGeneration(gen,signal);const hit=await stemLookup(fp,L.length,ticket);checkGeneration(gen,signal);
   if(hit){stemMsg('Pistes déjà séparées ('+part+'/2) : réutilisées sans recalcul');return hit}
   checkGeneration(gen,signal);
   let r=null,where='';
@@ -347,7 +389,7 @@ const stemSepFor=(gen,signal)=>{let k=0;return async(L,R,sr)=>{
   ls('stemsBusy','0');where=m.info.backend||'';
   }
   checkGeneration(gen,signal);const dt=(performance.now()-t0)/1000;stemsSec+=dt;stemsAudioSec+=L.length/sr;
-  stemToMemo(fp,r);stemMsg('Dernière séparation : '+dt.toFixed(1).replace('.',',')+' s pour '+(L.length/sr).toFixed(0)+' s de son ('+part+'/2) · '+where+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture, '+Math.round(stemsSec)+' s au total'+(cloudMB?', '+cloudMB.toFixed(0)+' Mo échangés avec le cloud':'')+(m.info.thermal!=null?' · température : '+['normale','tiède','chaude','critique'][m.info.thermal]:''));
+  stemStore(fp,r,ticket);stemMsg('Dernière séparation : '+dt.toFixed(1).replace('.',',')+' s pour '+(L.length/sr).toFixed(0)+' s de son ('+part+'/2) · '+where+' · '+stemsRuns+' séparation'+(stemsRuns>1?'s':'')+' depuis l’ouverture, '+Math.round(stemsSec)+' s au total'+(cloudMB?', '+cloudMB.toFixed(0)+' Mo échangés avec le cloud':'')+(m.info.thermal!=null?' · température : '+['normale','tiède','chaude','critique'][m.info.thermal]:''));
   return r}};
 async function stemsToggle(){const on=$('stemsExp').checked;ls('stemsExp',on?'1':'0');
   if(!on){stemMsg('Désactivée. La prochaine transition sera préparée sans séparation.');rePrep('séparation désactivée');return}
@@ -376,7 +418,7 @@ function renderAccount(){
     t='Connecté : '+(a.email||u.email||'')+' · '+(a.is_admin?'administrateur, accès complet':prem?'accès complet jusqu’au '+fmtDate(a.premium_until)+(a.subscribed?' · abonnement renouvelé automatiquement chaque mois (arrêt possible à tout moment dans PayPal, rubrique des paiements automatiques)':' · renouvellement arrêté, aucun nouveau prélèvement'):trial?'essai gratuit jusqu’au '+fmtDate(a.trial_ends_at):'essai terminé');
     t+=' · modèle commun : '+(ACC.model.length?ACC.model.length+' réglage'+(ACC.model.length>1?'s':'')+' appris':'pas encore de données');
   }
-  $('accountStatus').textContent=t;
+  $('accountStatus').textContent=t;renderStemCacheStatus();
 }
 async function refreshAccess(){
   if(!A)return;
@@ -423,6 +465,7 @@ async function loadAdmin(){
   }catch(e){$('adminStatus').textContent=A.frError(e)}
 }
 function bindAccount(){
+  bindStemCache();
   const email=()=>$('authEmail').value.trim(),pw=()=>$('authPw').value;
   const busy=(on)=>{for(const id of ['authLogin','authSignup','authForgot','payCheck'])$(id).disabled=on};
   $('authForm').addEventListener('submit',async e=>{e.preventDefault();if(!email()||!pw()){gateMsg('Entre ton adresse et ton mot de passe.',true);return}
@@ -434,7 +477,7 @@ function bindAccount(){
   $('newPwForm').addEventListener('submit',async e=>{e.preventDefault();const v=$('newPw').value;if(v.length<8){gateMsg('8 caractères minimum.',true);return}
     try{await A.setPassword(v);$('newPw').value='';ACC.recovery=false;gateMsg('Mot de passe changé.');await refreshAccess()}catch(err){gateMsg(A.frError(err),true)}});
   $('payCheck').onclick=async()=>{busy(true);gateMsg('Vérification…');const ok=await refreshAccess();if(!ok&&ACC.user)gateMsg('Paiement pas encore reçu. La confirmation de PayPal peut prendre quelques minutes.');busy(false)};
-  const out=async()=>{await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];renderAccount();showGate('login');gateMsg('Déconnecté.')};
+  const out=async()=>{stemCacheEpoch++;STEM_MEMO.clear();await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];renderAccount();showGate('login');gateMsg('Déconnecté.')};
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
   // si un chargement ou une séparation a fait fermer la page (mémoire), l'option est coupée automatiquement au rechargement
@@ -667,11 +710,11 @@ function gmKill(){
 // séparation des passages du GrandMix : uniquement dans le cloud (le téléphone ne calcule rien)
 const gmSepFor=(gen,signal,quality)=>{let tokenPromise;const url=cloudUrl();return async(L,R,sr,remaining=120)=>{
   const check=()=>{if(gen!==GMS.gen||signal.aborted)throw new Error('GrandMix remplacé')};check();
-  const fp=await stemFp(L,R,sr,cloudStemBackend(url,quality));check();
-  const hit=stemFromMemo(fp);if(hit){diagnostic('gm-stems-cache-hit');return hit}
+  const ticket=cacheTicket(),fp=await stemFp(L,R,sr,cloudStemBackend(url,quality));check();
+  const hit=await stemLookup(fp,L.length,ticket);check();if(hit){diagnostic('gm-stems-cache-hit');return hit}
   const m=await loadStems(),tok=await (tokenPromise??=(A&&A.accessToken?A.accessToken():Promise.resolve(null))),t0=performance.now();
   check();const r=await m.cloudSeparate(L,R,sr,null,{url,token:tok,qual:quality,timeoutMs:Math.min(120000,Math.max(1000,remaining*1000)),signal});
-  check();stemToMemo(fp,r);
+  check();stemStore(fp,r,ticket);
   const c=m.info.cloud||{};cloudMB+=((c.up||0)+(c.down||0))/1e6;stemsRuns++;stemsSec+=(performance.now()-t0)/1000;stemsAudioSec+=L.length/sr;
   return r}};
 async function prepareGrandMix(why,signal,worker){
