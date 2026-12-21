@@ -494,14 +494,16 @@ async function buildGrandMixAttempt(o){
       for(let s=-GM.maxShift;s<=GM.maxShift;s++){const h=harmScore(barsA,barsD,s),sc=+(h.score-GM.shiftCost*Math.abs(s)).toFixed(3);if(!c.best||sc>c.best.sc)c.best={...h,s,sc,start:st}}}
     c.harm=!!(c.best&&c.best.sc>=GM.harmMin);
   }
-  const usable=C.filter(c=>c.best),val=c=>c.best.sc+(c.isNext?0.06:0)-0.5*Math.abs(c.tf.gap);
+  const preference=(c,role)=>clamp(Number(o.donorBias?.(c,role))||0,-1,1);
+  const usable=C.filter(c=>c.best),val=(c,role='melody')=>c.best.sc+(c.isNext?0.06:0)-0.5*Math.abs(c.tf.gap)+0.04*preference(c,role);
+  const groove=c=>val(c,'drums')+0.5*val(c,'bass');
   if(!usable.length&&!o.handoff)return {ok:false,why:'titres compatibles trop courts pour ce passage'};
   const H=usable.filter(c=>c.harm).sort((x,y)=>val(y)-val(x));
   // 3) rôles : mélodies du meilleur accord harmonique (bonus pour le titre suivant : il s'annonce), batterie + basse d'un autre titre
   let mel=H[0]||null,grv=null,bassFrom=null;
-  if(mel){const others=H.filter(c=>c!==mel);
+  if(mel){const others=H.filter(c=>c!==mel).sort((x,y)=>groove(y)-groove(x));
     if(others.length){grv=others[0];bassFrom=grv}
-    else{const dr=usable.filter(c=>c!==mel).sort((x,y)=>Math.abs(x.tf.gap)-Math.abs(y.tf.gap));if(dr.length){grv=dr[0];bassFrom=mel}else{grv=mel;bassFrom=mel}}}
+    else{const dr=usable.filter(c=>c!==mel).sort((x,y)=>Math.abs(x.tf.gap)-Math.abs(y.tf.gap)-0.01*(preference(x,'drums')-preference(y,'drums')));if(dr.length){grv=dr[0];bassFrom=mel}else{grv=mel;bassFrom=mel}}}
   else{grv=usable.sort((x,y)=>(y.starts[0].lu-Math.abs(y.tf.gap)*20)-(x.starts[0].lu-Math.abs(x.tf.gap)*20))[0];bassFrom=null}
   // En raccord, seule la mélodie du titre entrant peut remplacer celle du titre courant.
   // Sans préambule mélodique calable, conserver la transition normale.
@@ -517,7 +519,7 @@ async function buildGrandMixAttempt(o){
     }
     mel=incoming;
     // Si l'annonce est impossible, conserver les mélodies et la basse du titre courant.
-    grv=H[0]||usable[0]||null;bassFrom=incoming?grv:null;
+    grv=[...H].sort((x,y)=>groove(y)-groove(x))[0]||usable[0]||null;bassFrom=incoming?grv:null;
     if(!incoming)log('GrandMix : passage rythmique, mélodie originale conservée');
   }
   const donors=[];const idOf=c=>{if(!c)return null;let i=donors.indexOf(c);if(i<0){donors.push(c);i=donors.length-1}return i};
@@ -619,6 +621,7 @@ async function buildGrandMixAttempt(o){
 }
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function rolesTxt(stages,i){const r=[];if(stages.some(s=>s.src.other===i))r.push('mélodies');if(stages.some(s=>s.src.drums===i))r.push('batterie');if(stages.some(s=>s.src.bass===i))r.push('basse');return r.join(' + ')}
+
 
 
 

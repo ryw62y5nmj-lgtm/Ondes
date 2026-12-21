@@ -33,7 +33,7 @@ main.guide{max-width:760px;padding-top:34px}
 <ul>
 <li><b>Ton compte</b> : adresse e-mail, mot de passe (chiffré par le service d’authentification), date d’inscription, fin d’essai et fin d’abonnement.</li>
 <li><b>Tes analyses</b> : tempo, grille de mesures, tonalité, niveaux et forme d’onde résumée de chaque morceau importé, rangés sous une empreinte du fichier (SHA-256). Le nom du fichier peut figurer dans l’analyse.</li>
-<li><b>L’apprentissage</b> : pour chaque transition, la technique, le contexte (relation de tempo, proximité des tonalités), le résultat des vérifications et ton avis 👍 / 👎, avec des empreintes anonymes des deux morceaux. Ces éléments alimentent le modèle commun, où chaque compte compte pour une voix ; personne ne voit les données d’un autre compte.</li>
+<li><b>L’apprentissage</b> : sur ton appareil, tes avis et les empreintes des titres servent à entraîner et valider un modèle local. Si tu actives le partage, Ondes transmet à Supabase le contexte, la technique et le résultat des mesures ou avis. Les nouveaux envois d’apprentissage ne contiennent ni audio ni empreinte de titre. Des événements plus anciens peuvent contenir des empreintes. Le modèle commun agrège les données partagées par compte.</li>
 <li><b>Les paiements</b> : les notifications envoyées par PayPal (montant, statut, identifiant d’abonnement, adresse e-mail du payeur). Les coordonnées bancaires restent chez PayPal.</li>
 </ul></article>
 <article><h2>Où et combien de temps</h2>
@@ -44,3 +44,4 @@ main.guide{max-width:760px;padding-top:34px}
 </main>
 </body>
 </html>
+
