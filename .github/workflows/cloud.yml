@@ -43,6 +43,11 @@ jobs:
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
           mkdir -p sortie
+          if git fetch -q origin sortie-cloud; then
+            for file in benchmark.txt benchmark-commit.txt benchmark-date.txt bench-T4.json bench-L40S.json; do
+              git show "FETCH_HEAD:$file" > "sortie/$file" 2>/dev/null || rm -f "sortie/$file"
+            done
+          fi
           if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
             echo "Secrets Modal absents." | tee sortie/erreurs.txt
             exit 1

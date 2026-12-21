@@ -77,7 +77,7 @@ report["demarrage_a_froid"] = h1.get("cold")
 report["taille_flac_mo"] = round(sum(s["bytes"] for s in h1["stems"]) / 1e6, 2)
 report["taille_brute_mo"] = round(sum(s["bytes"] for s in h2["stems"]) / 1e6, 2)
 check(h1["n"] == x.shape[1] and set(a) == set(S.KEEP), "3 pistes de la bonne longueur")
-check("T4" in str(h1.get("gpu")) or "Tesla" in str(h1.get("gpu")), "calcul sur la carte graphique : " + str(h1.get("gpu")))
+check(S.PRODUCTION_GPU.upper() in str(h1.get("gpu", "")).upper(), "calcul sur la carte graphique attendue : " + str(h1.get("gpu")))
 diff = max(float(np.max(np.abs(a[k] - b[k]))) for k in S.KEEP)
 check(diff <= 4 / 32768, f"FLAC et brut identiques à {diff * 32768:.0f} pas de 16 bits près")
 other = x - a["vocals"] - a["drums"] - a["bass"]
@@ -115,3 +115,4 @@ check(st == 200 and acao == "https://ryw62y5nmj-lgtm.github.io", "CORS : le site
 report["resultat"] = "tout est bon" if ok else "des vérifications échouent"
 print("\n" + json.dumps(report, ensure_ascii=False, indent=1), flush=True)
 sys.exit(0 if ok else 1)
+
