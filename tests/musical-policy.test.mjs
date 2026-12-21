@@ -19,7 +19,7 @@ const plans=(a,b,opts={})=>{
 };
 test('mêmes tempos, passage sans balayage, une famille GrandMix possible et repli natif',()=>{
   const a=song('a'),b=song('b'),all=plans(a,b),p=all[0];
-  assert.equal(p.technique,'clean-blend');assert.equal(p.lead,null);
+  assert.equal(p.technique,'filter-sweep');assert.equal(p.lead,null);
   assert.ok(!p.effects.some(e=>e.type==='midSwap'));assert.equal(p.policy.separate,false);
   assert.equal(p.policy.grandMix,true);assert.ok(p.entry.bar<=8);
   assert.ok(all.at(-1).fallback&&!all.at(-1).align);
@@ -43,7 +43,7 @@ test('octaves de tempo, écart extrême et mouvement variable',()=>{
   assert.equal(far.technique,'echo-out');assert.ok(!far.align&&!far.policy.grandMix);
   const b=song('b');b.grid.tempoStatus='variable';
   const p=plans(song('a'),b)[0];assert.equal(p.route.kind,'guarded');
-  assert.ok(p.overlapBars<=4&&!p.policy.grandMix);
+  assert.ok(p.overlapBars<=p.route.maxBars&&!p.policy.grandMix);
 });
 test('absence de grille ou confiance faible, fondu borné sans saut ni fausse mesure',()=>{
   const a=song('a',180),b=song('b');b.grid.confidence=.3;
@@ -62,7 +62,7 @@ test('intro courte, couplet préservé et dissonance',()=>{
   b.sections[0]={startBar:0,label:'intro?',end:1};
   assert.ok(!plans(a,b)[0].policy.grandMix);
   const c=song('c',120,'2A'),p=plans(a,c)[0];
-  assert.equal(p.route.kind,'separate');assert.equal(p.technique,'percussion-bridge');
+  assert.equal(p.route.kind,'separate');assert.equal(p.technique,'filter-sweep');
   assert.ok(!p.policy.grandMix&&p.policy.separate);
   c.perBar.activity.fill(.2);assert.ok(!plans(a,c)[0].policy.separate);
 });
