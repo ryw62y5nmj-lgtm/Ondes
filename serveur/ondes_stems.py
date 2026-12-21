@@ -1,7 +1,7 @@
 """Ondes — séparation IA des 4 pistes dans le cloud (Modal).
 
 Le téléphone envoie un extrait : son stéréo à 44,1 kHz, en entiers 16 bits entrelacés (petit-boutiste).
-Une carte graphique (Nvidia T4) le sépare, au choix : « rapide » (HTDemucs, Meta, licence MIT, le modèle de l'application),
+Une carte graphique Nvidia le sépare, au choix : « rapide » (HTDemucs, Meta, licence MIT, le modèle de l'application),
 « haute » (HTDemucs ft, 4 modèles spécialisés) ou « pro » (voix MelBand RoFormer, puis batterie et basse HTDemucs ft),
 et renvoie la voix, la batterie et la basse en FLAC, sans perte. La 4e piste (« autres instruments ») est recalculée
 sur le téléphone : son d'origine moins les trois autres. C'est ce que fait déjà le rendu de la transition.
@@ -24,6 +24,7 @@ import modal
 BENCH_GPU = os.environ.get("ONDES_BENCH_GPU", "")
 if BENCH_GPU and BENCH_GPU not in ("T4", "L40S"):
     raise ValueError("ONDES_BENCH_GPU doit valoir T4 ou L40S")
+PRODUCTION_GPU = "L40S"  # revenir à "T4" pour restaurer la configuration précédente
 APP_NAME = "ondes-stems-bench" if BENCH_GPU else "ondes-stems"
 LABEL = "ondes-stems-bench" if BENCH_GPU else "ondes-stems"  # adresse : https://<espace Modal>--ondes-stems.modal.run
 SUPABASE_URL = "https://nxujafnzmphabstohmab.supabase.co"
@@ -248,7 +249,7 @@ async def supabase_access(auth: str):
 
 # ---------- Modal ----------
 
-@app.cls(image=gpu_image, gpu=BENCH_GPU or "T4", scaledown_window=2 if BENCH_GPU else 30,
+@app.cls(image=gpu_image, gpu=BENCH_GPU or PRODUCTION_GPU, scaledown_window=2 if BENCH_GPU else 30,
          timeout=240, max_containers=1 if BENCH_GPU else 3)
 class Separator:
     @modal.enter()

@@ -1,6 +1,6 @@
 # Ondes — serveur de séparation IA (Modal)
 
-Branche « cloud » : le serveur qui sépare les 4 pistes (voix, batterie, basse, autres) sur une carte graphique Nvidia T4
+Branche « cloud » : le serveur qui sépare les 4 pistes (voix, batterie, basse, autres) sur une carte graphique Nvidia L40S
 chez Modal, pour que le téléphone ne chauffe plus. Même modèle que dans l'application : HTDemucs (Meta, licence MIT).
 
 - `serveur/ondes_stems.py` : le serveur (adresse publique `https://<espace Modal>--ondes-stems.modal.run`).
@@ -24,7 +24,7 @@ Le jeton ne doit jamais être écrit dans le dépôt ni envoyé par message.
 
 ## Comparaison isolée T4 et L40S
 
-La production conserve le T4. Le test utilise l'application temporaire
+La production utilise désormais le L40S à titre d’essai après comparaison. Le test utilise l'application temporaire
 `ondes-stems-bench`, sans modifier le service ni garder de GPU minimum actif.
 Pour lancer une fois, modifier `serveur/benchmark.request` et pousser ce
 changement sur `cloud` en même temps que les fichiers du benchmark. Le workflow
@@ -56,4 +56,7 @@ python serveur/compare_bench.py bench-T4.json bench-L40S.json
 
 Après comparaison, une éventuelle bascule de production nécessite une
 modification explicite de la configuration GPU de `ondes_stems.py`. Le
-retour au T4 consiste à restaurer la valeur précédente et redéployer.
+retour au T4 consiste à définir `PRODUCTION_GPU = "T4"` dans
+`serveur/ondes_stems.py` puis pousser sur `cloud` pour redéployer.
+Le L40S peut coûter davantage par seconde. Contrôler la facturation Modal et
+revenir au T4 si le coût dépasse le gain constaté.
