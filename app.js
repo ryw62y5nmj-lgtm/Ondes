@@ -7,7 +7,7 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612210300';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612210400';
 import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612210300';
 
 const $=id=>document.getElementById(id);
@@ -37,7 +37,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612210100');
+  const worker=createEngine('engine-worker.js?v=2612210400');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -75,7 +75,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612210100'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612210400'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -679,8 +679,8 @@ async function upgradeWithStems(base,gen){
   renderAll();
 }
 /* ---------- GrandMix (expérimental, compte administrateur) ----------
-   Pendant le titre en cours, sa voix reste la piste principale ; ses mélodies, puis sa batterie et sa basse, passent par d'autres titres
-   de la bibliothèque (choix, calage, niveaux et vérification : grandmix.js). Le passage remixé est préparé à l'avance (séparation dans le
+   Pendant le titre en cours, sa voix reste la piste principale ; la mélodie ou la batterie et la basse du titre suivant sont annoncées.
+   Le calage, les niveaux et la vérification sont gérés par grandmix.js. Le passage remixé est préparé à l'avance (séparation dans le
    cloud), puis joué à la place du titre : ses bords sont le son d'origine, le raccord se fait par un fondu de 6 ms entre deux signaux
    identiques. Il mène jusqu'à la transition : l'original revient sur le dernier temps fort avant elle, puis la transition se joue normalement. */
 const GMS={gen:0,sched:null,chroma:new Map(),lastMs:0,upgradeMs:0,rateByQuality:new Map(),note:''};
@@ -735,7 +735,7 @@ const gmAllowed=()=>!!(ACC.access&&ACC.access.is_admin&&isAdminView()&&cloudUrl(
 const gmOn=()=>gmAllowed()&&ls('grandMix')==='1';
 function warmPlaylistChroma(){
   if(!gmOn()||P.srcA||S.loading||S.importing)return;
-  const priority=[S.tracks[S.cur],S.tracks[S.nextIdx],...S.tracks];
+  const priority=[S.tracks[S.cur],S.tracks[S.nextIdx]];
   const tracks=[...new Set(priority)].filter(t=>t?.status==='ok'&&t.analysis).slice(0,16);
   const gen=advanceGeneration('playlist-chroma');
   if(!tracks.length)return;
@@ -781,17 +781,15 @@ async function prepareGrandMix(why,signal,worker){
   diagnostic('gm-start',{availableSec:Math.max(0,Math.round(limit-at)),quality});
   GMS.note='Préparation du passage remixé…';renderGm(true);prepLog('GrandMix · préparation ('+(why||'titre en cours')+')');
   const keyOf=gmTrackKey;
-  const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:t.analysis,isNext:k===S.nextIdx,
+  const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&k===(join?sc.j:S.nextIdx)&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:t.analysis,isNext:k===(join?sc.j:S.nextIdx),
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
   const common={engine:worker,donorBias:(c,role)=>gmDonorBias(tr,c,role),A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands,separate:gmSepFor(gen,signal,quality),
     estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
-  const standalone=()=>buildGrandMix({...common,incomingKey:null,incomingPlan:null,earliest:curPos()+2,
-    limit:join?(sc.plan.clipStart??sc.plan.exit.time):limit,handoff:0});
   let res;
   try{
     res=await buildGrandMix({...common,incomingKey:join&&S.tracks[sc.j]?keyOf(S.tracks[sc.j]):null,
       incomingPlan:join?sc.plan:null,earliest:at+2,limit,handoff});
-  }catch(e){if(cancelled())return;console.warn(e);if(join){try{res=await standalone()}catch{res={ok:false,why:'préparation interrompue'}}}else{GMS.note='Pas de GrandMix sur ce titre : '+String(e.message||e).slice(0,160);renderGm(true);return}}
+  }catch(e){if(cancelled())return;console.warn(e);GMS.note='Transition conservée : '+String(e.message||e).slice(0,160);renderGm(true);return}
   if(cancelled())return;
   if(res.metrics)gmRecordTiming(quality,res.metrics.durationSec,res.metrics.ms,!!res.metrics.partial);
   const bsr=tr.buffer.sampleRate;
@@ -821,15 +819,7 @@ async function prepareGrandMix(why,signal,worker){
       }catch(e){if(cancelled()||P.sched!==sc)return;console.warn('Raccord GrandMix',e)}
     }
   }
-  if(join&&!installed&&joinedMode){
-    if(cancelled()||P.sched!==sc)return;
-    // Un passage autonome se termine avant le début du préambule AutoMix.
-    if(!res.ok||joinedMode){
-      prepLog('GrandMix · essai avant le raccord');
-      try{res=await standalone()}catch(e){if(cancelled())return;console.warn(e);res={ok:false,why:'préparation interrompue'}}
-      if(cancelled()||P.sched!==sc)return;
-    }
-  }
+  if(join&&!installed&&res.ok){GMS.note='Transition AutoMix conservée : GrandMix non raccordé';renderGm(true);return}
   if(!res.ok){GMS.note='Transition conservée sans GrandMix : '+(res.why||'passage indisponible');renderGm(true);return}
   const tG0=grid(P.startedAt+(res.a0/bsr-P.startPos));
   let tG1=installed?P.sched.tStart:tG0+res.n/bsr;

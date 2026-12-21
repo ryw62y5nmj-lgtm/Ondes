@@ -104,3 +104,12 @@ envoie le contexte, la technique et le résultat, sans audio ni empreinte de
 titre. Le modèle commun existant utilise des agrégats de ces événements.
 La procédure de validation et le programme d’entraînement local sont décrits
 dans `docs/transition-ranker.md`.
+
+## GrandMix : annonce du titre suivant
+
+GrandMix utilise uniquement le titre courant et le titre suivant du raccord
+programmé. Il annonce soit les mélodies, soit la batterie et la basse du
+suivant, avec des cuts calés en fin de mesure. Le son original est conservé
+si le passage entrant ne peut pas être ancré sur l’horloge du raccord.
+Chaque tranche nécessite encore la séparation du courant et du suivant.
+Les contrôles de niveau, de calage et les limites de préparation restent actifs.
