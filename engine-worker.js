@@ -1,7 +1,7 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
-import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612201806';
+import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612210600';
 import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612201806';
-import {gmOps} from './grandmix.js?v=2612210500';
+import {gmOps} from './grandmix.js?v=2612210600';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
@@ -9,6 +9,11 @@ const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
 /* Étirement (WSOLA avec verrouillage des attaques), filtres et limiteur : voir dsp.js */
 function makeRate(points){ // points : [[t,rate],…] linéaire par morceaux
   return t=>{if(t<=points[0][0])return points[0][1];for(let i=1;i<points.length;i++){if(t<=points[i][0]){const a=points[i-1],b=points[i],q=(t-a[0])/Math.max(1e-9,b[0]-a[0]);return a[1]+(b[1]-a[1])*q}}return points[points.length-1][1]}
+}
+function stretchOrCopy(L,R,sr,start,n,points){
+  if(points.every(([,r])=>Math.abs(r-1)<1e-9)&&Number.isInteger(start)&&start>=0&&start+n<=Math.min(L.length,R.length))
+    return {L:L.slice(start,start+n),R:R.slice(start,start+n),native:true};
+  return stretch(L,R,sr,start,n,makeRate(points),strongOnsets(L,R,sr));
 }
 function inPos(points,t){ // ∫ rate dt, pas de 2 ms
   const r=makeRate(points);let s=0;const h=0.002;for(let x=0;x<t;x+=h)s+=r(x+Math.min(h,t-x)/2)*Math.min(h,t-x);return s;
@@ -81,8 +86,8 @@ self.onmessage=e=>{
       const a=analyseTrack({L:m.L,R:m.R,id:m.name||null});
       self.postMessage({id:m.id,ok:true,analysis:a,peaks:peaksOf(m.L,m.R)});
     }else if(m.op==='prepare'){
-      const sr=m.sr,n=m.outLen,pad=Math.round(0.08*sr),pts=m.rate,rateAt=makeRate(pts);
-      const st=stretch(m.B.L,m.B.R,sr,m.startIn,n+pad,rateAt,strongOnsets(m.B.L,m.B.R,sr));
+      const sr=m.sr,n=m.outLen,pad=Math.round(0.08*sr),pts=m.rate;
+      const st=stretchOrCopy(m.B.L,m.B.R,sr,m.startIn,n+pad,pts);
       // calage : retard de B sur A mesuré sur le signal réellement étiré, dans la zone de superposition
       const wFrom=0,wTo=Math.min(m.A.L.length,Math.round(m.Lo*sr),st.L.length);
       let align={ok:false,beforeMs:0,afterMs:0,firstHalfMs:0,secondHalfMs:0,r:0},adv=0;
@@ -94,6 +99,7 @@ self.onmessage=e=>{
         const sh=(b.rFirst>0.12&&b.rSecond>0.12)?(b.msFirst+b.msSecond)/2:b.ms;
         if(b.ok&&Math.abs(sh)<=m.maxShiftMs){adv=Math.round(sh*sr/1000)}
       }
+      if(Number.isFinite(m.fixedAdvance))adv=Math.round(m.fixedAdvance*sr);
       const L=new Float32Array(n),R=new Float32Array(n);
       for(let i=0;i<n;i++){const k=i+adv;if(k>=0&&k<st.L.length){L[i]=st.L[k];R[i]=st.R[k]}}
       if(align.ok&&adv!==0){
@@ -104,11 +110,12 @@ self.onmessage=e=>{
       const nominal=m.startIn+inPos(pts,n/sr)*sr+adv;
       const xf=Math.round(m.xfSec*sr),tolS=Math.round(0.012*sr),len=m.B.L.length;
       let resume=Math.round(nominal);
-      if(resume-xf-tolS>0&&resume+tolS<len){
+      if(st.native)align.joinCorr=1;
+      else if(resume-xf-tolS>0&&resume+tolS<len){
         let best=-2,bl=0;const k0=n-xf;
         for(let lag=-tolS;lag<=tolS;lag++){let num=0,ea=0,eb=0;for(let j=0;j<xf;j+=2){const x=0.5*(L[k0+j]+R[k0+j]),y=0.5*(m.B.L[resume+lag-xf+j]+m.B.R[resume+lag-xf+j]);num+=x*y;ea+=x*x;eb+=y*y}const r=num/Math.sqrt(ea*eb+1e-12);if(r>best){best=r;bl=lag}}
         resume+=bl;
-        for(let j=0;j<xf;j++){const q=(j+0.5)/xf,wc=Math.cos(q*Math.PI/2),ws=Math.sin(q*Math.PI/2),k=n-xf+j,s=resume-xf+j;L[k]=L[k]*wc+m.B.L[s]*ws;R[k]=R[k]*wc+m.B.R[s]*ws}
+        for(let j=0;j<xf;j++){const q=(j+0.5)/xf,ws=0.5-0.5*Math.cos(q*Math.PI),wc=1-ws,k=n-xf+j,s=resume-xf+j;L[k]=L[k]*wc+m.B.L[s]*ws;R[k]=R[k]*wc+m.B.R[s]*ws}
         align.joinCorr=+best.toFixed(3);
       }
       self.postMessage({id:m.id,ok:true,L,R,resume,align,advSamples:adv},[L.buffer,R.buffer]);
@@ -149,7 +156,7 @@ self.onmessage=e=>{
       const a=analyseTrack({L,R,id:'seg'});
       self.postMessage({id:m.id,ok:true,beatBPM:a.grid.beatBPM,pulseBPM:a.grid.pulseBPM,ppb:a.grid.pulsesPerBar,conf:a.grid.confidence});
     }else if(m.op==='stretchTest'){
-      const st=stretch(m.L,m.R,m.sr,m.startIn,m.n,makeRate(m.rate),strongOnsets(m.L,m.R,m.sr));
+      const st=stretchOrCopy(m.L,m.R,m.sr,m.startIn,m.n,m.rate);
       self.postMessage({id:m.id,ok:true,L:st.L.slice(),R:st.R.slice()});
     }else if(Object.prototype.hasOwnProperty.call(gmOps,m.op)){ // GrandMix (grandmix.js)
       const r=gmOps[m.op](m),tr=r.transfer||[];delete r.transfer;

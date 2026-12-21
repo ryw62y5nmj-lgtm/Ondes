@@ -1,0 +1,85 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {planTransition,autoIntensity} from '../engine.js';
+import {incomingSourceAt} from '../mix-clock.js';
+import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor} from '../grandmix.js';
+import {localEvidence} from '../musical-policy.js';
+
+function song(id,bpm=120,camelot='8A'){
+  const bar=240/bpm,beats=Array.from({length:321},(_,i)=>i*bar/4),duration=bar*80;
+  return {id,durationSec:duration,audible:{start:0,end:duration},
+    grid:{beatBPM:bpm,pulsesPerBar:4,confidence:.95,beats,downbeats:beats.filter((_,i)=>!(i%4)),tempoStatus:'stable'},
+    key:{camelot,conf:0.9},loudness:{integratedLUFS:-14},peak:.7,novelty:Array(80).fill(.15),
+    perBar:{barLUFS:Array(80).fill(-14),activity:Array(80).fill(.6),lowActivity:Array(80).fill(.6)},
+    sections:[{label:'intro?',startBar:0,end:bar*8},{label:'body',startBar:8,end:duration}]};
+}
+const plans=(a,b,opts={})=>{
+  const r=planTransition(a,b,autoIntensity(a,b).intensity,{adaptive:true,entryMode:'dj',grandMix:true,...opts});
+  assert.equal(r.ok,true,r.reason);return r.plans;
+};
+test('mêmes tempos, passage sans balayage, une famille GrandMix possible et repli natif',()=>{
+  const a=song('a'),b=song('b'),all=plans(a,b),p=all[0];
+  assert.equal(p.technique,'clean-blend');assert.equal(p.lead,null);
+  assert.ok(!p.effects.some(e=>e.type==='midSwap'));assert.equal(p.policy.separate,false);
+  assert.equal(p.policy.grandMix,true);assert.ok(p.entry.bar<=8);
+  assert.ok(all.at(-1).fallback&&!all.at(-1).align);
+  const end=grandMixHandoffEnd(p);
+  assert.ok(end>p.exit.time+p.barSec*.5&&end<p.exit.time+p.Lo);
+  const w=gmWindow(a,1,Math.min(a.durationSec,end+2+1.25),()=>0,end,w=>!!incomingMelodyAnchor(a,b,w,p),4);
+  assert.ok(w.ok,w.why);assert.ok(w.w0<p.exit.time&&w.w1>=end);
+});
+test('86 → 75,6 BPM, calage partagé et retour à vitesse normale',()=>{
+  const p=plans(song('a',86),song('b',75.6))[0];
+  assert.ok(p.align);assert.ok(p.aRate.rA<1&&p.rate.overlap>1);
+  assert.ok(Math.abs(86*p.aRate.rA-75.6*p.rate.overlap)<.002);
+  assert.ok(p.policy.grandMix);assert.equal(p.rate.points.at(-1)[1],1);
+});
+test('octaves de tempo, écart extrême et mouvement variable',()=>{
+  for(const bpm of [60,240]){
+    const p=plans(song('a'),song('b',bpm))[0];
+    assert.equal(p.tempo.k,120/bpm);assert.equal(p.rate.overlap,1);
+  }
+  const far=plans(song('a'),song('b',89))[0];
+  assert.equal(far.technique,'echo-out');assert.ok(!far.align&&!far.policy.grandMix);
+  const b=song('b');b.grid.tempoStatus='variable';
+  const p=plans(song('a'),b)[0];assert.equal(p.route.kind,'guarded');
+  assert.ok(p.overlapBars<=4&&!p.policy.grandMix);
+});
+test('absence de grille ou confiance faible, fondu borné sans saut ni fausse mesure',()=>{
+  const a=song('a',180),b=song('b');b.grid.confidence=.3;
+  for(const downbeats of [b.grid.downbeats,[]]){
+    b.grid.downbeats=downbeats;
+    const [p]=plans(a,b);assert.equal(p.technique,'crossfade');
+    assert.equal(p.exit.time+p.Lo,a.audible.end);assert.equal(p.entry.time,b.audible.start);
+    assert.equal(p.exit.bar,null);assert.ok(!p.align&&!p.policy.grandMix&&!p.policy.separate);
+    assert.ok(p.rate.points.every(([,r])=>r===1));
+  }
+  assert.equal(planTransition(a,b,'dj',{adaptive:true,minStart:a.durationSec-1}).ok,false);
+});
+test('intro courte, couplet préservé et dissonance',()=>{
+  const a=song('a'),b=song('b');b.sections[0].label='body';
+  assert.ok(plans(a,b).every(p=>!p.policy.grandMix&&p.entry.time===0));
+  b.sections[0]={startBar:0,label:'intro?',end:1};
+  assert.ok(!plans(a,b)[0].policy.grandMix);
+  const c=song('c',120,'2A'),p=plans(a,c)[0];
+  assert.equal(p.route.kind,'separate');assert.equal(p.technique,'percussion-bridge');
+  assert.ok(!p.policy.grandMix&&p.policy.separate);
+  c.perBar.activity.fill(.2);assert.ok(!plans(a,c)[0].policy.separate);
+});
+test('priorité aux ruptures de phrase et aux passages moins chargés',()=>{
+  const a=song('a'),b=song('b'),base=localEvidence(a,b,32,8,4,1);
+  a.perBar.phraseStrength=[];a.perBar.phraseStrength[32]=1;
+  b.perBar.lowActivity.fill(0);
+  assert.ok(localEvidence(a,b,32,8,4,1).bonus>base.bonus);
+});
+test('horloge GrandMix et reprise native à l’échantillon près, sans bosse de gain',async()=>{
+  const p={exit:{time:100},entry:{time:16},bDelay:.25,advanceSec:.008,rate:{points:[[0,1]]}};
+  assert.ok(Math.abs(incomingSourceAt(p,100.25)-16.008)<1e-8);
+  let result;globalThis.self={postMessage:r=>{result=r}};
+  await import('../engine-worker.js');
+  const sr=22050,L=Float32Array.from({length:2*sr},(_,i)=>.3*Math.sin(i*.15));
+  const A={L,R:L},fixedAdvance=p.advanceSec;
+  self.onmessage({data:{op:'prepare',sr,A,B:A,startIn:1500,outLen:sr,Lo:1,rate:[[0,1],[1,1]],xfSec:.03,fixedAdvance}});
+  assert.ok(result.ok,result.error);const start=1500+Math.round(sr*fixedAdvance);
+  assert.equal(result.resume,start+sr);assert.deepEqual(result.L,L.slice(start,start+sr));
+});

@@ -198,7 +198,7 @@ function fadeAnalysis(Mraw,hop,dur){
 
 /* ---------- Sections (matrice d'auto-similarité par mesure + nouveauté en damier) ---------- */
 function sectionAnalysis(bars,F,blockPower,hopSec){
-  const nb=F.nb,nBar=bars.length-1;if(nBar<8)return {sections:[],novelty:[],barLU:[],barVec:[]};
+  const nb=F.nb,nBar=bars.length-1;
   const vec=[],barLU=[];
   for(let b=0;b<nBar;b++){
     const f0=Math.max(0,Math.round(bars[b]*SR/HOP)),f1=Math.max(f0+1,Math.min(F.N,Math.round(bars[b+1]*SR/HOP))),v=new Float64Array(nb);
@@ -207,6 +207,7 @@ function sectionAnalysis(bars,F,blockPower,hopSec){
     const j0=Math.floor(bars[b]/hopSec),j1=Math.min(blockPower.length,Math.max(j0+1,Math.floor(bars[b+1]/hopSec)));let p=0;for(let j=j0;j<j1;j++)p+=blockPower[j];
     barLU.push(-0.691+10*Math.log10(Math.max(1e-12,p/Math.max(1,j1-j0))));
   }
+  if(nBar<8)return {sections:[],novelty:[],barLU:barLU.map(v=>+v.toFixed(2))};
   const mu=new Float64Array(nb),sd=new Float64Array(nb);
   for(const v of vec)for(let k=0;k<nb;k++)mu[k]+=v[k]/nBar;
   for(const v of vec)for(let k=0;k<nb;k++)sd[k]+=(v[k]-mu[k])**2/nBar;
@@ -232,6 +233,50 @@ function sectionAnalysis(bars,F,blockPower,hopSec){
   const bodyLU=median(sections.map(s=>s.lufs));
   sections.forEach((s,i)=>{delete s._v;s.label=i===0&&s.lufs<bodyLU-1.5?'intro?':i===sections.length-1&&s.lufs<bodyLU-1.5?'outro?':'unknown'});
   return {sections,novelty:Array.from(nov,v=>+v.toFixed(3)),barLU:barLU.map(v=>+v.toFixed(2))};
+}
+
+// Repères locaux relatifs au titre. Le grave spectral ne permet pas de distinguer
+// une basse d’une grosse caisse. Aucune séparation de pistes dans cette analyse.
+function measureActivity(bars,F,onset,sec){
+  const n=sec.barLU.length,attacks=[],lows=[],round=x=>+clamp(x).toFixed(3);
+  if(!n)return {activity:[],lowActivity:[],phraseStrength:[]};
+  const reference=quantile(onset,0.98),level=quantile(sec.barLU,0.85);
+  const lowBands=Math.max(1,Math.floor(F.nb*Math.log(150/CFG.fMin)/Math.log(CFG.fMax/CFG.fMin)));
+  for(let b=0;b<n;b++){
+    const start=Math.max(0,Math.round(bars[b]*FPS)),end=Math.min(F.N,Math.round(bars[b+1]*FPS));
+    let power=0,count=0,last=-Infinity;
+    for(let i=start;i<end;i++){
+      if(reference>0&&i>0&&i+1<F.N&&i-last>=0.06*FPS&&onset[i]>0.5*reference&&
+          onset[i]>onset[i-1]&&onset[i]>=onset[i+1]){
+        count+=clamp(onset[i]/reference);last=i;
+      }
+      for(let k=0;k<lowBands;k++)power+=Math.expm1(F.logB[i*F.nb+k])**2;
+    }
+    const frames=Math.max(1,end-start);
+    attacks.push(count*FPS/frames);
+    lows.push(Math.sqrt(power/frames));
+  }
+  const paceRef=Math.max(1,quantile(attacks,0.9)),lowRef=Math.max(1e-6,quantile(lows,0.9));
+  const energy=sec.barLU.map(lu=>clamp((lu+70)/20)*clamp(1+(lu-level)/24));
+  const activity=attacks.map((v,b)=>round(energy[b]*(0.35+0.65*clamp(v/paceRef))));
+  const lowActivity=lows.map((v,b)=>round(clamp((sec.barLU[b]+70)/20)*v/lowRef));
+  const phraseStrength=phraseBoundaries(sec,activity,lowActivity);
+  return {activity,lowActivity,phraseStrength};
+}
+
+// Compare deux mesures de part et d’autre de la frontière et retient les
+// maxima locaux. Un silence ou une grille régulière seuls ne créent pas de phrase.
+export function phraseBoundaries(sec,activity,lowActivity){
+  const levels=sec.barLU,n=levels.length,starts=new Set(sec.sections.map(s=>s.startBar));
+  const raw=levels.map((lu,b)=>{
+    if(!b)return 0;
+    const change=xs=>Math.abs(mean(xs.slice(Math.max(0,b-2),b))-mean(xs.slice(b,b+2)));
+    const shape=clamp((sec.novelty[b]||0)/0.45);
+    const contrast=0.4*clamp(change(levels)/8)+0.35*change(activity)+0.25*change(lowActivity);
+    const audible=clamp((Math.max(lu,levels[b-1])+70)/20);
+    return audible*clamp(0.5*shape+0.75*contrast+(starts.has(b)?0.18*shape:0));
+  });
+  return raw.map((v,b)=>v>=0.18&&v>=raw[b-1]&&v>(raw[b+1]||0)?+v.toFixed(3):0);
 }
 
 /* ---------- API ---------- */
@@ -357,17 +402,20 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   const beatBpm=ppb?pulseBpm*4/ppb*1:pulseBpm,bars=downbeats.slice();
   if(ppb&&bars.length)bars.push(+(bars[bars.length-1]+mi*ppb).toFixed(4));
   const sec=ppb?sectionAnalysis(bars,F,loud.blockPower,loud.hopSec):{sections:[],novelty:[],barLU:[]};
+  const local=measureActivity(bars,F,onset,sec);
   // points de mix
   const fullEnd=fades.fadeOut?fades.fadeOut.start:fades.audible.end,exits=[],entries=[],nB=bars.length-1;
-  const firstSecBar=sec.sections.length?0:0;
+  const nvMax=Math.max(...sec.novelty,1e-6);
   for(let b=1;b<nB;b++){const t=bars[b];if(!ppb)break;
-    const nv=sec.novelty[b]||0,nvMax=Math.max(...sec.novelty,1e-6),aln=(b-firstSecBar)%8===0?1:(b%4===0?0.5:0);
+    const nv=sec.novelty[b]||0,anchor=local.phraseStrength[b]||0;
+    const aln=Math.max(anchor,b%8===0?1:(b%4===0?0.5:0));
+    const boundary=anchor>=0.4?'changement musical détecté':b%8===0?'cycle de 8 mesures':b%4===0?'cycle de 4 mesures':'début de mesure';
     if(t>=CFG.mix.exitMinFrac*dur&&t<=fades.audible.end-2*mi*ppb){
       const beforeFade=t<=fullEnd;
-      exits.push({time:t,bar:b,barsBefore:b,beforeFadeOut:beforeFade,score:+(0.45*nv/nvMax+0.3*aln+0.25*(beforeFade?1:0)).toFixed(3),reasons:[(b%8===0?'phrase de 8 mesures':b%4===0?'phrase de 4 mesures':'début de mesure'),beforeFade?'niveau plein':'dans le fade-out']});
+      exits.push({time:t,bar:b,barsBefore:b,beforeFadeOut:beforeFade,score:+(0.45*nv/nvMax+0.3*aln+0.25*(beforeFade?1:0)).toFixed(3),reasons:[boundary,beforeFade?'niveau plein':'dans le fade-out']});
     }
     if(t<=CFG.mix.entryMaxFrac*dur&&t>=fades.audible.start-0.01){
-      entries.push({time:t,bar:b,barsAvailable:nB-b,score:+(0.45*nv/nvMax+0.3*aln+0.25*(1-t/(CFG.mix.entryMaxFrac*dur))).toFixed(3),reasons:[(b%8===0?'phrase de 8 mesures':b%4===0?'phrase de 4 mesures':'début de mesure')]});
+      entries.push({time:t,bar:b,barsAvailable:nB-b,score:+(0.45*nv/nvMax+0.3*aln+0.25*(1-t/(CFG.mix.entryMaxFrac*dur))).toFixed(3),reasons:[boundary]});
     }
   }
   if(ppb&&bars.length){entries.push({time:bars[0],bar:0,barsAvailable:nB,score:0.5,reasons:['première mesure']})}
@@ -390,9 +438,10 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
       beats,downbeats,downbeatShift:dbShift,tempoCurve:curve.map(c=>({t:+c.t.toFixed(2),bpm:+(c.bpm*(ppb?4/ppb:1)).toFixed(2)})),stabilityCV:+cv.toFixed(5),hitRate:+hit.toFixed(3),
       tempoMargin:+(best.score-(alt?alt.score:0)).toFixed(3),tempoAltPulseBPM:alt?+(60/alt.mi).toFixed(2):null,octaveCandidates:octave,trials:trials.map(t=>({pulseBPM:+(60/t.mi).toFixed(2),hit:+t.hit.toFixed(3),cv:+t.cv.toFixed(4),meterConf:t.meter.confidence,acfSupport:+t.support.toFixed(2),ppb:t.meter.pulsesPerBar,score:+t.score.toFixed(3)})),acfTop:cands.slice().sort((a,b)=>b.acf-a.acf).filter((c,i,all)=>all.every((d,j)=>j>=i||Math.abs(d.bpm-c.bpm)>3||d.acf<c.acf)).slice(0,5),
       meter,confidence:+conf.toFixed(3),tempoStatus,octaveMargin:+octaveMargin.toFixed(3),observedPulseRate:+best.observed.toFixed(3)},
-    perBar:{barLUFS:sec.barLU},
+    perBar:{barLUFS:sec.barLU,...local},
     sections:sec.sections,novelty:sec.novelty,
     mixPoints:{exits:top(exits),entries:top(entries)},
     key:keyOf(mono),stems:{status:'none'},profile:{percussive:null,gridStable:cv<0.01&&hit>0.9,speech:false,liveLike:cv>=0.01}
   };
 }
+

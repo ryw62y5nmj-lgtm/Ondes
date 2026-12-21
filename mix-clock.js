@@ -16,7 +16,7 @@ export function rateIntegral(points,t){
 // Temps de B correspondant à un instant du titre A, dans le référentiel source de A.
 export function incomingSourceAt(plan,sourceA,initialRate=1){
   const rA=plan.aRate?.rA??1;
-  const elapsed=(sourceA-plan.exit.time)/rA-(plan.bDelay||0);
+  const elapsed=(sourceA-plan.exit.time)/rA-(plan.bDelay||0)+(plan.advanceSec||0);
   const pts=plan.rate?.points||[[0,initialRate]];
   return plan.entry.time+rateIntegral(pts,elapsed);
 }
@@ -43,3 +43,4 @@ export function leadElapsedAtSource(preSec,rA,source){
 export function audioClockPosition(startPos,startedAt,audioNow,duration){
   return Math.max(0,Math.min(duration,startPos+Math.max(0,audioNow-startedAt)));
 }
+
