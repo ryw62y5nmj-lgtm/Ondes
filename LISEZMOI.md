@@ -17,6 +17,43 @@ chez Modal, pour que le téléphone ne chauffe plus. Même modèle que dans l'ap
 Le jeton ne doit jamais être écrit dans le dépôt ni envoyé par message.
 
 ## Sécurité et coûts
-- Jeton de session Supabase obligatoire, vérifié avant tout calcul ; pendant l'essai, compte administrateur seulement.
-- 240 séparations par heure et par compte au plus ; extraits de 40 s au plus ; une seule carte graphique à la fois.
+- Jeton de session Supabase obligatoire, vérifié avant tout calcul ; compte administrateur ou compte actif selon les droits Supabase.
+- 240 séparations par heure pour un administrateur, 60 pour un compte actif ; extraits de 40 s au plus ; jusqu'à 3 conteneurs GPU simultanés.
 - Rien n'est conservé : le son reste en mémoire le temps du calcul et n'apparaît dans aucun journal.
+
+
+## Comparaison isolée T4 et L40S
+
+La production conserve le T4. Le test utilise l'application temporaire
+`ondes-stems-bench`, sans modifier le service ni garder de GPU minimum actif.
+Pour lancer une fois, modifier `serveur/benchmark.request` et pousser ce
+changement sur `cloud` en même temps que les fichiers du benchmark. Le workflow
+détecte le changement de ce fichier et lance uniquement le benchmark.
+Les prochains pushes sans changement du fichier redéploient normalement
+la production. Pour relancer, changer à nouveau son contenu.
+
+Le workflow exécute successivement T4 et L40S sur le même signal synthétique
+de 20 s, en qualité rapide et haute. Il écrit `benchmark.txt`,
+`bench-T4.json` et `bench-L40S.json` sur `sortie-cloud` avec le SHA testé
+dans `benchmark-commit.txt`. Un échec est visible dans Actions. Le rapport
+distingue la première mesure, les suivantes et le temps de décodage. Une
+mesure est froide uniquement si le serveur le signale. Les temps directs
+excluent le trajet HTTP du navigateur et l'authentification Supabase.
+
+Les essais sont facturables sur Modal. Le L40S peut coûter davantage et les
+temps de démarrage et la disponibilité varient. Comparer les coûts réels
+dans Modal avant de changer la production. Aucun vrai morceau n'est envoyé.
+L'application de test se termine à la fin de `modal run` ; en cas
+d'interruption, vérifier qu'aucun conteneur de test ne tourne encore.
+
+Pour un essai manuel avec des identifiants Modal déjà configurés :
+
+```sh
+ONDES_BENCH_GPU=T4 modal run serveur/benchmark.py --output bench-T4.json
+ONDES_BENCH_GPU=L40S modal run serveur/benchmark.py --output bench-L40S.json
+python serveur/compare_bench.py bench-T4.json bench-L40S.json
+```
+
+Après comparaison, une éventuelle bascule de production nécessite une
+modification explicite de la configuration GPU de `ondes_stems.py`. Le
+retour au T4 consiste à restaurer la valeur précédente et redéployer.

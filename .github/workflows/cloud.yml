@@ -1,6 +1,4 @@
-# Ondes — mise en ligne du serveur de séparation IA sur Modal, puis vérification sur la vraie carte graphique.
-# Le jeton Modal n'apparaît nulle part dans le dépôt : il est lu dans les secrets GitHub MODAL_TOKEN_ID et MODAL_TOKEN_SECRET
-# (Settings > Secrets and variables > Actions). Le résultat (journal, adresse du serveur, mesures) est déposé sur la branche « sortie-cloud ».
+# Déploiement courant sur cloud, ou essai GPU isolé si benchmark.request change.
 name: Serveur de séparation (Modal)
 on:
   push:
@@ -17,26 +15,84 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
+      - name: Choisir le déploiement ou l'essai isolé
+        id: mode
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          mode=deploy
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+            else
+              changed=$(git diff-tree --root --no-commit-id --name-only -r "$GITHUB_SHA")
+            fi
+            if printf '%s\n' "$changed" | grep -Fxq serveur/benchmark.request && [ -f serveur/benchmark.request ]; then
+              mode=benchmark
+            fi
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Déploiement et vérification
+        if: steps.mode.outputs.mode == 'deploy'
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: |
           mkdir -p sortie
           if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
-            echo "Secrets MODAL_TOKEN_ID et MODAL_TOKEN_SECRET absents : à ajouter dans GitHub (Settings > Secrets and variables > Actions)." | tee sortie/erreurs.txt
-            exit 0
+            echo "Secrets Modal absents." | tee sortie/erreurs.txt
+            exit 1
           fi
-          pip install -q "modal==1.7.1" "numpy==1.26.4" "soundfile==0.14.0" 2>&1 | tail -3
           set -o pipefail
-          if ! modal deploy serveur/ondes_stems.py 2>&1 | tee sortie/deploiement.txt; then echo "échec du déploiement" >> sortie/erreurs.txt; exit 0; fi
-          python serveur/autotest.py 2>&1 | tee sortie/autotest.txt || echo "échec de la vérification" >> sortie/erreurs.txt
+          pip install -q "modal==1.7.1" "numpy==1.26.4" "soundfile==0.14.0"
+          if ! modal deploy serveur/ondes_stems.py 2>&1 | tee sortie/deploiement.txt; then
+            echo "échec du déploiement" >> sortie/erreurs.txt
+            exit 1
+          fi
+          python serveur/autotest.py 2>&1 | tee sortie/autotest.txt || {
+            echo "échec de la vérification" >> sortie/erreurs.txt
+            exit 1
+          }
+      - name: Comparer T4 et L40S sans déployer en production
+        if: steps.mode.outputs.mode == 'benchmark'
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          set -euo pipefail
+          mkdir -p sortie
+          # Conserver le dernier rapport de production lors de la publication.
+          if git fetch -q origin sortie-cloud; then
+            for file in commit.txt date.txt deploiement.txt autotest.txt erreurs.txt; do
+              git show "FETCH_HEAD:$file" > "sortie/$file" 2>/dev/null || rm -f "sortie/$file"
+            done
+          fi
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "Secrets Modal absents." | tee sortie/benchmark-erreur.txt
+            exit 1
+          fi
+          pip install -q "modal==1.7.1" "numpy==1.26.4" "soundfile==0.14.0"
+          for gpu in T4 L40S; do
+            ONDES_BENCH_GPU="$gpu" modal run serveur/benchmark.py --output "sortie/bench-$gpu.json" 2>&1 | tee "sortie/bench-$gpu.log"
+          done
+          python serveur/compare_bench.py sortie/bench-T4.json sortie/bench-L40S.json | tee sortie/benchmark.txt
       - name: Publication du résultat
         if: always()
         run: |
-          cd sortie && touch erreurs.txt && echo "${GITHUB_SHA}" > commit.txt && date -u > date.txt
+          mkdir -p sortie
+          if [ "${{ steps.mode.outputs.mode }}" = benchmark ]; then
+            echo "${GITHUB_SHA}" > sortie/benchmark-commit.txt
+            date -u > sortie/benchmark-date.txt
+          else
+            touch sortie/erreurs.txt
+            echo "${GITHUB_SHA}" > sortie/commit.txt
+            date -u > sortie/date.txt
+          fi
+          cd sortie
           git init -q && git checkout -q -b sortie-cloud && git add -A
           git -c user.name=ondes-ci -c user.email=ondes-ci@users.noreply.github.com commit -qm "Cloud ${GITHUB_SHA::7}"
           git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" sortie-cloud
