@@ -3,59 +3,69 @@
 Lecteur AutoMix : transitions calées sur le tempo entre tes propres morceaux, analysés et mixés dans le navigateur.
 Comptes, essai de 7 jours et abonnement PayPal à 9,99 € par mois via Supabase.
 
-- Site : https://ryw62y5nmj-lgtm.github.io/ondes/
+- Site : https://ryw62y5nmj-lgtm.github.io/Ondes/
 - Mise en place et limites : voir `LISEZ-MOI.md`.
 - Fonction de notification PayPal (déployée sur Supabase) : `supabase/functions/paypal-ipn/`.
 
 
-## Synchronisation AutoMix et GrandMix
+## Comment Ondes choisit un raccord
 
-AutoMix estime le tempo dans les fenêtres de sortie et d'entrée choisies.
-Les rapports de demi-tempo et double tempo restent pris en compte. Le titre
-sortant sert de référence pendant le recouvrement. Les variations internes
-à une fenêtre restent approximées par son tempo moyen.
+Le lecteur active la sélection adaptative pour l’aperçu et le rendu. Le
+moteur compare les fins et débuts de phrases, l’activité des attaques, le
+niveau des graves et la sonie relative par mesure. Ces indices calculés sur
+le mix stéréo ne permettent pas d’identifier une voix ou un instrument avec
+certitude. Le BPM affiché reste une estimation. Le tempo de lecture suit les
+vitesses locales programmées et les incertitudes sont signalées.
 
-GrandMix peut annoncer la mélodie du titre suivant et la retirer à son entrée
-effective. La recherche teste les fenêtres alternatives avant d'abandonner
-une annonce. Le raccord préparé reste utilisé si le rendu GrandMix échoue.
-La séparation des pistes dépend du service de calcul configuré et des droits
-administrateur existants.
+| Situation | Première option du lecteur |
+| --- | --- |
+| Pulsations compatibles | Croisement progressif des aigus et médiums, transfert des basses sur une mesure |
+| Mouvement du tempo ou confiance intermédiaire | Recouvrement raccourci avec contrôle du calage sur le signal rendu |
+| Tonalités éloignées | Réduction du chevauchement mélodique, séparation facultative si les deux passages sont chargés |
+| Écart supérieur à 16 % après recherche de demi-tempo et double tempo | Sortie à l’écho sans étirement, ou fondu |
+| Grille absente ou trop fragile | Fondu de trois à quatre secondes calé sur les bornes audibles, sans inventer des mesures |
 
-Le lecteur affiche le tempo estimé en lecture et les tempos pendant le
-raccord. Un BPM reste une estimation, notamment pour les morceaux à tempo
-variable ou sans pulsation nette.
+Le moteur essaie les temps fiables, puis les mesures si la vitesse oscille
+trop, puis le tempo local. La vitesse de A est limitée à ±6 %. En cas de
+vitesse unitaire, le moteur copie directement le signal quand il dispose
+d’assez d’échantillons. La reprise de B respecte le décalage réellement
+mesuré. En cas d’échec du rendu ou de délai trop court, le lecteur tente
+l’enchaînement direct sur la fin audible si B est disponible.
 
-## Vérification
+## Interaction avec GrandMix
 
-Avec Node 22 ou plus récent, lancer `node --test tests/*.mjs`.
-Les tests couvrent les courbes de vitesse, les tempos locaux et en octave,
-le calage sur des signaux synthétiques et la continuité des gains. Une
-écoute sur des morceaux réels et sur les appareils cibles reste nécessaire
-pour juger les artefacts et la musicalité.
+Le rendu AutoMix vérifié est programmé en premier. GrandMix s’appuie sur
+ce même plan lorsque le tempo et l’introduction le permettent. L’entrée
+décalée est réservée à une intro détectée, dans la limite de huit mesures
+et 24 secondes. L’annonce porte sur la mélodie ou la batterie avec la basse
+du morceau suivant. Les autres éléments du master restent dans le signal
+original. Les cuts de fin de phrase modulent uniquement l’annonce.
 
+Le relais commence lorsque B entre, puis l’annonce décroît sur 40 % du
+recouvrement, entre une demi-mesure et 1,85 mesure. Le reste de la
+transition utilise les titres complets. Le second rendu conserve la courbe
+de tempo et le décalage du premier. Si le calage, l’accord local, le niveau,
+les délais ou le service de séparation ne conviennent pas, AutoMix reste
+programmé. Aucune annonce autonome sur un troisième titre.
 
-## Raccords adaptatifs
+Les droits administrateur et le service Modal configuré restent nécessaires
+pour la séparation. Les analyses de version 7 sont recalculées à l’import.
+Les anciennes analyses restent intactes. Aucune migration SQL.
 
-Le planificateur partage la variation de vitesse entre les deux titres.
-La variation de vitesse du sortant est limitée à ±6 % et atteint
-progressivement le tempo commun avant l'entrée de l'entrant. L'option `masterTempo` du
-planificateur conserve le sortant à sa vitesse native.
+## Vérification et limites
 
-Sur les grilles fiables, les points de vitesse suivent les temps détectés.
-Si les ancrages sont insuffisants, le moteur essaie les mesures, puis le
-tempo local. Les mesures dépendent de la détection et ne garantissent pas
-un calage exact sur tous les enregistrements.
+Lancer `node --test tests/*.mjs` avec Node 22 ou plus récent. La variable
+`ONDES_CHROME` peut indiquer le chemin du navigateur pour activer le test
+de rendu Web Audio. Sur GitHub Actions Linux, il utilise Google Chrome.
+Les signaux synthétiques et la séparation simulée vérifient la logique,
+le calage et les gains. Comparer à l’écoute le même raccord avec et sans
+GrandMix sur ordinateur et iPhone, puis contrôler la fidélité des voix,
+les attaques, le retour au tempo et la reprise après une pause.
 
-GrandMix peut essayer un passage autonome avant le préambule AutoMix si
-le raccord intégré échoue. Le clip AutoMix déjà validé reste disponible.
-La voix, les basses et la musicalité doivent encore être contrôlées à
-l'écoute sur des titres réels. La séparation cloud reste réservée aux
-comptes autorisés et dépend du service Modal.
-
-Les contrôles locaux se lancent avec `node --test tests/*.mjs`.
-Les tests de suspension simulent l'horloge audio et ne remplacent pas un
-essai sur navigateur et appareil mobile.
-
+Cette version est en JavaScript et Web Audio. Une future intégration native
+de Music Understanding demanderait un module Apple distinct et une
+validation des repères temporels sur les mêmes fichiers. Aucun composant
+Apple ni accès au catalogue Apple Music n’est requis ici.
 
 ## Préparation GrandMix
 
@@ -65,8 +75,6 @@ lecture et utilise les durées mesurées pour ajuster ses estimations.
 La chroma du prochain titre est préparée en arrière-plan après les rendus
 prioritaires. Le préchauffage est annulé lorsque la lecture change.
 
-Les coupures créatives automatiques sont désactivées pour privilégier la
-continuité. Les passages vers le son original utilisent des fondus plus longs.
 Une séparation cloud trop lente ou indisponible peut encore empêcher GrandMix ;
 le raccord AutoMix préparé reste disponible.
 
