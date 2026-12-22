@@ -58,3 +58,13 @@ test('sélectionne le meilleur rendu vérifié et ne laisse pas un repli le supp
   second.plan.verifier.passed = false;
   assert.equal(rankVerifiedTransitions([first, second])[0], first);
 });
+
+test('penalizes incomplete evidence without inventing vocal measurements', () => {
+  const incomplete = candidate({technique: 'clean-blend', total: 0.7});
+  const complete = candidate({technique: 'filter-sweep', total: 0.7});
+  complete.plan.verifier.vocalClarity = incomplete.quality.score;
+  complete.quality = scoreVerifiedTransition(complete.plan);
+  assert.ok(incomplete.quality.adjustedScore < incomplete.quality.score);
+  assert.equal(complete.quality.adjustedScore, complete.quality.score);
+  assert.equal(rankVerifiedTransitions([incomplete, complete])[0], complete);
+});
