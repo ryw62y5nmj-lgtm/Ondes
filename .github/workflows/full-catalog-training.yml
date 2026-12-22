@@ -1,0 +1,143 @@
+name: Ondes full licensed catalogue
+on:
+  workflow_dispatch:
+    inputs:
+      start_batch:
+        description: 'First batch to run (0 = start)'
+        type: number
+        default: 0
+      batch_limit:
+        description: 'Number of batches (0 = all remaining)'
+        type: number
+        default: 0
+      previous_run:
+        description: 'Optional previous full-catalog workflow run ID to combine'
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ondes-full-licensed-catalogue
+  cancel-in-progress: false
+jobs:
+  inventory:
+    # Standard Linux runners are free for public repositories. Do not start a
+    # large campaign on a private fork or after a visibility change.
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/catalog-inventory.test.py
+      - name: Restore exact earlier inventory for a resumed campaign
+        if: github.event_name == 'workflow_dispatch' && inputs.previous_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.previous_run }}
+          name: catalogue-inventory
+          path: inventory
+      - run: python scripts/catalog-inventory.py --output inventory --batch-size 100
+        if: github.event_name != 'workflow_dispatch' || inputs.previous_run == ''
+      - name: Select batches
+        id: matrix
+        env:
+          FROM: ${{ inputs.start_batch || 0 }}
+          LIMIT: ${{ inputs.batch_limit || 0 }}
+        run: |
+          python - <<'PY'
+          import json,os
+          matrix=json.load(open('inventory/matrix.json'))
+          start,limit=int(os.environ['FROM']),int(os.environ['LIMIT'])
+          if start<0 or limit<0: raise ValueError('invalid batch range')
+          matrix['batch']=matrix['batch'][start:start+limit if limit else None]
+          if not matrix['batch']: raise ValueError('empty batch range')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('matrix='+json.dumps(matrix,separators=(',',':'))+'\n')
+          print('Processing',len(matrix['batch']),'batches')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-inventory
+          path: inventory/
+          retention-days: 30
+  train:
+    needs: inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.inventory.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalogue-inventory
+          path: inventory
+      - name: Prepare licensed batch
+        env:
+          BATCH: ${{ matrix.batch }}
+        run: python scripts/prepare-catalog-batch.py --batch "inventory/batch-$BATCH.json" --output "$RUNNER_TEMP/catalog"
+      - name: Analyze and measure actual audio transitions
+        env:
+          ONDES_CHROME: google-chrome
+          ONDES_TIMEOUT_MS: '3600000'
+          ONDES_FMA_MAX_PAIRS: '100'
+        run: node scripts/train-fma.mjs "$RUNNER_TEMP/catalog" batch-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-batch-${{ matrix.batch }}
+          path: batch-results/
+          if-no-files-found: warn
+          retention-days: 30
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/catalog"
+  aggregate:
+    needs: [inventory,train]
+    if: always() && needs.inventory.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalogue-inventory
+          path: inventory
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: catalog-batch-*
+          path: batches
+      - name: Load earlier measurements if requested
+        if: github.event_name == 'workflow_dispatch' && inputs.previous_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.previous_run }}
+          pattern: catalog-batch-*
+          path: previous
+      - name: Combine evidence and fit on independent artists
+        run: |
+          mkdir -p batches previous
+          node scripts/aggregate-catalog.mjs inventory catalog-results batches previous
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-catalog-results
+          path: catalog-results/
+          retention-days: 30

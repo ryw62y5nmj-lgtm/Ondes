@@ -35,7 +35,9 @@ async()=>{
   try{
    const r=await buildBest(ctx,worker,a,b,plans,{separate:()=>{throw Error('appel imprévu')}});
    const last=r.buffer.getChannelData(0).at(-1),ref=b.buffer.getChannelData(0)[Math.round(r.resume*sr)-1];
-   results.push([x,y,r.plan.technique,r.plan.verifier.passed,r.plan.attempts,r.plan.verifier.align.afterMs,r.plan.verifier.truePeakDb,Math.abs(last-ref),r.buffer.getChannelData(0).every(Number.isFinite)]);
+   results.push([x,y,r.plan.technique,r.plan.verifier.passed,r.plan.attempts,r.plan.verifier.align.afterMs,r.plan.verifier.truePeakDb,
+     Math.abs(last-ref),r.buffer.getChannelData(0).every(Number.isFinite),r.plan.buildTotalMs,r.plan.qualityScore,
+     r.plan.attemptLog.filter(p=>p.passed).length]);
   }catch(e){results.push([x,y,String(e),e.attemptLog?.slice(-2),e.stack])}
  }
  worker.terminate();return results;
@@ -46,7 +48,7 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre rac
   const profile=await mkdtemp(join(tmpdir(),'ondes-'));
   let resolve,reject;
   const done=new Promise((ok,fail)=>{resolve=ok;reject=fail});
-  const modules=new Set(['analysis.js','engine.js','engine-worker.js','dsp.js','grandmix.js','mix-clock.js','musical-policy.js']);
+  const modules=new Set(['analysis.js','engine.js','engine-worker.js','dsp.js','grandmix.js','mix-clock.js','musical-policy.js','transition-quality.js','fma-model.js','fma-ranker.js']);
   const server=createServer(async(req,res)=>{
     const file=new URL(req.url,'http://localhost').pathname.slice(1);
     if(!file){
@@ -73,6 +75,9 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre rac
     for(const row of rows){
       assert.equal(row[3],true,JSON.stringify(row));assert.ok(row[6]<=0);
       assert.ok(row[7]<1e-5);assert.equal(row[8],true);
+      assert.ok(Number.isFinite(row[9])&&row[9]>0);
+      assert.ok(row[10]&&row[10].coverage>0);
+      assert.ok(row[11]<=2);
     }
     assert.equal(rows[0][2],'clean-blend');assert.equal(rows[2][2],'crossfade');
   }finally{

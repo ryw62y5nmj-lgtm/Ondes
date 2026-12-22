@@ -30,9 +30,9 @@ test('le fondu filtré conserve ses extrémités',()=>{
  assert.equal(g.points[0].v,0);assert.equal(g.points.at(-1).v,1);
 });
 
-test('GrandMix couvre le recouvrement entier, même avec tempo modifié',()=>{
- assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10}),110.3);
- assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10,aRate:{rA:1.05}}),110.8);
+test('GrandMix couvre le relais de la mélodie, même avec tempo modifié',()=>{
+ assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10}),103.7);
+ assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10,aRate:{rA:1.05}}),100+3.7*1.05);
  const beats=Array.from({length:801},(_,i)=>i*.5);
  const a={grid:{beatBPM:120,confidence:1,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}};
  const end=grandMixHandoffEnd({exit:{time:300},Lo:10});
@@ -49,12 +49,19 @@ import {incomingMelodyAnchor} from './grandmix.js';
 test('la mélodie entrante rejoint son point de lecture sur la grille',()=>{
  const beats=Array.from({length:801},(_,i)=>i*.5);
  const song={durationSec:400,audible:{start:0,end:400},grid:{beatBPM:120,confidence:1,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}};
- const a=incomingMelodyAnchor(song,song,{i0:80,nb:8},{exit:{time:50},entry:{time:30}});
+ const a=incomingMelodyAnchor(song,song,{w0:40,w1:56,nb:8},{exit:{time:50},entry:{time:30}});
  assert.equal(a.j,40);assert.equal(a.q,1);
- assert.equal(incomingMelodyAnchor(song,song,{i0:0,nb:8},{exit:{time:50},entry:{time:0}}),null);
+ assert.equal(incomingMelodyAnchor(song,song,{w0:0,w1:16,nb:8},{exit:{time:50},entry:{time:0}}),null);
 });
 test('la mélodie annoncée s’efface au relais',()=>{
- const m={...gm,melodyRelease:{donor:0,t:8,bar:2}};
- assert.equal(gmGains(m,8).D.reduce((s,d)=>s+d.other,0),0.5);
- assert.equal(gmGains(m,9).D[1].other,0);
+ const m={...gm,v:2,donors:[{}],stages:[{t0:0,t1:16,src:{other:0,drums:'A',bass:'A'}}],
+   melodyRelease:{donor:0,roles:['other'],t:8,bar:2,duration:2}};
+ assert.equal(gmGains(m,8).D[0].other,.72);
+ assert.equal(gmGains(m,9).D[0].other,.36);
+ assert.equal(gmGains(m,10).D[0].other,0);
+ for(let t=8;t<=10;t+=.01){
+   const g=gmGains(m,t);
+   assert.ok(Math.abs(g.A.other+g.D[0].other-1)<1e-8);
+   assert.equal(g.A.bass,1);
+ }
 });

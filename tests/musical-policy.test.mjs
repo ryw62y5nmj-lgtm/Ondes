@@ -17,9 +17,10 @@ const plans=(a,b,opts={})=>{
   const r=planTransition(a,b,autoIntensity(a,b).intensity,{adaptive:true,entryMode:'dj',grandMix:true,...opts});
   assert.equal(r.ok,true,r.reason);return r.plans;
 };
-test('mêmes tempos, passage sans balayage, une famille GrandMix possible et repli natif',()=>{
+test('mêmes tempos, mix épuré sans filtre imposé, une famille GrandMix possible et repli natif',()=>{
   const a=song('a'),b=song('b'),all=plans(a,b),p=all[0];
-  assert.equal(p.technique,'filter-sweep');assert.equal(p.lead,null);
+  assert.equal(p.technique,'clean-blend');assert.equal(p.lead,null);
+  assert.equal(p.automation.some(x=>/\.(hpfHz|lpfHz)$/.test(x.target)),false);
   assert.ok(!p.effects.some(e=>e.type==='midSwap'));assert.equal(p.policy.separate,false);
   assert.equal(p.policy.grandMix,true);assert.ok(p.entry.bar<=8);
   assert.ok(all.at(-1).fallback&&!all.at(-1).align);
@@ -70,7 +71,8 @@ test('GrandMix accepte le premier temps entrant et une variation modérée de vi
   const route={kind:'natural'},evidence={density:.7},rate=[[0,.86],[4,1.14]];
   assert.equal(enhancementPolicy(route,'filter-sweep',true,evidence,rate).grandMix,true);
   assert.equal(enhancementPolicy(route,'filter-sweep',true,evidence,[[0,.84],[4,1]]).grandMix,false);
-  assert.equal(enhancementPolicy(route,'loop',true,evidence,rate).grandMix,false);
+  assert.equal(enhancementPolicy(route,'loop',true,evidence,rate).grandMix,true);
+  assert.equal(enhancementPolicy(route,'percussion-bridge',true,evidence,rate).grandMix,true);
   assert.equal(enhancementPolicy(route,'filter-sweep',false,evidence,rate).grandMix,false);
 });
 test('priorité aux ruptures de phrase et aux passages moins chargés',()=>{
