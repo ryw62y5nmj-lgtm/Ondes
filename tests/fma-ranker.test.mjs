@@ -18,3 +18,9 @@ test('catalog model stays inactive until it improves held-out automatic quality'
   assert.equal(fmaBias(model,'echo|eloigne','blend-eq'),0);
   assert.equal(fitFmaRanker(data(false)).ready,false);
 });
+test('a large number of repeated artist pairs cannot establish independent validation',()=>{
+  const examples=data().map((p,i)=>({...p,artists:['repeat'+(i%2),'repeat'+(2+(i%2))]}));
+  const result=fitFmaRanker(examples);
+  assert.equal(result.ready,false);
+  assert.ok(result.trainArtists+result.validationArtists<=4);
+});
