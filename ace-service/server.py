@@ -62,7 +62,7 @@ class Upstream:
         if result.get("code") != 200: raise RuntimeError("ACE-Step API rejected request")
         return result["data"]
     def models(self):
-        return [m["name"] for m in self.request("/v1/models")["models"] if m["name"] in MODELS]
+        return [m["name"] for m in self.request("/v1/models")["models"] if m["name"] in MODELS and m.get("is_loaded",True)]
     def generate(self, spec, deadline):
         if spec["model"] not in self.models(): raise RuntimeError("Selected model is not loaded")
         turbo=spec["model"].endswith("-turbo")

@@ -12,7 +12,7 @@
 <link rel="icon" type="image/png" href="assets/icone-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ondes">
-<link rel="stylesheet" href="style.css?v=2612221200">
+<link rel="stylesheet" href="style.css?v=2612221300">
 </head>
 <body class="vue-client">
 <main>
@@ -87,7 +87,7 @@
 <details class="admin-only ace-controls"><summary>AutoMix génératif · ACE-Step</summary>
 <label class="switch"><input id="aceEnabled" type="checkbox"><span class="switch-track"></span>Activer la génération IA</label>
 <label>Serveur privé <input id="aceUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://…"></label>
-<label>Jeton de connexion (session uniquement) <input id="aceToken" type="password" autocomplete="off"></label>
+<label id="aceTokenRow">Jeton du serveur privé (session uniquement) <input id="aceToken" type="password" autocomplete="off"></label>
 <label>Modèle <select id="aceModel"><option value="acestep-v15-xl-turbo">XL Turbo · rapide</option><option value="acestep-v15-xl-sft">XL SFT · qualité</option><option value="acestep-v15-xl-base">XL Base · personnalisation</option><option value="acestep-v15-turbo">2B Turbo</option><option value="acestep-v15-sft">2B SFT</option><option value="acestep-v15-base">2B Base</option></select></label>
 <label>Profil musical <select id="aceGenre"><option value="electronic">Électronique</option><option value="techno">Techno</option><option value="house">House</option><option value="rap">Rap</option><option value="afro house">Afro house</option><option value="hardstyle">Hardstyle</option><option value="trance">Trance</option><option value="pop">Pop</option><option value="other">Autre</option></select></label>
 <label>Créativité <input id="aceCreativity" type="range" min="0" max="100" value="35"></label>
@@ -196,7 +196,7 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612221200"></script>
+<script type="module" src="app.js?v=2612221300"></script>
 </body>
 </html>
 

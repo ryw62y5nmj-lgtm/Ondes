@@ -375,3 +375,5 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .ace-controls input:not([type=checkbox]),.ace-controls select { width:100%; min-width:0; box-sizing:border-box; }
 .ace-controls .row { flex-wrap:wrap; gap:8px; margin:12px 0; }
 .ace-controls p { overflow-wrap:anywhere; }
+
+.ace-controls [hidden] { display:none !important; }

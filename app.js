@@ -1,11 +1,11 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {AceClient,makeAcePlan} from './ace-transition.js?v=1';
+import {AceClient,makeAcePlan,bridgeUrl} from './ace-transition.js?v=1';
 import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition} from './mix-clock.js?v=2612210600';
 import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612210300';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
-import {SITE} from './config.js?v=2612201806';
+import {SITE} from './config.js?v=2612221300';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612220900';
 import {preferRender,scoreVerifiedTransition} from './transition-quality.js?v=2612220900';
@@ -1428,15 +1428,22 @@ function stopAcePreview(){
 }
 function renderAcePreview(){const b=$('acePreview');if(b)b.disabled=!(S.mix?.res?.plan?.ace&&S.mix.res.buffer&&!S.playing)}
 function aceSettings(){return {model:$('aceModel').value,genre:$('aceGenre').value,bars:+$('aceBars').value,creativity:+$('aceCreativity').value/100,quality:$('aceQuality').value}}
-function aceClient(){return new AceClient($('aceUrl').value.trim(),$('aceToken').value.trim())}
-function aceEnabled(){return $('aceEnabled').checked&&isAdminView()&&!!ACC.access?.is_admin&&!!$('aceUrl').value.trim()&&$('aceToken').value.trim().length>=24}
+function aceOfficialUrl(){try{return !!SITE.cloudAceUrl&&bridgeUrl($('aceUrl').value.trim())===bridgeUrl(SITE.cloudAceUrl)}catch{return false}}
+async function aceClient(){
+  // Never send the Supabase session to a user-entered third-party origin.
+  const token=aceOfficialUrl()?await A?.accessToken():$('aceToken').value.trim();
+  if(!token)throw Error('Connexion administrateur requise');
+  return new AceClient($('aceUrl').value.trim(),token);
+}
+function aceEnabled(){return $('aceEnabled').checked&&isAdminView()&&!!ACC.access?.is_admin&&!!$('aceUrl').value.trim()&&(aceOfficialUrl()||$('aceToken').value.trim().length>=24)}
+function aceAuthView(){$('aceTokenRow').hidden=aceOfficialUrl();$('aceToken').disabled=aceOfficialUrl()}
 async function aceHealth(){
   const stamp=++aceHealthGeneration;
   try{
-    const health=await aceClient().health();
+    const health=await (await aceClient()).health();
     if(stamp!==aceHealthGeneration)return;
     $('aceGpu').textContent=health.gpu?.length?health.gpu.map(g=>g.usedMB+' / '+g.totalMB+' Mo · '+g.utilization+' %').join(' ; '):'GPU : mesure indisponible';
-    $('aceModels').textContent='Modèles chargés : '+(health.models?.join(', ')||'aucun');
+    $('aceModels').textContent='Modèles disponibles : '+(health.models?.join(', ')||'aucun');
     aceMessage(health.suspended?'File suspendue côté serveur':health.models?.includes($('aceModel').value)?'Serveur disponible · file '+health.queue:'Modèle sélectionné non chargé');
   }catch(e){if(stamp===aceHealthGeneration){$('aceGpu').textContent='GPU : indisponible';$('aceModels').textContent='';aceMessage('Serveur inaccessible · AutoMix DSP conservé')}}
 }
@@ -1458,7 +1465,7 @@ async function prepareAce(base,i,j,gen,signal,existingEnrich){
   const live=()=>gen===P.gen&&!controller.signal.aborted&&aceEnabled()&&S.mix?.res===current&&P.sched?.kind==='mix'&&P.sched.tStart>ctx.currentTime+3;
   const message=t=>{if(gen===P.gen&&!signal.aborted)aceMessage(t)};
   try{
-    const client=aceClient(),candidates=settings.quality==='high'?2:1;
+    const client=await aceClient(),candidates=settings.quality==='high'?2:1;
     message('Génération anticipée…');
     // Catch each task immediately: no unhandled rejection on a seek or track change.
     const jobs=Array.from({length:candidates},(_,k)=>client.generate({...plan.request,seed:aceSeed(S.tracks[i].hash||S.tracks[i].id,S.tracks[j].hash||S.tracks[j].id,k),priority:k},deadline,controller.signal,
@@ -1492,11 +1499,11 @@ async function prepareAce(base,i,j,gen,signal,existingEnrich){
 }
 function bindAce(){
   $('aceEnabled').checked=ls('aceEnabled')==='1';
-  $('aceUrl').value=ls('aceUrl')||'http://127.0.0.1:8766';
+  $('aceUrl').value=ls('aceUrl')||SITE.cloudAceUrl||'http://127.0.0.1:8766';aceAuthView();
   for(const [id, fallback] of [['aceModel','acestep-v15-xl-turbo'],['aceGenre','electronic'],['aceBars','4'],['aceCreativity','35'],['aceQuality','fast']]){$(id).value=ls(id)||fallback}
   for(const id of ['aceEnabled','aceUrl','aceModel','aceGenre','aceBars','aceCreativity','aceQuality'])$(id).addEventListener('change',()=>{
     ls(id,id==='aceEnabled'?($(id).checked?'1':'0'):$(id).value);
-    stopAcePreview();if(id==='aceEnabled'&&!$(id).checked)aceMessage('Désactivé · AutoMix DSP');rePrep('configuration ACE-Step modifiée');
+    if(id==='aceUrl')aceAuthView();stopAcePreview();if(id==='aceEnabled'&&!$(id).checked)aceMessage('Désactivé · AutoMix DSP');rePrep('configuration ACE-Step modifiée');
   });
   $('aceToken').addEventListener('change',()=>rePrep('connexion ACE-Step modifiée'));
   $('aceCheck').onclick=aceHealth;
