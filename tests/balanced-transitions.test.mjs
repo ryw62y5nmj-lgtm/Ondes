@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {planTransition,autoOf,sampleCurve,viewCurve} from '../engine.js';
-import {gmGains,incomingStage} from '../grandmix.js';
+import {gmGains,incomingStage,joinedGrandMixWindow,grandMixHandoffEnd,buildGrandMix,gmOps} from '../grandmix.js';
 import {rateIntegral} from '../mix-clock.js';
 function song(id,bpm=80){
   const beats=Array.from({length:321},(_,i)=>i*60/bpm),bar=240/bpm, duration=80*bar;
@@ -33,4 +33,28 @@ test('GrandMix rythmique : aucune mélodie ni basse étrangère, batterie relay�
  const gm={v:2,...W,...incomingStage(W,'drums',8),donors:[{}],melodyRelease:{roles:['drums'],t:8,duration:2,bar:3}};
  const g=gmGains(gm,5);assert.ok(g.D[0].drums>.5);assert.equal(g.D[0].other,0);assert.equal(g.D[0].bass,0);assert.equal(g.A.other,1);assert.equal(g.A.bass,1);
  assert.equal(gmGains(gm,10).D[0].drums,0);
+});
+
+test('GrandMix court dans le fondu même si B commence à zéro, sans décaler son entrée',async()=>{
+ const A=song('a',120),B=song('b',120),plan={exit:{time:100},clipStart:90,entry:{time:0},Lo:8,barSec:2,align:true,aRate:{rA:1},rate:{points:[[0,1],[9,1]]}};
+ const handoff=grandMixHandoffEnd(plan),limit=handoff+3;
+ const w=joinedGrandMixWindow(A,B,plan,{earliest:10,limit,handoff,maxBars:4,estimateSec:()=>1});
+ assert.ok(w.ok,w.why);assert.equal(w.overlapOnly,true);assert.equal(w.nb,2);assert.equal(w.w0,100);
+ assert.ok(w.w1>=handoff);
+ const sr=22050,n=120*sr,samples=Float32Array.from({length:n},(_,i)=>.1*Math.sin(440*2*Math.PI*i/sr)),buffer={sampleRate:sr,numberOfChannels:1,length:n,getChannelData:()=>samples};
+ const engine={async call(m){if(m.op==='gmStretch')return {L:samples.slice(0,m.n),R:samples.slice(0,m.n),i0:0,align:{ok:true,afterMs:0,clockPreserved:true}};return gmOps[m.op](m)}};
+ let calls=0;
+ const r=await buildGrandMix({A:{key:'a',analysis:A,buffer},cands:[{key:'b',analysis:B,name:'B',load:async()=>buffer}],incomingKey:'b',incomingPlan:plan,earliest:10,limit,handoff,maxBars:4,estimateSec:()=>1,engine,separate:async(L,R)=>{calls++;return {drums:{L,R}}}});
+ assert.ok(r.ok,r.why);assert.equal(calls,2);assert.ok(r.joined);assert.equal(r.gm.overlapOnly,true);assert.deepEqual(r.gm.melodyRelease.roles,['drums']);
+ assert.equal(r.gm.donors[0].startSec,0);assert.ok(r.gm.w0+r.gm.melodyRelease.t+r.gm.melodyRelease.duration<=handoff+.001);
+ assert.equal(gmGains(r.gm,r.gm.melodyRelease.t+r.gm.melodyRelease.duration).D[0].drums,0);
+ assert.equal(joinedGrandMixWindow(A,B,plan,{earliest:10,limit,handoff,maxBars:4,melodyOnly:true}).ok,false);
+});
+test('EQ basses : grave sortant adouci avant la bascule, entrant restauré avant fin',()=>{
+ const p=plan(song('a'),song('b'));const a=sampleCurve(autoOf(p,'A.gLow'),p.T,100),b=sampleCurve(autoOf(p,'B.gLow'),p.T,100);
+ assert.equal(a[0],1);assert.equal(b[0],0);
+ assert.ok(a[Math.round(p.Lo*40)]<.95&&a[Math.round(p.Lo*40)]>.7);
+ assert.equal(b[Math.round(p.Lo*40)],0);
+ assert.ok(Math.abs(a[Math.round(p.Lo*60)])<1e-6);
+ assert.equal(b.at(-1),1);assert.ok(p.effects.some(e=>e.type==='bassEQ'));
 });
