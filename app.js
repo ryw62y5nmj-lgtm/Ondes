@@ -9,7 +9,7 @@ import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612220900';
 import {preferRender,scoreVerifiedTransition} from './transition-quality.js?v=2612220900';
 import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221200';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221000';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221201';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-7',DB_NAME='onde-v9';

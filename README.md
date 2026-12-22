@@ -69,7 +69,9 @@ raccord ; lorsqu’il est intégré, son affichage suit l’annonce jusqu’au r
 Le reste de la transition utilise les titres complets. Le second rendu conserve la courbe
 de tempo et le décalage du premier. Si le calage, l’accord local, le niveau,
 les délais ou le service de séparation ne conviennent pas, AutoMix reste
-programmé. Aucune annonce autonome sur un troisième titre.
+programmé. Une boucle ou un pont percussion n’exclut plus GrandMix à lui seul :
+le calage vérifié et les limites de vitesse restent obligatoires. Aucune
+annonce autonome sur un troisième titre.
 
 GrandMix complet reste une option administrateur ; la mélodie anticipée
 nécessite un compte actif et le service Modal configuré. Les analyses de

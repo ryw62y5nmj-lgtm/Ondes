@@ -71,7 +71,8 @@ test('GrandMix accepte le premier temps entrant et une variation modérée de vi
   const route={kind:'natural'},evidence={density:.7},rate=[[0,.86],[4,1.14]];
   assert.equal(enhancementPolicy(route,'filter-sweep',true,evidence,rate).grandMix,true);
   assert.equal(enhancementPolicy(route,'filter-sweep',true,evidence,[[0,.84],[4,1]]).grandMix,false);
-  assert.equal(enhancementPolicy(route,'loop',true,evidence,rate).grandMix,false);
+  assert.equal(enhancementPolicy(route,'loop',true,evidence,rate).grandMix,true);
+  assert.equal(enhancementPolicy(route,'percussion-bridge',true,evidence,rate).grandMix,true);
   assert.equal(enhancementPolicy(route,'filter-sweep',false,evidence,rate).grandMix,false);
 });
 test('priorité aux ruptures de phrase et aux passages moins chargés',()=>{
