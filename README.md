@@ -17,13 +17,23 @@ le mix stéréo ne permettent pas d’identifier une voix ou un instrument avec
 certitude. Le BPM affiché reste une estimation. Le tempo de lecture suit les
 vitesses locales programmées et les incertitudes sont signalées.
 
-| Situation | Première option du lecteur |
+| Situation | Priorité musicale |
 | --- | --- |
-| Pulsations compatibles | Croisement progressif des aigus et médiums, transfert des basses sur une mesure |
+| Pulsations et tonalités compatibles | Mix épuré ou EQ sans balayage imposé ; le filtre reste un candidat |
 | Mouvement du tempo ou confiance intermédiaire | Recouvrement raccourci avec contrôle du calage sur le signal rendu |
 | Tonalités éloignées | Réduction du chevauchement mélodique, séparation facultative si les deux passages sont chargés |
 | Écart supérieur à 16 % après recherche de demi-tempo et double tempo | Sortie à l’écho sans étirement, ou fondu |
 | Grille absente ou trop fragile | Fondu de trois à quatre secondes calé sur les bornes audibles, sans inventer des mesures |
+
+Le moteur présélectionne des candidats selon les phrases, la densité et le
+niveau, puis compare jusqu’à deux rendus qui passent les contrôles audio.
+Le classement du rendu utilise le calage, l’harmonie, la continuité de niveau,
+les creux d’énergie et le niveau de crête. Les poids par défaut sont
+configurables dans `transition-quality.js`. La clarté vocale n’est pas encore
+mesurée par le vérificateur : son poids est donc omis et redistribué entre
+les métriques disponibles. Il ne s’agit pas d’un réseau neuronal entraîné.
+Les seuils éliminatoires existants restent prioritaires; l’apprentissage des
+avis ne peut pas les contourner.
 
 Le moteur essaie les temps fiables, puis les mesures si la vitesse oscille
 trop, puis le tempo local. La vitesse de A est limitée à ±6 %. En cas de

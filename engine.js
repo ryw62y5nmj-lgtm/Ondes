@@ -1,4 +1,5 @@
-import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220510';
+import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220531';
+import {prescreenTransitionCandidates,rankVerifiedTransitions,scoreVerifiedTransition} from './transition-quality.js?v=2612220531';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
@@ -58,7 +59,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612212334'){
+export function createEngine(url='engine-worker.js?v=2612220531'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -587,8 +588,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const choices={
       release:['echo-out','reverb-out'],
       separate:['filter-sweep','highpass-release','percussion-bridge','echo-out'],
-      guarded:['filter-blend','highpass-release','bass-down','clean-blend'],
-      natural:['filter-sweep','filter-blend','highpass-release','bass-down','blend-eq','bass-swap','clean-blend']
+      guarded:['clean-blend','bass-swap','blend-eq','filter-blend','bass-down','highpass-release'],
+      natural:['clean-blend','bass-swap','blend-eq','filter-blend','bass-down','filter-sweep','highpass-release']
     };
     ordered.list=choices[route.kind];
   }
@@ -612,12 +613,6 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const tier=t=>lb(t)>=1?-1:lb(t)<=-1?1:0;
     list.sort((x,y)=>tier(x)-tier(y)||(tier(x)!==0?lb(y)-lb(x):0)||
       (base.get(x)-1.5*lb(x))-(base.get(y)-1.5*lb(y)));
-  }
-  // Préférence automatique : garder l'ordre musical/appris dans chaque famille, mais essayer les balayages
-  // avant les mixes épurés. Ceux-ci restent disponibles si les filtres ne passent pas le vérificateur.
-  if(!forced){
-    const filtered=list.filter(t=>FILTERED_TECHNIQUES.has(t)),other=list.filter(t=>!FILTERED_TECHNIQUES.has(t));
-    list.splice(0,list.length,...filtered,...other);
   }
   const note=ordered.note;
   const fFirst=Math.max(0,iB.db.findIndex(t=>t>=b.audible.start-0.1));
@@ -719,12 +714,6 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const tm=c.tempo||globalTempo;
     const spec=SPEC[tech],sync=spec.sync,beat=c.barSec/4,hb=c.hold*c.barSec,rb=c.ramp*c.barSec;
     const {automation,effects,extra}=autoTech(tech,cfg,{...c,harm:H.known?H.score:undefined,clash:H.tier==='clash'});
-    // Même les raccords EQ de secours reçoivent un balayage doux, sans séparation.
-    if(route&&sync&&['clean-blend','bass-swap','blend-eq'].includes(tech)){
-      const Lo=c.Lo, start=Lo*0.55, end=Lo*0.55;
-      automation.push({target:'A.lpfHz',points:[Pt(0,20000,'exp'),Pt(start,20000,'exp'),Pt(Lo,900,'exp')]},{target:'B.lpfHz',points:[Pt(0,1800,'exp'),Pt(end,20000,'exp'),Pt(Lo,20000,'exp')]});
-      effects.push({type:'lowpassOut',start,end:Lo,floorHz:900},{type:'lowpassIn',start:0,end});
-    }
     const fx=fxAmounts(a,b,c,{...tm,mode:sync?tm.mode:'echo'},H);applyFx(automation,fx,cfg.floorHz,tech);
     // Voix une à la fois : pendant le recouvrement, une seule des deux pistes garde ses médiums (250 Hz – 3,5 kHz, la zone des voix) au premier plan.
     // L'entrant arrive médiums baissés de 15 dB ; sur une barre de mesure vers 55 % du mélange, ses médiums montent pendant que ceux du sortant s'effacent.
@@ -1243,35 +1232,61 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const t0=performance.now(),budget=opts.budgetMs??CONFIG.buildBudgetMs,prepCache=new Map(),badPoints=new Set(),log=[];
   const cacheSet=prepCache.set.bind(prepCache);prepCache.set=(k,v)=>{cacheSet(k,v);while(prepCache.size>2)prepCache.delete(prepCache.keys().next().value);return prepCache};
   const pointOf=p=>[p.exit.bar,p.entry.bar,p.overlapBars,p.align?1:0].join('|');
-  const order=[...plans.filter(p=>!p.fallback),...plans.filter(p=>p.fallback)];
+  const predictive=plans.some(p=>p.route&&!p.fallback);
+  const shortlist=predictive?prescreenTransitionCandidates(plans):[];
+  const shortlisted=new Set(shortlist);
+  const order=predictive
+    ?[...shortlist,...plans.filter(p=>!p.fallback&&!shortlisted.has(p)),...plans.filter(p=>p.fallback)]
+    :[...plans.filter(p=>!p.fallback),...plans.filter(p=>p.fallback)];
+  const passed=[],maxPredictedRenders=2;
+  const finish=async candidate=>{
+    const {r,p,quality}=candidate;
+    r.plan.attempts=log.filter(x=>!x.skipped).length;
+    r.plan.buildTotalMs=Math.round(performance.now()-t0);
+    r.plan.attemptLog=log;
+    if(quality)r.plan.qualityScore=quality;
+    if(p.policy&&!p.policy.separate)return r;
+    if(opts.separate&&opts.deferStems){
+      const base=r;
+      r.upgrade=async()=>{
+        check();const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
+        if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:base.plan.attempts,attemptLog:log,buildTotalMs:base.plan.buildTotalMs,
+            qualityScore:scoreVerifiedTransition(r2.plan)});
+          r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
+        base.plan.explanation=[...(base.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
+        return null};
+      return r}
+    if(opts.separate){
+      try{const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
+        if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0),
+            qualityScore:scoreVerifiedTransition(r2.plan)});
+          r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
+        r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
+      }catch(e){check();r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
+    }
+    return r;
+  };
   for(const p of order){
-    check();if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
+    check();
+    if(p.fallback&&passed.length)break;
+    if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
     if(p.align&&log.length&&performance.now()-t0>budget){log.push({technique:p.technique,skipped:'budget de calcul écoulé'});continue}
     const r=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache}),v=r.plan.verifier;check();
-    log.push({technique:p.technique,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
-    if(v.passed){r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
-      // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
-      if(p.policy&&!p.policy.separate)return r;
-      if(opts.separate&&opts.deferStems){
-        // version avec séparation calculée APRÈS coup : la transition normale est programmée tout de suite, l'application
-        // la remplace par la version séparée si celle-ci est prête à temps et passe la vérification
-        const base=r;
-        r.upgrade=async()=>{
-          check();const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
-          if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:base.plan.attempts,attemptLog:log,buildTotalMs:base.plan.buildTotalMs});
-            r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
-          base.plan.explanation=[...(base.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
-          return null};
-        return r}
-      if(opts.separate){
-        try{const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
-          if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0)});
-            r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
-          r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
-        }catch(e){check();r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
-      }
-      return r}
+    const quality=v.passed?scoreVerifiedTransition(r.plan):null;
+    log.push({technique:p.technique,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,
+      ...(quality?{qualityScore:quality.score,qualityCoverage:quality.coverage}:{}),violations:v.violations});
+    if(v.passed){
+      const candidate={r,p,plan:r.plan,quality,index:passed.length};
+      if(!predictive)return finish(candidate);
+      passed.push(candidate);
+      if(p.fallback||passed.filter(x=>!x.p.fallback).length>=maxPredictedRenders||performance.now()-t0>=budget/2)break;
+      continue;
+    }
     if(v.violations.some(x=>/^Calage|^Tempo|^Réanalyse/.test(x)))badPoints.add(pointOf(p));
+  }
+  if(passed.length){
+    const selected=rankVerifiedTransitions(passed)[0];
+    if(selected)return finish(selected);
   }
   const e=new Error('Aucune des '+log.filter(x=>!x.skipped).length+' transitions essayées n\'a passé la vérification audio.');e.attemptLog=log;throw e;
 }

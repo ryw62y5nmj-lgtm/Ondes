@@ -23,19 +23,22 @@ function swept(p){
     return hi/lo>=3&&(/hpfHz$/.test(target)?hi>=350:lo<=5000);
   });
 }
-test('AutoMix privilégie les balayages réels dans chaque intensité, même sans IA',()=>{
+test('AutoMix préserve les mixes épurés quand le tempo et les tonalités sont compatibles',()=>{
   for(const intensity of ['discret','equilibre','dj','long']){
-    const p=first(a,b,intensity);
-    assert.ok(swept(p),intensity+': '+p.technique);
+    const p=first(a,b,intensity,{adaptive:true});
+    assert.ok(['clean-blend','bass-swap','blend-eq'].includes(p.technique),intensity+': '+p.technique);
+    assert.equal(swept(p),false,intensity+': '+p.technique);
   }
-  assert.ok(swept(first(a,b,'dj',{stemsLikely:true})));
+  const withStems=first(a,b,'dj',{adaptive:true,stemsLikely:true});
+  assert.ok(['clean-blend','bass-swap','blend-eq'].includes(withStems.technique));
+  assert.equal(swept(withStems),false);
 });
-test('l’apprentissage réordonne les techniques filtrées et le choix manuel reste respecté',()=>{
-  const p=first(a,b,'equilibre',{learnBias:{'clean-blend':5,'highpass-release':3}});
+test('l’apprentissage réordonne les choix admissibles et le choix manuel reste respecté',()=>{
+  const p=first(a,b,'equilibre',{adaptive:true,learnBias:{'clean-blend':-2,'highpass-release':2}});
   assert.equal(p.technique,'highpass-release');
   assert.equal(first(a,b,'equilibre',{technique:'clean-blend'}).technique,'clean-blend');
-  const next=first(a,b,'equilibre',{recentTechniques:[p.technique,p.technique],learnBias:{'highpass-release':3}});
-  assert.notEqual(next.technique,p.technique);assert.ok(swept(next));
+  const next=first(a,b,'equilibre',{recentTechniques:['filter-sweep','filter-sweep']});
+  assert.notEqual(next.technique,'filter-sweep');
 });
 test('tempos éloignés: conserve la sortie filtrée et sans étirement même après deux échos',()=>{
   const far=song('far',89);
