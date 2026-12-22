@@ -16,4 +16,5 @@ jobs:
       - run: |
           for f in *.js; do node --input-type=module --check < "$f" || exit 1; done
           node --test tests/*.mjs
+      - run: python3 tests/ace-service.test.py
 

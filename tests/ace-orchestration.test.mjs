@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFileSync} from 'node:fs';
+const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
+const code=app.slice(app.indexOf('async function prepareAce('),app.indexOf('function bindAce('));
+function harness({fail=false,schedule=true,stale=false,accepted=true}={}){
+ const base={buffer:{getChannelData:()=>new Float32Array(20)},plan:{explanation:[]}},ac=new AbortController(),events=[];
+ const data=new ArrayBuffer(64),metrics={score:.8,peakDb:-3,maxLoudnessDelta:.3,meanMs:5};
+ const P={gen:1,sched:{kind:'mix',tStart:100}},S={tracks:[{id:1,analysis:{}},{id:2,analysis:{}}],mix:{res:base}};
+ const context={
+  P,S,ctx:{currentTime:0,sampleRate:22050,decodeAudioData:async()=>({duration:12,sampleRate:22050,numberOfChannels:1,getChannelData:()=>new Float32Array(20)}),
+    createBuffer:()=>({copyToChannel(){}})},
+  aceEnabled:()=>true,aceSettings:()=>({quality:'fast'}),makeAcePlan:()=>({seconds:8,model:'test',request:{}}),
+  aceClient:()=>({generate:async()=>{if(fail)throw Error('offline');return data}}),aceSeed:()=>1,
+  createEngine:()=>({call:async()=>({accepted,L:new Float32Array(20),R:new Float32Array(20),metrics}),terminate(){events.push('closed')}}),
+  aceMessage:msg=>events.push(msg),diagnostic(){},renderAll(){},scheduleMix:()=>{events.push('schedule');return schedule},GMS:{sched:null},
+  AbortController,setTimeout,clearTimeout,Date,
+ };
+ vm.createContext(context);vm.runInContext(code+';this.prepare=prepareAce',context);
+ const enrich=Promise.resolve().then(()=>{if(stale){P.gen++;ac.abort()}});
+ return {context,P,S,base,ac,events,enrich};
+}
+test('ACE orchestration keeps scheduled fallback when server fails, task is stale or validation rejects',async()=>{
+ for(const option of [{fail:true},{stale:true},{accepted:false},{schedule:false}]){
+  const h=harness(option);const original=h.P.sched;
+  await h.context.prepare(h.base,0,1,1,h.ac.signal,h.enrich);
+  assert.equal(h.S.mix.res,h.base);assert.equal(h.P.sched,original);
+ }
+});
+test('ACE orchestration installs only a validated candidate and retains native DSP plan timing',async()=>{
+ const h=harness();await h.context.prepare(h.base,0,1,1,h.ac.signal,h.enrich);
+ assert.notEqual(h.S.mix.res,h.base);assert.equal(h.S.mix.res.plan.ace.score,.8);
+ assert.equal(h.events.filter(x=>x==='schedule').length,1);assert.ok(h.events.includes('closed'));
+});

@@ -1,0 +1,6 @@
+__pycache__/
+.env
+*.wav
+*.flac
+*.pt
+*.safetensors
