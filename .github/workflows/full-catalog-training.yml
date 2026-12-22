@@ -1,11 +1,5 @@
 name: Ondes full licensed catalogue
 on:
-  pull_request:
-    paths:
-      - 'scripts/catalog-inventory.py'
-      - 'scripts/prepare-catalog-batch.py'
-      - 'scripts/aggregate-catalog.mjs'
-      - '.github/workflows/full-catalog-training.yml'
   workflow_dispatch:
     inputs:
       start_batch:
@@ -30,7 +24,7 @@ jobs:
   inventory:
     # Standard Linux runners are free for public repositories. Do not start a
     # large campaign on a private fork or after a visibility change.
-    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:

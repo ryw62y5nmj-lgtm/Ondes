@@ -5,6 +5,11 @@ spec=importlib.util.spec_from_file_location("catalog",Path(__file__).parent.pare
 catalog=importlib.util.module_from_spec(spec);spec.loader.exec_module(catalog)
 
 class Catalog(unittest.TestCase):
+    def test_full_catalog_campaign_is_manual_only(self):
+        workflow=(Path(__file__).parent.parent/".github/workflows/full-catalog-training.yml").read_text()
+        self.assertIn("workflow_dispatch:",workflow)
+        self.assertNotIn("pull_request:",workflow)
+
     def test_explicit_licensing(self):
         for url in ["http://creativecommons.org/licenses/by/3.0/us/","https://creativecommons.org/licenses/by/4.0","https://creativecommons.org/publicdomain/zero/1.0/"]:
             self.assertIsNotNone(catalog.license_from_url(url))
