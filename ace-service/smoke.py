@@ -2,12 +2,14 @@
 import argparse
 import json
 import os
+import secrets
 import time
 from urllib.request import Request, urlopen
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument("--model",default="acestep-v15-xl-turbo")
 p.add_argument("--timeout",type=int,default=180)
+p.add_argument("--seed",type=int,default=None,help="Explicit seed to reproduce a result; random by default to avoid cache")
 a=p.parse_args()
 if not 10<=a.timeout<=300:raise SystemExit("Timeout must be 10–300 s")
 url=os.environ.get("ONDES_ACE_URL","http://127.0.0.1:8766").rstrip("/")
@@ -22,7 +24,7 @@ health=request("/health")
 if a.model not in health["models"] or health.get("suspended"):raise SystemExit("Selected model not ready")
 started=time.monotonic()
 job=request("/jobs",{"model":a.model,"prompt":"minimal house DJ instrumental, tight four-four, clean percussion, no voices, no bass, C major",
-                     "key_scale":"C Major","bpm":120,"duration":12,"creativity":.35,"seed":90210,"priority":0,"ttl":a.timeout})
+                     "key_scale":"C Major","bpm":120,"duration":12,"creativity":.35,"seed":a.seed if a.seed is not None else secrets.randbelow(2147483648),"priority":0,"ttl":a.timeout})
 while job["state"] in {"queued","running"}:
     if time.monotonic()-started>a.timeout:raise TimeoutError("Inference deadline exceeded")
     time.sleep(2);job={**request("/jobs/"+job["id"]),"id":job["id"]}

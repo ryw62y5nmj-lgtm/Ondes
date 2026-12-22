@@ -54,3 +54,16 @@ test('measured rhythmic fixture preserves both sample-exact boundaries and durat
   assert.ok(result.metrics.maxLoudnessDelta<=1.5);assert.ok(result.metrics.peakDb<=-1);
   assert.ok(result.L.some((v,i)=>v!==L[i]));
 });
+test('profile annotation measures key but does not hallucinate tempo on a sustained tone',async()=>{
+  const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
+  const {join}=await import('node:path');
+  const {execFileSync}=await import('node:child_process');
+  const root=await mkdtemp(join(process.cwd(),'tmp-ace-annotation-'));
+  try{
+    const pcm=Buffer.alloc(sr*12*8);
+    for(let i=0;i<sr*12;i++){const v=.08*Math.sin(2*Math.PI*261.63*i/sr);pcm.writeFloatLE(v,i*8);pcm.writeFloatLE(v,i*8+4)}
+    const file=join(root,'tone.f32');await writeFile(file,pcm);
+    const meta=JSON.parse(execFileSync(process.execPath,['ace-service/annotate.mjs',file],{encoding:'utf8'}));
+    assert.equal(meta.bpm,null);assert.equal(meta.timesignature,null);
+  }finally{await rm(root,{recursive:true,force:true})}
+});
