@@ -9,8 +9,8 @@ import {SITE} from './config.js?v=2612221300';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612220900';
 import {preferRender,scoreVerifiedTransition} from './transition-quality.js?v=2612220900';
-import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221415';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221415';
+import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221800';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221800';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-7',DB_NAME='onde-v9';
@@ -829,8 +829,23 @@ async function prepareGrandMix(why,signal,worker){
           target.set((ch?res.R:res.L).subarray(0,length));
         }
         const local={...p,exit:{...p.exit,time:p.exit.time-skip},clipStart:p.clipStart==null?null:p.clipStart-skip};
-        const rendered=await buildTransition(ctx,worker,{analysis:tr.analysis,buffer:a},{analysis:trackB.analysis,buffer:trackB.buffer},local,
+        const render=()=>buildTransition(ctx,worker,{analysis:tr.analysis,buffer:a},{analysis:trackB.analysis,buffer:trackB.buffer},local,
           {requireMeasuredAlign:true,lockClock:true,check:()=>{if(cancelled()||P.sched!==sc)throw Error('Raccord remplacé')}});
+        let rendered=await render();
+        if(!rendered.plan.verifier.passed&&!cancelled()&&P.sched===sc&&t0-ctx.currentTime>4){
+          // Refaire uniquement le rendu local, sans nouvel appel cloud. Conserver
+          // le même tempo, le même point de reprise et les mêmes contrôles.
+          for(let ch=0;ch<2;ch++){
+            const data=a.getChannelData(ch),original=tr.buffer.getChannelData(Math.min(ch,tr.buffer.numberOfChannels-1));
+            const part=ch?res.R:res.L;
+            for(let k=0;k<Math.min(length,part.length);k++)data[k]=original[res.a0+k]+.6*(part[k]-original[res.a0+k]);
+          }
+          rendered=await render();
+          if(rendered.plan.verifier.passed){
+            for(let ch=0;ch<2;ch++){const part=ch?res.R:res.L;part.set(a.getChannelData(ch).subarray(0,part.length))}
+            res.gm.amount=.6;
+          }
+        }
         if(cancelled()||P.sched!==sc||S.mix?.res!==old)return;
         if(preferRender(old.plan,rendered.plan)&&t0>=ctx.currentTime+1){
           rendered.plan.qualityScore=scoreVerifiedTransition(rendered.plan);
@@ -848,7 +863,7 @@ async function prepareGrandMix(why,signal,worker){
   const tG0=grid(P.startedAt+(res.a0/bsr-P.startPos));
   if(tG0<ctx.currentTime+0.5){GMS.note='GrandMix prêt trop tard pour ce titre';renderGm(true);return}
   const audibleEnd=clip.tClip+(handoff-plan.exit.time)/(plan.aRate?.rA??1);
-  const audibleStart=res.gm.w0<plan.clipStart?tG0+res.gm.w0-(res.a0/bsr):
+  const audibleStart=res.gm.w0>=plan.exit.time?clip.tClip+(res.gm.w0-plan.exit.time)/(plan.aRate?.rA??1):res.gm.w0<plan.clipStart?tG0+res.gm.w0-(res.a0/bsr):
     clip.tStart+leadElapsedAtSource(plan.preSec,plan.aRate.rA,res.gm.w0-plan.clipStart);
   const playback=grandMixPlaybackWindow(tG0,audibleStart,transitionStart,audibleEnd,installed);
   if(!playback){GMS.note='GrandMix prêt trop près du raccord';renderGm(true);return}
@@ -1043,7 +1058,7 @@ function showNone(reason,cycle='—'){
   if(n<2){$('tempoRoute').textContent='Importe deux titres pour afficher le tempo commun';$('stemStatus').textContent='Séparation IA non disponible'}
   setCycle(cycle);
 }
-const FX_LABEL={voxOut:()=>'Sortant en instrumental : sa voix part (IA)',voxIn:()=>'Voix de l\'entrant (IA)',percBreak:()=>'Percussions seules : mélodies et basses coupées (IA)',melX:()=>'Mélodies croisées (IA)',melCut:()=>'Mélodies échangées net, sans superposition (IA)',stemCut:()=>'Coupe : batterie et basse du sortant (IA)',exitPrep:(p,e)=>'Sortie travaillée, sortant seul ('+({hpf:'passe-haut qui monte',lpf:'passe-bas qui se referme',bands:'graves et aigus adoucis'}[e&&e.fam]||'effets')+')',midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
+const FX_LABEL={voxOut:()=>'Sortant en instrumental : sa voix part (IA)',voxIn:()=>'Voix de l\'entrant (IA)',percBreak:()=>'Percussions seules : mélodies et basses coupées (IA)',melX:()=>'Mélodies croisées (IA)',melCut:()=>'Mélodies échangées net, sans superposition (IA)',stemCut:()=>'Coupe : batterie et basse du sortant (IA)',exitPrep:(p,e)=>'Sortie travaillée, sortant seul ('+({hpf:'passe-haut qui monte',lpf:'passe-bas qui se referme',bands:'graves et aigus adoucis'}[e&&e.fam]||'effets')+')',midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bassEQ:()=>'EQ graves progressif (basses alternées)',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
   eqHighOut:()=>'Aigus du sortant retirés',eqMidOut:()=>'Médiums du sortant retirés',eqHighIn:()=>'Aigus de l\'entrant ajoutés',eqMidIn:()=>'Médiums de l\'entrant ajoutés',
   highpassOut:()=>'Passe-haut du sortant qui monte',lowpassIn:()=>'Ouverture du filtre entrant (passe-bas)',loop:()=>'Boucle sur la dernière mesure',brake:()=>'Frein du sortant',teaser:()=>'Aperçu filtré de l\'entrant',cut:()=>'Bascule nette',reverb:()=>'Réverbération du sortant',crossfade:()=>'Fondu à puissance constante',
   runIn:p=>'Annonce filtrée de l\'entrant'+(p.stemsUsed&&p.vox?(p.vox.bRun==='drums'?' (sa batterie)':' (ses mélodies)'):''),stripOut:p=>'Mélodies du sortant retirées'+(p.stemsUsed?' (IA)':''),bassOut:p=>'Basse du sortant coupée'+(p.stemsUsed?' (IA)':''),
