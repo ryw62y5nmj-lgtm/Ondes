@@ -14,6 +14,10 @@ on:
         description: 'Optional previous full-catalog workflow run ID to combine'
         type: string
         default: ''
+      retry_only:
+        description: 'Run only unfinished batches from previous_run'
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -22,52 +26,124 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inventory:
-    # Standard Linux runners are free for public repositories. Do not start a
-    # large campaign on a private fork or after a visibility change.
+    # Standard Linux runners only on public repositories. Never launch from
+    # a push/PR, a private fork, or after a visibility change.
     if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
+      pilot: ${{ steps.matrix.outputs.pilot }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      has_remaining: ${{ steps.matrix.outputs.has_remaining }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python tests/catalog-inventory.test.py
+      - name: Validate requested range and resume ID
+        env:
+          FROM: ${{ inputs.start_batch }}
+          LIMIT: ${{ inputs.batch_limit }}
+          PREVIOUS: ${{ inputs.previous_run }}
+          RETRY: ${{ inputs.retry_only }}
+        run: |
+          python - <<'PY'
+          import os,re
+          for name in ('FROM','LIMIT'):
+              if not re.fullmatch(r'[0-9]+',os.environ[name]):
+                  raise ValueError('invalid batch range')
+          previous=os.environ['PREVIOUS']
+          if previous and not re.fullmatch(r'[0-9]+',previous):
+              raise ValueError('invalid previous workflow run ID')
+          if os.environ['RETRY']=='true' and not previous:
+              raise ValueError('retry_only requires previous_run')
+          PY
       - name: Restore exact earlier inventory for a resumed campaign
-        if: github.event_name == 'workflow_dispatch' && inputs.previous_run != ''
+        if: inputs.previous_run != ''
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.previous_run }}
           name: catalogue-inventory
           path: inventory
-      - run: python scripts/catalog-inventory.py --output inventory --batch-size 100
-        if: github.event_name != 'workflow_dispatch' || inputs.previous_run == ''
-      - name: Select batches
+      - name: Inventory FMA CC BY/CC0 and scoped Commons
+        if: inputs.previous_run == ''
+        run: python scripts/catalog-inventory.py --output inventory --batch-size 100
+      - name: Restore retry manifest
+        if: inputs.retry_only
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.previous_run }}
+          name: full-catalog-results
+          path: previous-summary
+      - name: Select pilot and remaining batches
         id: matrix
         env:
-          FROM: ${{ inputs.start_batch || 0 }}
-          LIMIT: ${{ inputs.batch_limit || 0 }}
+          FROM: ${{ inputs.start_batch }}
+          LIMIT: ${{ inputs.batch_limit }}
+          RETRY: ${{ inputs.retry_only }}
         run: |
           python - <<'PY'
-          import json,os
-          matrix=json.load(open('inventory/matrix.json'))
+          import json,os,re
+          matrix=json.load(open('inventory/matrix.json'))['batch']
+          if len(matrix)!=len(set(matrix)) or not all(isinstance(b,str) and re.fullmatch(r'[0-9]{3}',b) for b in matrix):
+              raise ValueError('invalid inventory batch IDs')
           start,limit=int(os.environ['FROM']),int(os.environ['LIMIT'])
-          if start<0 or limit<0: raise ValueError('invalid batch range')
-          matrix['batch']=matrix['batch'][start:start+limit if limit else None]
-          if not matrix['batch']: raise ValueError('empty batch range')
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('matrix='+json.dumps(matrix,separators=(',',':'))+'\n')
-          print('Processing',len(matrix['batch']),'batches')
+          selected=matrix[start:start+limit if limit else None]
+          if os.environ['RETRY']=='true':
+              retry=set(json.load(open('previous-summary/retry-batches.json')))
+              if not retry.issubset(matrix): raise ValueError('retry batches do not match restored inventory')
+              selected=[b for b in selected if b in retry]
+          if not selected: raise ValueError('empty batch selection; nothing to run')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write('pilot='+selected[0]+'\n')
+              f.write('matrix='+json.dumps({'batch':selected[1:]},separators=(',',':'))+'\n')
+              f.write('has_remaining='+('true' if len(selected)>1 else 'false')+'\n')
+          print('Pilot',selected[0],'; remaining after success:',len(selected)-1)
           PY
       - uses: actions/upload-artifact@v4
         with:
           name: catalogue-inventory
           path: inventory/
           retention-days: 30
-  train:
+  pilot:
     needs: inventory
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalogue-inventory
+          path: inventory
+      - name: Require actual measured and verified pilot
+        env:
+          BATCH: ${{ needs.inventory.outputs.pilot }}
+          ONDES_CHROME: google-chrome
+          ONDES_TIMEOUT_MS: '3600000'
+          ONDES_FMA_MAX_PAIRS: '100'
+        run: bash scripts/run-catalog-batch.sh "$BATCH" pilot
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-batch-${{ needs.inventory.outputs.pilot }}
+          path: batch-results/
+          if-no-files-found: warn
+          retention-days: 30
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/catalog" "$RUNNER_TEMP/catalog-validation"
+  train:
+    needs: [inventory,pilot]
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false && needs.pilot.result == 'success' && needs.inventory.outputs.has_remaining == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 100
     strategy:
@@ -86,16 +162,13 @@ jobs:
         with:
           name: catalogue-inventory
           path: inventory
-      - name: Prepare licensed batch
-        env:
-          BATCH: ${{ matrix.batch }}
-        run: python scripts/prepare-catalog-batch.py --batch "inventory/batch-$BATCH.json" --output "$RUNNER_TEMP/catalog"
       - name: Analyze and measure actual audio transitions
         env:
+          BATCH: ${{ matrix.batch }}
           ONDES_CHROME: google-chrome
           ONDES_TIMEOUT_MS: '3600000'
           ONDES_FMA_MAX_PAIRS: '100'
-        run: node scripts/train-fma.mjs "$RUNNER_TEMP/catalog" batch-results
+        run: bash scripts/run-catalog-batch.sh "$BATCH" train
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -104,10 +177,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
       - if: always()
-        run: rm -rf "$RUNNER_TEMP/catalog"
+        run: rm -rf "$RUNNER_TEMP/catalog" "$RUNNER_TEMP/catalog-validation"
   aggregate:
-    needs: [inventory,train]
-    if: always() && needs.inventory.result == 'success'
+    needs: [inventory,pilot,train]
+    if: always() && needs.inventory.result == 'success' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -124,20 +197,45 @@ jobs:
         with:
           pattern: catalog-batch-*
           path: batches
-      - name: Load earlier measurements if requested
-        if: github.event_name == 'workflow_dispatch' && inputs.previous_run != ''
+      - name: Load earlier individual measurements
+        if: inputs.previous_run != ''
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.previous_run }}
           pattern: catalog-batch-*
           path: previous
+      - name: Load cumulative evidence across earlier resumes
+        if: inputs.previous_run != ''
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.previous_run }}
+          name: full-catalog-results
+          path: previous-summary
       - name: Combine evidence and fit on independent artists
         run: |
-          mkdir -p batches previous
-          node scripts/aggregate-catalog.mjs inventory catalog-results batches previous
+          mkdir -p batches previous previous-summary/evidence
+          node scripts/aggregate-catalog.mjs inventory catalog-results previous-summary/evidence previous batches
       - uses: actions/upload-artifact@v4
         with:
           name: full-catalog-results
           path: catalog-results/
           retention-days: 30
+      - name: Require actual aggregate measurements
+        run: |
+          python -c "import json; d=json.load(open('catalog-results/report.json')); assert d['analyzed'] > 0 and d['usablePairs'] > 0, 'No usable audio evidence; no trained model'"
+      - name: Report coverage (not a deployment)
+        run: |
+          python - <<'PY'
+          import json,os
+          d=json.load(open('catalog-results/report.json'))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write('## Ondes catalogue evidence\n')
+              f.write(f"Analyzed: {d['analyzed']} / {d['planned']} — missing: {d['missing']}\n\n")
+              f.write(f"Usable pairs: {d['usablePairs']} — passing pairs: {d['passingPairs']}\n\n")
+              f.write(f"Complete coverage: {d['coverageComplete']} — retry batches: {len(d['retryBatches'])}\n\n")
+              f.write('A successful run does not mean all titles were analyzed; see the full-catalog-results artifact. No model is deployed automatically.\n')
+          PY

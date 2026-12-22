@@ -16,4 +16,14 @@ jobs:
       - run: |
           for f in *.js; do node --input-type=module --check < "$f" || exit 1; done
           node --test tests/*.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install "modal==1.7.1" "fastapi==0.116.1" "httpx==0.28.1"
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          ffprobe -version
+          python tests/ace-service.test.py
+          python tests/ace-modal.test.py
+          python tests/catalog-inventory.test.py
 

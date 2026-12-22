@@ -12,7 +12,7 @@
 <link rel="icon" type="image/png" href="assets/icone-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ondes">
-<link rel="stylesheet" href="style.css?v=2612212334">
+<link rel="stylesheet" href="style.css?v=2612221300">
 </head>
 <body class="vue-client">
 <main>
@@ -77,16 +77,30 @@
 <label for="playOrder">Ordre de lecture</label>
 <select id="playOrder"><option value="smart" selected>Aléatoire</option><option value="sequence">À la suite</option></select>
 <label class="switch repeat-setting"><input id="repeatPlaylist" type="checkbox" checked><span class="switch-track"></span>Répéter la playlist</label>
-<label class="switch repeat-setting gm-setting admin-only" title="Si le raccord le permet, annonce la mélodie ou la section rythmique du prochain titre"><input id="grandMix" type="checkbox"><span class="switch-track"></span>GrandMix</label>
+<label class="switch repeat-setting gm-setting admin-only" title="Si le raccord le permet, annonce la mélodie ou, si les tonalités ne s’accordent pas, les percussions du prochain titre"><input id="grandMix" type="checkbox"><span class="switch-track"></span>GrandMix</label>
 <span id="cycleStatus" class="muted" role="status"></span>
 </div>
 <div id="incomingMelodyControl" class="melody-preview-control" hidden>
 <label class="switch"><input id="incomingMelody" type="checkbox"><span class="switch-track"></span>Mélodie anticipée</label>
 <p id="incomingMelodyInfo" class="muted">Quand le raccord s’y prête, la mélodie instrumentale du titre suivant s’ajoute à la fin du titre en cours, calée sur le tempo. En cas d’indisponibilité, AutoMix reste inchangé.</p>
 </div>
+<details class="admin-only ace-controls"><summary>AutoMix génératif · ACE-Step</summary>
+<label class="switch"><input id="aceEnabled" type="checkbox"><span class="switch-track"></span>Activer la génération IA</label>
+<label>Serveur privé <input id="aceUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://…"></label>
+<label id="aceTokenRow">Jeton du serveur privé (session uniquement) <input id="aceToken" type="password" autocomplete="off"></label>
+<label>Modèle <select id="aceModel"><option value="acestep-v15-xl-turbo">XL Turbo · rapide</option><option value="acestep-v15-xl-sft">XL SFT · qualité</option><option value="acestep-v15-xl-base">XL Base · personnalisation</option><option value="acestep-v15-turbo">2B Turbo</option><option value="acestep-v15-sft">2B SFT</option><option value="acestep-v15-base">2B Base</option></select></label>
+<label>Profil musical <select id="aceGenre"><option value="electronic">Électronique</option><option value="techno">Techno</option><option value="house">House</option><option value="rap">Rap</option><option value="afro house">Afro house</option><option value="hardstyle">Hardstyle</option><option value="trance">Trance</option><option value="pop">Pop</option><option value="other">Autre</option></select></label>
+<label>Créativité <input id="aceCreativity" type="range" min="0" max="100" value="35"></label>
+<label>Durée maximale <select id="aceBars"><option value="2">2 mesures</option><option value="4" selected>4 mesures</option><option value="8">8 mesures</option></select></label>
+<label>Mode <select id="aceQuality"><option value="fast">Rapide · 1 candidat</option><option value="high">Qualité · 2 candidats</option></select></label>
+<div class="row"><button id="aceCheck" type="button">Vérifier le serveur</button><button id="acePreview" type="button" disabled>Préécouter le mix IA</button></div>
+<p class="muted" id="aceStatus" role="status">Désactivé · AutoMix DSP</p>
+<p class="muted" id="aceGpu">GPU : non connecté</p><p class="muted" id="aceModels"></p>
+<p class="muted">Seuls les paramètres musicaux sont envoyés. La préécoute est accessible en pause, lorsqu'un mix IA a été validé.</p>
+</details>
 <progress id="mixProgress" max="1" value="0" aria-label="Progression de la transition"></progress>
 <details class="admin-only" id="mixTools" style="margin:12px 0"><summary style="cursor:pointer;padding:10px 0">Technique, tempo et effets</summary>
-<p class="admin-only"><label>Durée maximale GrandMix <select id="gmBars"><option value="8" selected>8 mesures · équilibré</option><option value="4">4 mesures · qualité privilégiée</option></select></label></p>
+<p class="admin-only"><label>Durée maximale de l’annonce GrandMix <select id="gmBars"><option value="8" selected>8 mesures · équilibré</option><option value="4">4 mesures · qualité privilégiée</option></select></label></p>
 <div class="strategy-grid admin-only" aria-label="Caractéristiques de la transition">
 <div class="strategy-tile strategy-main"><span>Technique</span><strong id="strategyName">—</strong></div>
 <div class="strategy-tile"><span>Zone de mix</span><strong id="overlapDuration">—</strong></div>
@@ -182,7 +196,7 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612221201"></script>
+<script type="module" src="app.js?v=2612221900"></script>
 </body>
 </html>
 

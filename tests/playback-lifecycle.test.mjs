@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 function section(a,b){return app.slice(app.indexOf(a),app.indexOf(b,app.indexOf(a)))}
 function state(){
- const sandbox={AbortController,Promise,console,diagnostic(){},P:{gen:0},createEngine(){return {call(){return new Promise((resolve,reject)=>sandbox.reject=reject)},terminate(){sandbox.terminated=(sandbox.terminated||0)+1;sandbox.reject?.(Error('terminated'))}}}};
+ const sandbox={AbortController,Promise,console,diagnostic(){},stopAcePreview(){sandbox.previewStops=(sandbox.previewStops||0)+1},P:{gen:0},createEngine(){return {call(){return new Promise((resolve,reject)=>sandbox.reject=reject)},terminate(){sandbox.terminated=(sandbox.terminated||0)+1;sandbox.reject?.(Error('terminated'))}}}};
  vm.createContext(sandbox);vm.runInContext(section('let prepController=','let ctx=null')+';this.api={advanceGeneration,checkGeneration,queuePrep,preparationEngine,get signal(){return prepController.signal}}',sandbox);
  return sandbox;
 }
@@ -16,7 +16,7 @@ test('changement manuel: annule le worker et ne lance pas un calcul périmé',as
  await Promise.resolve();
  const g2=a.advanceGeneration('suivant');const skipped=a.queuePrep(g2,async()=>events.push('skipped'));
  const g3=a.advanceGeneration('suivant');const newest=a.queuePrep(g3,async()=>events.push('new'));
- await Promise.allSettled([old,skipped,newest]);assert.deepEqual(events,['old','new']);assert.ok(s.terminated>=1);
+ await Promise.allSettled([old,skipped,newest]);assert.deepEqual(events,['old','new']);assert.ok(s.terminated>=1);assert.equal(s.previewStops,3);
 });
 test('les préparations ne se chevauchent pas même si un calcul natif termine tard',async()=>{
  const s=state(),a=s.api;let release;const events=[];

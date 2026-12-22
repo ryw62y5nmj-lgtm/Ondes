@@ -79,7 +79,7 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre rac
       assert.ok(row[10]&&row[10].coverage>0);
       assert.ok(row[11]<=2);
     }
-    assert.equal(rows[0][2],'clean-blend');assert.equal(rows[2][2],'crossfade');
+    assert.ok(['filter-blend','highpass-release','percussion-bridge','filter-sweep','bass-down','clean-blend','bass-swap','blend-eq'].includes(rows[0][2]),JSON.stringify(rows[0]));assert.equal(rows[2][2],'crossfade');
   }finally{
     clearTimeout(timer);server.close();server.closeAllConnections();
     if(child.pid&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited}

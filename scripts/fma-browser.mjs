@@ -32,8 +32,14 @@ try{
   const catalog=[];
   for(const track of tracks){
     if(expired())break;
-    try{const {analysis}=await load(track);const outAnalysis=track.outAudioFile?(await load(track,'out')).analysis:analysis;catalog.push({...track,analysis,outAnalysis})}
-    catch(error){await post({error:'Analyse '+track.id+' '+String(error)})}
+    try{
+      const {analysis}=await load(track);
+      const outAnalysis=track.outAudioFile?(await load(track,'out')).analysis:analysis;
+      catalog.push({...track,analysis,outAnalysis});
+      // Persist each fully analyzed track as soon as both windows are ready.
+      // A hard timeout/browser crash must not erase completed audio work.
+      await post({progress:{analyzedId:track.id}});
+    }catch(error){await post({error:'Analyse '+track.id+' '+String(error)})}
   }
   const maxPairs=Math.min(Number(params.get('pairs'))||tracks.length*2,120);
   const {queue,summary}=selectFmaPairs(catalog,{maxPairs});

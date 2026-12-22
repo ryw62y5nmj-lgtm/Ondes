@@ -23,15 +23,15 @@ function swept(p){
     return hi/lo>=3&&(/hpfHz$/.test(target)?hi>=350:lo<=5000);
   });
 }
-test('AutoMix préserve les mixes épurés quand le tempo et les tonalités sont compatibles',()=>{
+test('AutoMix privilégie les variantes filtrées quand les tempos sont compatibles',()=>{
   for(const intensity of ['discret','equilibre','dj','long']){
     const p=first(a,b,intensity,{adaptive:true});
-    assert.ok(['clean-blend','bass-swap','blend-eq'].includes(p.technique),intensity+': '+p.technique);
-    assert.equal(swept(p),false,intensity+': '+p.technique);
+    assert.ok(['filter-blend','highpass-release','percussion-bridge'].includes(p.technique),intensity+': '+p.technique);
+    assert.equal(swept(p),true,intensity+': '+p.technique);
   }
   const withStems=first(a,b,'dj',{adaptive:true,stemsLikely:true});
-  assert.ok(['clean-blend','bass-swap','blend-eq'].includes(withStems.technique));
-  assert.equal(swept(withStems),false);
+  assert.ok(['filter-blend','highpass-release','percussion-bridge'].includes(withStems.technique));
+  assert.equal(swept(withStems),true);
 });
 test('l’apprentissage réordonne les choix admissibles et le choix manuel reste respecté',()=>{
   const p=first(a,b,'equilibre',{adaptive:true,learnBias:{'clean-blend':-2,'highpass-release':2}});

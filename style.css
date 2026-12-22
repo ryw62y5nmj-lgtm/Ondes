@@ -368,3 +368,12 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .file-import{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;border-radius:12px;min-height:42px}
 .file-import input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px}
 .file-import[aria-disabled=true]{opacity:.55;pointer-events:none}
+
+.ace-controls { margin: 14px 0; padding: 12px; border: 1px solid var(--line,#303444); border-radius: 12px; }
+.ace-controls summary { cursor:pointer; padding: 6px 0; }
+.ace-controls label:not(.switch) { display:flex; flex-direction:column; gap:5px; margin:10px 0; }
+.ace-controls input:not([type=checkbox]),.ace-controls select { width:100%; min-width:0; box-sizing:border-box; }
+.ace-controls .row { flex-wrap:wrap; gap:8px; margin:12px 0; }
+.ace-controls p { overflow-wrap:anywhere; }
+
+.ace-controls [hidden] { display:none !important; }

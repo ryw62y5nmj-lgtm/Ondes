@@ -1,0 +1,6 @@
+# Local test/runtime artifacts (not part of deployed application)
+.test-tmp/
+__pycache__/
+*.py[cod]
+tmp-ace-annotation-*/
+.ondes-ace-cache/
