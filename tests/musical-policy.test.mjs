@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {planTransition,autoIntensity} from '../engine.js';
 import {incomingSourceAt} from '../mix-clock.js';
 import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor} from '../grandmix.js';
-import {localEvidence} from '../musical-policy.js';
+import {enhancementPolicy,localEvidence} from '../musical-policy.js';
 
 function song(id,bpm=120,camelot='8A'){
   const bar=240/bpm,beats=Array.from({length:321},(_,i)=>i*bar/4),duration=bar*80;
@@ -43,7 +43,7 @@ test('octaves de tempo, écart extrême et mouvement variable',()=>{
   assert.equal(far.technique,'echo-out');assert.ok(!far.align&&!far.policy.grandMix);
   const b=song('b');b.grid.tempoStatus='variable';
   const p=plans(song('a'),b)[0];assert.equal(p.route.kind,'guarded');
-  assert.ok(p.overlapBars<=p.route.maxBars&&!p.policy.grandMix);
+  assert.ok(p.overlapBars<=p.route.maxBars&&p.policy.grandMix);
 });
 test('absence de grille ou confiance faible, fondu borné sans saut ni fausse mesure',()=>{
   const a=song('a',180),b=song('b');b.grid.confidence=.3;
@@ -58,13 +58,20 @@ test('absence de grille ou confiance faible, fondu borné sans saut ni fausse me
 });
 test('intro courte, couplet préservé et dissonance',()=>{
   const a=song('a'),b=song('b');b.sections[0].label='body';
-  assert.ok(plans(a,b).every(p=>!p.policy.grandMix&&p.entry.time===0));
+  assert.ok(plans(a,b).filter(p=>p.align).every(p=>p.policy.grandMix&&p.entry.time===0));
   b.sections[0]={startBar:0,label:'intro?',end:1};
-  assert.ok(!plans(a,b)[0].policy.grandMix);
+  assert.ok(plans(a,b)[0].policy.grandMix);
   const c=song('c',120,'2A'),p=plans(a,c)[0];
   assert.equal(p.route.kind,'separate');assert.equal(p.technique,'filter-sweep');
-  assert.ok(!p.policy.grandMix&&p.policy.separate);
+  assert.ok(p.policy.grandMix&&p.policy.separate);
   c.perBar.activity.fill(.2);assert.ok(!plans(a,c)[0].policy.separate);
+});
+test('GrandMix accepte le premier temps entrant et une variation modérée de vitesse',()=>{
+  const route={kind:'natural'},evidence={density:.7},rate=[[0,.86],[4,1.14]];
+  assert.equal(enhancementPolicy(route,'filter-sweep',true,evidence,rate).grandMix,true);
+  assert.equal(enhancementPolicy(route,'filter-sweep',true,evidence,[[0,.84],[4,1]]).grandMix,false);
+  assert.equal(enhancementPolicy(route,'loop',true,evidence,rate).grandMix,false);
+  assert.equal(enhancementPolicy(route,'filter-sweep',false,evidence,rate).grandMix,false);
 });
 test('priorité aux ruptures de phrase et aux passages moins chargés',()=>{
   const a=song('a'),b=song('b'),base=localEvidence(a,b,32,8,4,1);

@@ -30,12 +30,12 @@ export function musicalRoute(a,b,tm,H){
     return {kind:'guarded',reason:variable?'Tempo variable, calage local contrôlé':'Calage prudent sur un passage court',maxBars:16};
   return {kind:'natural',reason:'Pulsations compatibles, passage progressif des graves',maxBars:32};
 }
-export function enhancementPolicy(route,tech,align,evidence,rate,entry,first){
-  const stable=['natural','guarded','separate'].includes(route.kind)&&align&&rate.every(([,r])=>r>=.90&&r<=1.10);
-  const grandMix=stable&&entry>first&&!['loop','percussion-bridge'].includes(tech);
+export function enhancementPolicy(route,tech,align,evidence,rate){
+  const stable=['natural','guarded','separate'].includes(route.kind)&&align&&rate.every(([,r])=>r>=.85&&r<=1.15);
+  const grandMix=stable&&!['loop','percussion-bridge'].includes(tech);
   const separate=align&&route.kind==='separate'&&evidence.density!=null&&evidence.density>.55;
   const reason=grandMix?'Annonce possible sur le préambule du titre suivant':
     !stable?'Le raccord simple préserve le calage et le timbre':
-    entry<=first?'Le titre suivant démarre sans préambule disponible':'La technique garde le rythme du titre sortant';
+    'La technique garde le rythme du titre sortant';
   return {grandMix,separate,reason};
 }

@@ -35,11 +35,12 @@ l’enchaînement direct sur la fin audible si B est disponible.
 ## Interaction avec GrandMix
 
 Le rendu AutoMix vérifié est programmé en premier. GrandMix s’appuie sur
-ce même plan lorsque le tempo et l’introduction le permettent. L’entrée
-décalée est réservée à une intro détectée, dans la limite de huit mesures
-et 24 secondes. L’annonce porte sur la mélodie ou la batterie avec la basse
-du morceau suivant. Les autres éléments du master restent dans le signal
-original. Les cuts de fin de phrase modulent uniquement l’annonce.
+ce même plan lorsque le calage reste sûr. L’entrée peut se faire dès le
+premier temps audible du titre suivant, ou après une intro détectée, dans
+la limite de huit mesures et 24 secondes. L’annonce
+porte sur la mélodie ou la batterie avec la basse du morceau suivant. Les
+autres éléments du master restent dans le signal original. Les cuts de fin
+de phrase modulent uniquement l’annonce.
 
 Le réglage « Mélodie anticipée », disponible aux comptes actifs lorsque le
 service cloud est configuré, utilise ce calage pour faire entrer la piste

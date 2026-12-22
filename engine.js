@@ -1,4 +1,4 @@
-import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612210600';
+import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220510';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
@@ -729,7 +729,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     // Voix une à la fois : pendant le recouvrement, une seule des deux pistes garde ses médiums (250 Hz – 3,5 kHz, la zone des voix) au premier plan.
     // L'entrant arrive médiums baissés de 15 dB ; sur une barre de mesure vers 55 % du mélange, ses médiums montent pendant que ceux du sortant s'effacent.
     // Sinon, deux voix au même niveau se masquent et les paroles deviennent incompréhensibles (mesuré : bande des voix constante à ±1 dB pendant tout le mélange).
-    const policy=route?enhancementPolicy(route,tech,sync&&c.mode!=='echo',c.evidence,c.rm,c.f,fFirst):null;
+    const policy=route?enhancementPolicy(route,tech,sync&&c.mode!=='echo',c.evidence,c.rm):null;
     let midSwap=null;
     {const bD=extra.bDelay??(SPEC[tech]?.bDelay||0),Lo=c.Lo,bs=c.barSec;
      const k=sync?clamp(Math.round(0.55*c.N),1,Math.max(1,c.N-1)):null,Tm=sync?k*bs:0.55*Lo,r=Math.min((sync&&c.N>=4?2:1)*bs/4,Tm*0.5);
