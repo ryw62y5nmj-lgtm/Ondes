@@ -35,7 +35,7 @@ gpu_image=(modal.Image.debian_slim(python_version="3.11")
     .apt_install("git","ffmpeg","libsndfile1","build-essential","ca-certificates")
     .pip_install("uv==0.9.21")
     .run_commands(f"git clone https://github.com/ACE-Music/ACE-Step-1.5.git {ROOT}",
-                  f"cd {ROOT} && git checkout --detach {REVISION} && uv sync --locked",
+                  f"cd {ROOT} && git checkout --detach {REVISION} && uv sync --frozen",
                   f"cd {ROOT} && uv run --no-sync acestep-download --list",
                   f"if [ -e {ROOT}/checkpoints ]; then mv {ROOT}/checkpoints {ROOT}/checkpoints-template; fi && ln -s {WEIGHTS} {ROOT}/checkpoints")
     .add_local_file(str(local_bridge),remote_path="/opt/ondes/server.py"))

@@ -33,3 +33,17 @@ test('ACE orchestration installs only a validated candidate and retains native D
  assert.notEqual(h.S.mix.res,h.base);assert.equal(h.S.mix.res.plan.ace.score,.8);
  assert.equal(h.events.filter(x=>x==='schedule').length,1);assert.ok(h.events.includes('closed'));
 });
+test('Supabase session token is restricted to the configured Modal ACE-Step origin',async()=>{
+ const code=app.slice(app.indexOf('function aceOfficialUrl()'),app.indexOf('function aceEnabled()'));
+ const {AceClient,bridgeUrl}=await import('../ace-transition.js');
+ let origin='https://jk593--ondes-acestep.us-east.modal.run',calls=0;
+ const ctx=vm.createContext({SITE:{cloudAceUrl:origin},$:id=>({value:id==='aceUrl'?origin:'independent-private-token'}),
+   A:{accessToken:async()=>{calls++;return 'supabase-session'}},bridgeUrl,AceClient});
+ vm.runInContext(code+';this.client=aceClient',ctx);
+ assert.equal((await ctx.client()).token,'supabase-session');
+ origin='https://unrelated.example';
+ assert.equal((await ctx.client()).token,'independent-private-token');
+ origin='https://jk593--ondes-acestep.us-east.modal.run.attacker.example';
+ assert.equal((await ctx.client()).token,'independent-private-token');
+ assert.equal(calls,1);
+});

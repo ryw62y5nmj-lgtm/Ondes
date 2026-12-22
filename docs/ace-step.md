@@ -64,7 +64,7 @@ Sur la machine GPU, installer uv selon la documentation officielle puis :
 ```sh
 git clone https://github.com/ACE-Music/ACE-Step-1.5.git
 cd ACE-Step-1.5
-uv sync --locked
+uv sync --frozen
 git rev-parse HEAD                  # noter le commit exact de l'installation
 uv run acestep-download --model acestep-v15-xl-turbo
 export ACESTEP_CONFIG_PATH=acestep-v15-xl-turbo
@@ -174,11 +174,6 @@ alimente le ranker de transitions et non les poids d'ACE-Step.
 
 ## Tests
 
-Le workflow de smoke GPU et déploiement ne s'exécute pas sur un push. Il doit
-être lancé manuellement avec `deploy=true` après accord explicite sur le coût
-du GPU et l'hébergement Modal. Sans cette confirmation, seule la validation
-locale/CI est effectuée.
-
 ```sh
 node --test tests/*.mjs
 python tests/ace-service.test.py
@@ -194,3 +189,44 @@ encore mesurer la latence des 6 modèles, l'usage VRAM, les transitions sur
 des morceaux réels, l'écoute A/B, la tenue d'une playlist longue sur
 ordinateur et téléphone, et le comportement du serveur sur saturation.
 Aucun déploiement, serveur payant ni traitement continu n'est implicite.
+
+## Déploiement Modal (Ondes)
+
+Le service séparé `ace-service/modal_app.py` utilise le même compte Modal
+que le service de séparation existant, mais un nom d'application, des
+volumes et un registre de tâches indépendants. La révision upstream
+`2e59c9d00d62c86ddb3d3b779203a20663f001f7` est épinglée.
+La construction utilise le verrou upstream tel quel (`uv sync --frozen`) :
+le premier essai a montré que `--locked` rejetait le verrou upstream désynchronisé.
+Les poids XL Turbo sont préparés sur CPU dans un volume persistant avant tout test GPU.
+Un seul conteneur L40S, zéro conteneur minimum, extinction après 15 s
+d'inactivité, aucune boucle d'entraînement et aucun téléchargement de
+poids sur le téléphone. La première campagne n'active pas XL SFT, XL Base
+ni les variantes 2B sur Modal ; elles restent disponibles via le bridge
+privé de la section précédente.
+
+Le workflow `ACE-Step Modal GPU deployment` n'exécute un test de génération
+réelle que sur lancement manuel avec `deploy=true`, après accord explicite
+sur le coût du GPU et l'hébergement Modal. Il doit être disponible sur la
+branche par défaut pour pouvoir être lancé depuis GitHub Actions. Il utilise les secrets Modal
+existants de GitHub Actions. Il ne déploie qu'après mesure et validation
+d'un WAV de 12 secondes véritablement généré, puis vérifie la santé,
+les refus d'accès sans session et CORS. Il ne touche pas à `ondes-stems`.
+La préparation des poids, le stockage et le temps de calcul peuvent être
+facturés selon le compte Modal. Un push ou une modification de documentation
+ne déclenche plus de GPU.
+
+Dans Ondes, le serveur Modal est prérempli. Le jeton de session Supabase
+est envoyé uniquement à l'URL Modal officielle configurée dans
+`config.js`. Toute URL privée personnalisée nécessite son propre jeton,
+sans transfert de session Supabase. L'API vérifie les droits admin
+auprès de Supabase pour chaque requête protégée. Les tâches sont isolées
+par identifiant d'utilisateur, limitées à deux en attente, huit par heure
+et trente par jour et le cache audio est borné à 512 Mio et 24 h
+(suppression lors des nouvelles générations). Les jobs utilisent la file
+Modal à un seul conteneur, ordre de réception ; le backend local conserve
+la file prioritaire. L'indicateur GPU rapporte la dernière mesure réelle
+connue, ou une indisponibilité, et le modèle disponible (pas une preuve
+d'activité GPU à l'instant de l'affichage). Aucun accès client n'est ouvert
+par défaut. Le modèle FMA et la personnalisation LoRA sont indépendants ;
+aucun entraînement LoRA n'est déclenché par ce workflow.
