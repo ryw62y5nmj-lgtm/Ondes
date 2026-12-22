@@ -61,17 +61,68 @@ function releaseDuration(plan){
   // avant la fin de l'annonce, dans la limite de deux mesures.
   return Math.min(1.85*bar,Math.max(.5*bar,(plan.Lo||0)*.4));
 }
-export function grandMixHandoffEnd(plan){
-  const rate=plan.aRate?.rA??1;
-  return plan.exit.time+((plan.bDelay||0)+releaseDuration(plan))*rate;
+// Mesurer la montée programmée de B, y compris les bandes d'EQ qui
+// transmettent la batterie. Une enveloppe monotone évite les réapparitions
+// du donneur si un filtre ou une coupe fait brièvement baisser B.
+function automationAt(points,t,fallback=1){
+  if(!points?.length)return fallback;
+  if(t<=points[0].t)return points[0].v;
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i];if(t>b.t)continue;
+    let q=clamp((t-a.t)/Math.max(1e-9,b.t-a.t),0,1);
+    if(b.curve==='smooth')q=smoothstep(q);
+    else if(b.curve==='sin')q=Math.sin(q*Math.PI/2);
+    else if(b.curve==='cos')q=1-Math.cos(q*Math.PI/2);
+    else if(b.curve==='exp'&&a.v>0&&b.v>0)return a.v*Math.pow(b.v/a.v,q);
+    return a.v+(b.v-a.v)*q;
+  }
+  return points.at(-1).v;
 }
-export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,maxBars=8,shortWindows=false){
+export function drumRelay(plan){
+  const Lo=plan.Lo,delay=plan.bDelay||0;
+  if(!Array.isArray(plan.automation)||!Number.isFinite(Lo)||Lo<=delay)return null;
+  const curves=new Map(plan.automation.map(x=>[x.target,x.points]));
+  const at=(target,t)=>automationAt(curves.get(target),t);
+  const energy=t=>{
+    const fader=at('B.gain',t),bands=plan.bands?(.45*at('B.gLow',t)+.30*at('B.gMid',t)+.25*at('B.gHigh',t)):1;
+    return Number.isFinite(fader*bands)?clamp(fader*bands,0,1):0;
+  };
+  let start=null,end=null,max=0;
+  const values=[],n=Math.max(2,Math.ceil((Lo-delay)*40));
+  for(let i=0;i<=n;i++){
+    const t=delay+(Lo-delay)*i/n;max=Math.max(max,energy(t));values.push([t,max]);
+    if(start===null&&max>=.30)start=t;
+    if(end===null&&max>=.84)end=t;
+  }
+  if(start===null||end===null)return null;
+  // Au moins un temps de fondu, même si les basses basculent d'un coup.
+  end=Math.min(Lo,Math.max(end,start+Math.min(plan.beatSec||.5,(Lo-delay)*.25)));
+  // L'entrant prend progressivement la main ; une coupe ultérieure ne fait
+  // pas revenir le donneur. Les points sont exprimés en temps joué.
+  const span=Math.max(.001,end-start),points=[[start,1]];
+  for(const [t,b] of values){
+    if(t<=start||t>=end)continue;
+    const timeProgress=clamp((t-start)/span,0,1);
+    const gainProgress=clamp((b-.30)/(.84-.30),0,1);
+    const progress=clamp(.65*gainProgress+.35*timeProgress,0,1);
+    points.push([t,Math.min(points.at(-1)[1],1-smoothstep(progress))]);
+  }
+  points.push([end,0]);
+  return {start,end,points};
+}
+export function grandMixHandoffEnd(plan){
+  const rate=plan.aRate?.rA??1,relay=drumRelay(plan);
+  return plan.exit.time+(relay?.end??((plan.bDelay||0)+releaseDuration(plan)))*rate;
+}
+export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,maxBars=8,shortWindows=false,relayBars=0){
   if(!gridOk(a))return {ok:false,why:'grille des temps trop incertaine pour caler d\'autres titres'};
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
   const endMax=limitSec-GM.endGuardBars*bar-0.75;
   let timeLimited=false;
-  for(const nb of shortWindows?[...GM.bars,2]:GM.bars){
-    if(nb>(maxBars===4?4:8))continue;
+  const budget=maxBars===4?4:8,extra=Math.max(0,Math.min(12,Math.ceil(relayBars)||0));
+  const candidates=shortWindows?[...GM.bars.filter(n=>n<=budget),3,2,...Array.from({length:extra},(_,i)=>budget+i+1)]:GM.bars;
+  for(const nb of [...new Set(candidates)]){
+    if(nb>budget+extra)continue;
     if(nb*bar>GM.maxSec+0.01)continue;
     // Le temps de préparation dépend de la durée du passage. Il vaut mieux un GrandMix court,
     // correctement calé et vérifié, qu'un long passage qui ne sera jamais prêt à temps.
@@ -254,6 +305,15 @@ function originalWeight(gm,t){
     const m=gm.melodyRelease;
     // Le signal d'origine est intact avant l'annonce et après le relais.
     const fadeIn=smoothstep(t/Math.min(m.bar,Math.max(0.1,m.t/2)));
+    if(m.relay?.length){
+      const pts=m.relay;
+      let v=t<pts[0][0]?1:0;
+      for(let i=1;t>=pts[0][0]&&i<pts.length;i++){
+        const [a,x]=pts[i-1],[b,y]=pts[i];
+        if(t<=b){v=x+(y-x)*clamp((t-a)/Math.max(.0001,b-a),0,1);break}
+      }
+      return 1-fadeIn*v;
+    }
     return 1-fadeIn*(1-smoothstep((t-m.t)/(m.duration??(0.5*m.bar))));
   }
   const oa=gm.oT0,ob=oa+0.45;
@@ -493,14 +553,16 @@ export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handof
   const entry=plan.exit.time+(plan.bDelay||0)*(plan.aRate?.rA??1);
   const bar=(plan.barSec??2)*(plan.aRate?.rA??1);
   const anchor=w=>incomingMelodyAnchor(a,b,w,plan);
+  const relayBars=drumRelay(plan)?Math.ceil(Math.max(0,handoff-entry)/bar):0;
+  const preludeBudget=(maxBars===4?4:8)*bar;
   const timely=w=>Math.min(w.w0,plan.clipStart??w.w0)>=earliest+w.prepSec+GM.marginSec+1;
-  const normal=gmWindow(a,earliest,limit,estimateSec,handoff,w=>timely(w)&&w.w0<entry-.25*bar&&!!anchor(w),maxBars,true);
+  const normal=gmWindow(a,earliest,limit,estimateSec,handoff,w=>timely(w)&&w.w0>=entry-preludeBudget-.025&&w.w0<entry-.25*bar&&!!anchor(w),maxBars,true,relayBars);
   if(normal.ok)return {...normal,overlapOnly:false};
   if(melodyOnly)return normal;
   const overlap=gmWindow(a,earliest,limit,estimateSec,handoff,w=>{
     // Une mesure ou davantage avant le relais, sans empiéter sur le titre B seul.
-    return timely(w)&&w.w0>=entry-.02&&w.w0<=entry+.25*bar&&handoff-w.w0>=.7*bar&&!!anchor(w);
-  },maxBars,true);
+    return timely(w)&&w.w0>=entry-.025&&w.w0<=entry+.25*bar&&handoff-w.w0>=.7*bar&&!!anchor(w);
+  },maxBars,true,relayBars);
   return overlap.ok?{...overlap,overlapOnly:true}:normal.late?normal:overlap;
 }
 // Un seul donneur et une seule famille d'instruments, sur toute la fenêtre.
@@ -562,6 +624,18 @@ async function buildGrandMixAttempt(o){
   const gm={v:2,overlapOnly:W.overlapOnly,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
     melodyRelease:{donor:0,roles:rhythmOnly?['drums']:['other'],t:release,duration:fadeTime,bar:(o.incomingPlan.barSec??W.bar)*(o.incomingPlan.aRate?.rA??1)},
     donors:donors.map(c=>({key:c.key,idx:c.idx,name:c.name,shift:+c.shift.toFixed(2),gapPct:+(c.tf.gap*100).toFixed(1),harm:W.overlapOnly?null:c.best.sc,startSec:+c.start.t.toFixed(1),note:W.overlapOnly?'relais rythmique dans le fondu':rhythmOnly?'percussions seules (harmonie incompatible)':c.note||''}))};
+  const rhythmicRelay=()=>{
+    const r=drumRelay(o.incomingPlan);if(!r)return;
+    const factor=o.incomingPlan.aRate?.rA??1,base=o.incomingPlan.exit.time-W.w0;
+    const points=r.points.map(([t,v])=>[base+t*factor,v]);
+    if(points[0][0]<0||points.at(-1)[0]>W.T+.012)return;
+    gm.melodyRelease.relay=points;
+    gm.melodyRelease.t=points[0][0];
+    gm.melodyRelease.duration=points.at(-1)[0]-points[0][0];
+    // Éviter les hachures quand B a déjà commencé : une seule pulsation continue.
+    gm.cuts=gm.cuts.filter(c=>c.t1<entry-W.w0-W.beat*.5);
+  };
+  if(rhythmOnly)rhythmicRelay();
   // 5) clip : du début du passage − marge à la fin + traîne, échantillon pour échantillon sur le titre en cours
   const a0=Math.max(0,Math.round((W.w0-m)*sr)),clipT0=a0/sr-W.w0,n=Math.min(A.buffer.length-a0,Math.round((W.T+GM.tailSec-clipT0)*sr));
   if(n<(W.T+0.7-clipT0)*sr)return {ok:false,why:'fin du titre trop proche'};
@@ -586,7 +660,7 @@ async function buildGrandMixAttempt(o){
     // un calage mesuré. Ce choix précède tout appel au séparateur.
     if(preferGroove&&!rhythmOnly&&!o.incomingMelodyOnly&&r.align?.ok&&Math.abs(r.align.afterMs)<=GM.maxAlignMs){
       stages[0].src=incomingStage(W,false,release).stages[0].src;
-      gm.melodyRelease.roles=['drums','bass'];
+      gm.melodyRelease.roles=['drums','bass'];rhythmicRelay();
     }
     DS.push({L:r.L,R:r.R,i0:r.i0,align:r.align,roles:ROLES.filter(rr=>stages.some(s=>s.src[rr]===i))});gm.donors[i].align=r.align;gm.donors[i].clicksIn=r.clicksIn;gm.donors[i].roles=DS[i].roles;
     const activeBeats=mapP.filter(p=>p[0]>=c.useA&&p[0]<=c.useB);
