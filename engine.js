@@ -1,10 +1,12 @@
-import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220800';
-import {preferRender,prescreenTransitionCandidates,rankVerifiedTransitions,scoreVerifiedTransition} from './transition-quality.js?v=2612220800';
+import {fmaBias} from './fma-ranker.js?v=2612220900';
+import {FMA_MODEL} from './fma-model.js?v=2612220900';
+import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220900';
+import {preferRender,prescreenTransitionCandidates,rankVerifiedTransitions,scoreVerifiedTransition} from './transition-quality.js?v=2612220900';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612210600';
-import {stemGains,voiceSpace,zpf} from './dsp.js?v=2612220800';
+import {stemGains,voiceSpace,zpf} from './dsp.js?v=2612220900';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -59,7 +61,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612220800'){
+export function createEngine(url='engine-worker.js?v=2612220900'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -625,6 +627,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       (base.get(x)-1.5*lb(x))-(base.get(y)-1.5*lb(y)));
   }
   const note=ordered.note;
+  const context=pairContext(a,b),catalogCtx=context.mode+'|'+context.harm;
   const fFirst=Math.max(0,iB.db.findIndex(t=>t>=b.audible.start-0.1));
   const entryMode=opts.entryMode==='dj'?'dj':'debut';
   // « debut » : B démarre sur son premier temps fort audible (rien n'est sauté) ; « dj » : l'intro peut être sautée (jusqu'à 32 mesures)
@@ -828,7 +831,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       aRate:c.aRate?{w:+c.aRate.w.toFixed(2),rA:+c.aRate.rA.toFixed(5),preBars:c.aRate.preBars,preSrc:+c.aRate.preSrc.toFixed(4),tempo:+(tm.tA*c.aRate.rA).toFixed(2)}:null,entry:{bar:c.f,time:+iB.db[c.f].toFixed(3)},overlapBars:c.N,Lo:+c.Lo.toFixed(3),barSec:+c.barSec.toFixed(4),beatSec:+beat.toFixed(4),
       holdBars:c.hold,rampBars:sync&&c.mode!=='echo'?c.ramp:0,T:+c.T.toFixed(3),inputSpan:+c.span.toFixed(3),rate:{points:c.rm,overlap:c.rm[0][1],gridAdaptive:c.gridAdaptive},
       align:sync&&c.mode!=='echo',bDelay:0,...extra,loop:extra.loop||null,lead:lead?{P:lead.P,curves:lead.curves}:null,
-      automation,effects,fx:{out:+fx.out.v.toFixed(2),in:+fx.in.v.toFixed(2)},gains:{A:normGain(a),B:normGain(b)},scores:{total:+c.score.toFixed(3),exit:+c.sExit.toFixed(3),entry:+c.sEntry.toFixed(3),level:+c.lvl.toFixed(3),...(c.sDrop!=null?{drop:+c.sDrop.toFixed(3),dropRise:+c.dropRise.toFixed(1)}:{})},
+      automation,effects,fx:{out:+fx.out.v.toFixed(2),in:+fx.in.v.toFixed(2)},gains:{A:normGain(a),B:normGain(b)},scores:{total:+(c.score+(adaptive&&opts.catalogLearning!==false?fmaBias(FMA_MODEL,catalogCtx,tech):0)).toFixed(3),exit:+c.sExit.toFixed(3),entry:+c.sEntry.toFixed(3),level:+c.lvl.toFixed(3),...(c.sDrop!=null?{drop:+c.sDrop.toFixed(3),dropRise:+c.dropRise.toFixed(1)}:{})},
       explanation:ex,names:{a:a.id,b:b.id}};
   };
   const plans=[];

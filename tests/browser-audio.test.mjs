@@ -48,7 +48,7 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre rac
   const profile=await mkdtemp(join(tmpdir(),'ondes-'));
   let resolve,reject;
   const done=new Promise((ok,fail)=>{resolve=ok;reject=fail});
-  const modules=new Set(['analysis.js','engine.js','engine-worker.js','dsp.js','grandmix.js','mix-clock.js','musical-policy.js','transition-quality.js']);
+  const modules=new Set(['analysis.js','engine.js','engine-worker.js','dsp.js','grandmix.js','mix-clock.js','musical-policy.js','transition-quality.js','fma-model.js','fma-ranker.js']);
   const server=createServer(async(req,res)=>{
     const file=new URL(req.url,'http://localhost').pathname.slice(1);
     if(!file){
