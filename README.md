@@ -61,8 +61,12 @@ AutoMix reste inchangé. Le traitement cloud est temporaire et ne conserve pas
 les extraits audio.
 
 Le relais commence lorsque B entre, puis l’annonce décroît sur 40 % du
-recouvrement, entre une demi-mesure et 1,85 mesure. Le reste de la
-transition utilise les titres complets. Le second rendu conserve la courbe
+recouvrement, entre une demi-mesure et 1,85 mesure. Si l’harmonie est
+incompatible, GrandMix peut annoncer la batterie seule, sans remplacer la
+basse ni la mélodie. Si le raccord enrichi n’est pas retenu mais que le
+passage a été vérifié et dispose d’assez d’avance, il reste audible avant le
+raccord ; lorsqu’il est intégré, son affichage suit l’annonce jusqu’au relais.
+Le reste de la transition utilise les titres complets. Le second rendu conserve la courbe
 de tempo et le décalage du premier. Si le calage, l’accord local, le niveau,
 les délais ou le service de séparation ne conviennent pas, AutoMix reste
 programmé. Aucune annonce autonome sur un troisième titre.
