@@ -336,7 +336,13 @@ function autoTech(tech,cfg,c){
         {target:'A.gHigh',points:[Pt(0,1),Pt(Lo,0,'cos')]},{target:'B.gHigh',points:[Pt(0,0),Pt(Lo,1,'sin')]},
         {target:'A.gMid',points:[Pt(0,1),Pt(m0,1),Pt(m1,0,'cos')]},{target:'B.gMid',points:[Pt(0,0),Pt(m0,0),Pt(m1,1,'sin')]},
         {target:'A.gLow',points:[Pt(0,1),Pt(swapT-w/2,1),Pt(swapT+w/2,0,'cos')]},{target:'B.gLow',points:[Pt(0,0),Pt(swapT-w/2,0),Pt(swapT+w/2,1,'sin')]});
-      const bassX={type:'bass',start:f2(swapT-w/2),end:f2(swapT+w/2)};
+      if(c.balanced){
+        const half=Math.min(.48,Math.max(w,beat*.55))/2,eq=.80;
+        out.find(x=>x.target==='A.gLow').points=[Pt(0,1),Pt(.18*Lo,1),Pt(swapT-half,eq,'smooth'),Pt(swapT+half,0,'cos')];
+        out.find(x=>x.target==='B.gLow').points=[Pt(0,0),Pt(swapT-half,0),Pt(swapT+half,eq,'sin'),Pt(.78*Lo,1,'smooth'),Pt(Lo,1)];
+        fx.push({type:'bassEQ',start:f2(.18*Lo),end:f2(.78*Lo)});
+      }
+      const bassX={type:'bass',start:f2(swapT-(c.balanced?Math.min(.48,Math.max(w,beat*.55)):w)/2),end:f2(swapT+(c.balanced?Math.min(.48,Math.max(w,beat*.55)):w)/2)};
       if(tech==='percussion-bridge'){
         const wh=Math.min(Lo,4*beat);out.push({target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(Lo-wh,150,'exp'),Pt(Lo,1700,'exp')]});
         fx.push({type:'highpassOut',start:f2(Lo-wh),end:f2(Lo)},{type:'eqMidOut',start:f2(m0),end:f2(m1)},{type:'eqMidIn',start:f2(m0),end:f2(m1)});
@@ -703,7 +709,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const evidence=route?localEvidence(a,b,e,f,N,local.k):null;
           // Une annonce ne doit pas faire sauter un couplet. Seule une intro détectée est admissible.
           if(route&&f>fFirst&&(s0B?.label!=='intro?'||f-fFirst>8||tf-b.audible.start>24))continue;
-          const preview=route&&opts.grandMix&&route.kind==='natural'&&f>fFirst&&tf-b.audible.start>=3.9*iB.barDur/local.k ? .095:0;
+          const preview=route&&opts.grandMix&&['natural','guarded','separate'].includes(route.kind)&&f>fFirst&&tf-b.audible.start>=1.9*iB.barDur/local.k ? .105:0;
           cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,score:score+(evidence?.bonus||0)+preview,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
         }
       }
