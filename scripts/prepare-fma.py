@@ -55,6 +55,15 @@ class RangeFile(io.RawIOBase):
             self.downloaded += len(data)
             return data
 
+    def prefetch_member(self, entry):
+        # A ZIP text reader usually requests 8 KiB at a time. Fetch the
+        # compressed member once so it can be streamed locally.
+        start = entry.header_offset
+        end = min(self.size-1, start+entry.compress_size+128*1024)
+        if end-start+1 <= 128*1024*1024:
+            self.offset = start
+            self.cached = self._get(start,end)
+
     def seekable(self): return True
     def readable(self): return True
     def tell(self): return self.pos
@@ -124,7 +133,10 @@ def prepare(args):
     print("Reading metadata archive", flush=True)
     metadata_src = args.metadata or RangeFile(BASE+"fma_metadata.zip")
     with zipfile.ZipFile(metadata_src) as metadata:
-        with metadata.open("fma_metadata/tracks.csv") as data:
+        entry = metadata.getinfo("fma_metadata/tracks.csv")
+        if isinstance(metadata_src, RangeFile):
+            metadata_src.prefetch_member(entry)
+        with metadata.open(entry) as data:
             tracks = list(eligible_tracks(io.TextIOWrapper(data, encoding="utf-8-sig"), args.seed))
     print(f"Eligible artists: {len(tracks)}; reading full archive index", flush=True)
     if len(tracks)<args.count: raise RuntimeError("Not enough licensed tracks in metadata")
@@ -141,6 +153,8 @@ def prepare(args):
                 continue
             if entry.file_size > 16*1024*1024 or entry.file_size < 4096: continue
             try:
+                if isinstance(audio_src, RangeFile):
+                    audio_src.prefetch_member(entry)
                 raw = audio.read(entry)  # zipfile verifies CRC
             except (zipfile.BadZipFile, RuntimeError) as error:
                 print(f"Skipped {t['id']}: {error}")

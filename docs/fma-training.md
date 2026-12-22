@@ -17,10 +17,10 @@ extraits arbitraires de 30 secondes.
 
 ## Exécution
 
-GitHub Actions : workflow **Ondes FMA training**, lot pilote de 8 titres sur
+GitHub Actions : workflow **Ondes FMA training**, première campagne de 60 titres sur
 la PR et lancement manuel possible en sélectionnant jusqu'à 120 titres.
-Le pilote teste la collecte et le rendu sans chercher à valider un modèle
-de production.
+La campagne peut valider un modèle de présélection si les données sont
+suffisantes; elle ne remplace pas les écoutes humaines.
 
 Sur une autre machine avec Python 3, Node 22 et Chrome :
 

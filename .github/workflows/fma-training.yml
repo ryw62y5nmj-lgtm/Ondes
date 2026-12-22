@@ -19,7 +19,7 @@ jobs:
   train:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,14 +31,14 @@ jobs:
       - run: python tests/fma-prepare.test.py
       - name: Fetch licensed subset, with HTTP ranges
         env:
-          TRACKS: ${{ inputs.tracks || 8 }}
+          TRACKS: ${{ inputs.tracks || 60 }}
         run: |
           test "$TRACKS" -ge 4 && test "$TRACKS" -le 120
           python scripts/prepare-fma.py --output "$RUNNER_TEMP/fma" --count "$TRACKS"
       - name: Measure real renders and train
         env:
           ONDES_CHROME: google-chrome
-          ONDES_TIMEOUT_MS: '1200000'
+          ONDES_TIMEOUT_MS: '2700000'
         run: node scripts/train-fma.mjs "$RUNNER_TEMP/fma" fma-results
       - name: Keep measurements and model only
         if: always()
