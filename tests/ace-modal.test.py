@@ -30,6 +30,15 @@ spec=importlib.util.spec_from_file_location("modal_app",ROOT/"ace-service/modal_
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 
 SPEC={"model":m.MODEL,"prompt":"instrumental house","key_scale":"C Major","bpm":120,"duration":12,"creativity":.4,"seed":123}
+
+class Workflow(unittest.TestCase):
+    def test_gpu_smoke_and_deploy_require_manual_opt_in(self):
+        workflow=(ROOT/".github/workflows/ace-modal.yml").read_text()
+        self.assertIn("workflow_dispatch:",workflow)
+        self.assertNotIn("\n  push:",workflow)
+        self.assertIn("default: false",workflow)
+        self.assertIn("if: inputs.deploy == true",workflow)
+
 def wav():
     b=io.BytesIO()
     with wave.open(b,"wb") as w:w.setparams((2,2,22050,0,"NONE","not compressed"));w.writeframes(b"\0"*880)

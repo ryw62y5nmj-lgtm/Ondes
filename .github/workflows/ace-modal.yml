@@ -1,9 +1,12 @@
 name: ACE-Step Modal GPU deployment
 on:
-  push:
-    branches: [ace-step-hybrid]
-    paths: ['ace-service/modal-run.request']
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: 'Run one GPU smoke test and deploy the ACE-Step service'
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -11,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   smoke-and-deploy:
+    if: inputs.deploy == true
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

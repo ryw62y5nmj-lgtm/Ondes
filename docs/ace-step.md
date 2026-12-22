@@ -174,6 +174,11 @@ alimente le ranker de transitions et non les poids d'ACE-Step.
 
 ## Tests
 
+Le workflow de smoke GPU et déploiement ne s'exécute pas sur un push. Il doit
+être lancé manuellement avec `deploy=true` après accord explicite sur le coût
+du GPU et l'hébergement Modal. Sans cette confirmation, seule la validation
+locale/CI est effectuée.
+
 ```sh
 node --test tests/*.mjs
 python tests/ace-service.test.py
