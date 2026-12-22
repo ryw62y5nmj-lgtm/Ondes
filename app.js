@@ -1,7 +1,7 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {AceClient,makeAcePlan,bridgeUrl} from './ace-transition.js?v=1';
+import {AceClient,makeAcePlan,bridgeUrl} from './ace-transition.js?v=2';
 import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition} from './mix-clock.js?v=2612210600';
 import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612210300';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
@@ -10,7 +10,7 @@ import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612220900';
 import {preferRender,scoreVerifiedTransition} from './transition-quality.js?v=2612220900';
 import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221200';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221201';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221400';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-7',DB_NAME='onde-v9';
@@ -202,7 +202,6 @@ function chooseNext(){
   S.shuffleChoice={from:ct.id,to};return to;
 }
 const pairKey=(i,j)=>S.tracks[i].id+'>'+S.tracks[j].id;
-const intensitySetting=()=>'auto'; // Intensité et durée choisies par paire
 const autoMemo=new Map();
 function boundedSet(map,key,value,max=256){map.delete(key);map.set(key,value);while(map.size>max)map.delete(map.keys().next().value)}
 function autoFor(i,j){const A=S.tracks[i]?.analysis,B=S.tracks[j]?.analysis;if(!A||!B)return {intensity:'equilibre',reason:''};const k=pairKey(i,j);if(!autoMemo.has(k))boundedSet(autoMemo,k,autoIntensity(A,B));return autoMemo.get(k)}
@@ -463,6 +462,7 @@ async function cloudToggle(){const on=$('stemsCloud').checked;ls('stemsCloud',on
 function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
   document.body.classList.toggle('vue-client',!adm||asClient);$('adminPanel').hidden=!adm||asClient;$('clientPreview').hidden=!(adm&&asClient);
   $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';
+  if(!adm||asClient)abortAce();
   const melodyControl=$('incomingMelodyControl'),melodyToggle=$('incomingMelody'),melodyInfo=$('incomingMelodyInfo');
   const melodyAvailable=!!(ACC.access&&(ACC.access.is_admin?isAdminView():clientAI()));
   melodyControl.hidden=!melodyAvailable;melodyToggle.checked=ls('incomingMelody')==='1';
@@ -484,7 +484,9 @@ function renderAccount(){
 }
 async function refreshAccess(){
   if(!A)return;
+  const previousUid=ACC.user?.id;
   ACC.user=await A.currentUser().catch(()=>null);
+  if(previousUid&&previousUid!==ACC.user?.id)abortAce();
   if(!ACC.user){ACC.access=null;renderAccount();showGate(ACC.recovery?'newpw':'login');return false}
   try{ACC.access=await A.myAccess()}catch(e){ACC.access=null;renderAccount();showGate('login');gateMsg(A.frError(e),true);return false}
   renderAccount();
@@ -539,7 +541,7 @@ function bindAccount(){
   $('newPwForm').addEventListener('submit',async e=>{e.preventDefault();const v=$('newPw').value;if(v.length<8){gateMsg('8 caractères minimum.',true);return}
     try{await A.setPassword(v);$('newPw').value='';ACC.recovery=false;gateMsg('Mot de passe changé.');await refreshAccess()}catch(err){gateMsg(A.frError(err),true)}});
   $('payCheck').onclick=async()=>{busy(true);gateMsg('Vérification…');const ok=await refreshAccess();if(!ok&&ACC.user)gateMsg('Paiement pas encore reçu. La confirmation de PayPal peut prendre quelques minutes.');busy(false)};
-  const out=async()=>{stemCacheEpoch++;STEM_MEMO.clear();await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];renderAccount();showGate('login');gateMsg('Déconnecté.')};
+  const out=async()=>{abortAce();stemCacheEpoch++;STEM_MEMO.clear();await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];renderAccount();showGate('login');gateMsg('Déconnecté.')};
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
   // si un chargement ou une séparation a fait fermer la page (mémoire), l'option est coupée automatiquement au rechargement
@@ -1422,10 +1424,12 @@ async function exportClip(){
 }
 
 /* ---------- ACE-Step (option privée, sans transfert des titres) ---------- */
-let acePreviewAudio=null,acePreviewURL=null,aceHealthGeneration=0;
+let acePreviewAudio=null,acePreviewURL=null,aceHealthGeneration=0,aceConfigGeneration=0;
+const aceActiveControllers=new Set();
+function abortAce(){aceHealthGeneration++;aceConfigGeneration++;for(const c of aceActiveControllers)c.abort();stopAcePreview()}
 function aceMessage(message){$('aceStatus').textContent=message}
 function stopAcePreview(){
-  if(acePreviewAudio){acePreviewAudio.pause();acePreviewAudio=null}
+  if(acePreviewAudio){acePreviewAudio.onended=null;acePreviewAudio.onerror=null;acePreviewAudio.pause();acePreviewAudio=null}
   if(acePreviewURL){URL.revokeObjectURL(acePreviewURL);acePreviewURL=null}
   if($('acePreview'))$('acePreview').textContent='Préécouter le mix IA';
 }
@@ -1434,9 +1438,11 @@ function aceSettings(){return {model:$('aceModel').value,genre:$('aceGenre').val
 function aceOfficialUrl(){try{return !!SITE.cloudAceUrl&&bridgeUrl($('aceUrl').value.trim())===bridgeUrl(SITE.cloudAceUrl)}catch{return false}}
 async function aceClient(){
   // Never send the Supabase session to a user-entered third-party origin.
-  const token=aceOfficialUrl()?await A?.accessToken():$('aceToken').value.trim();
+  const url=bridgeUrl($('aceUrl').value.trim());
+  const official=!!SITE.cloudAceUrl&&url===bridgeUrl(SITE.cloudAceUrl);
+  const token=official?await A?.accessToken():$('aceToken').value.trim();
   if(!token)throw Error('Connexion administrateur requise');
-  return new AceClient($('aceUrl').value.trim(),token);
+  return new AceClient(url,token);
 }
 function aceEnabled(){return $('aceEnabled').checked&&isAdminView()&&!!ACC.access?.is_admin&&!!$('aceUrl').value.trim()&&(aceOfficialUrl()||$('aceToken').value.trim().length>=24)}
 function aceAuthView(){$('aceTokenRow').hidden=aceOfficialUrl();$('aceToken').disabled=aceOfficialUrl()}
@@ -1445,9 +1451,9 @@ async function aceHealth(){
   try{
     const health=await (await aceClient()).health();
     if(stamp!==aceHealthGeneration)return;
-    $('aceGpu').textContent=health.gpu?.length?health.gpu.map(g=>g.usedMB+' / '+g.totalMB+' Mo · '+g.utilization+' %').join(' ; '):'GPU : mesure indisponible';
-    $('aceModels').textContent='Modèles disponibles : '+(health.models?.join(', ')||'aucun');
-    aceMessage(health.suspended?'File suspendue côté serveur':health.models?.includes($('aceModel').value)?'Serveur disponible · file '+health.queue:'Modèle sélectionné non chargé');
+    $('aceGpu').textContent=health.gpu?.length?health.gpu.map(g=>g.usedMB+' / '+g.totalMB+' Mo · '+g.utilization+' %').join(' ; ')+(health.modelsAreConfigured?' · dernière mesure':''):'GPU : mesure indisponible';
+    $('aceModels').textContent=(health.modelsAreConfigured?'Modèles configurés : ':'Modèles chargés : ')+(health.models?.join(', ')||'aucun');
+    aceMessage(health.suspended?'File suspendue côté serveur':health.models?.includes($('aceModel').value)?(health.modelsAreConfigured?'GPU à la demande · modèle configuré · file ':'Serveur disponible · file ')+health.queue:'Modèle sélectionné non disponible');
   }catch(e){if(stamp===aceHealthGeneration){$('aceGpu').textContent='GPU : indisponible';$('aceModels').textContent='';aceMessage('Serveur inaccessible · AutoMix DSP conservé')}}
 }
 function aceSeed(a,b,nonce){
@@ -1456,30 +1462,34 @@ function aceSeed(a,b,nonce){
 }
 async function prepareAce(base,i,j,gen,signal,existingEnrich){
   if(!aceEnabled())return;
-  const settings=aceSettings(),plan=makeAcePlan(S.tracks[i]?.analysis,S.tracks[j]?.analysis,base.plan,settings);
+  const epoch=aceConfigGeneration,settings=aceSettings(),plan=makeAcePlan(S.tracks[i]?.analysis,S.tracks[j]?.analysis,base.plan,settings);
   if(!plan){aceMessage('Raccord non admissible à la génération · DSP conservé');return}
   const timeLeft=(P.sched?.tStart??0)-ctx.currentTime;
   if(timeLeft<16){aceMessage('Délai trop court · DSP conservé');return}
   const deadline=Date.now()+Math.min(300000,(timeLeft-8)*1000),controller=new AbortController();
+  aceActiveControllers.add(controller);
   const cancel=()=>controller.abort();signal.addEventListener('abort',cancel,{once:true});
   if(signal.aborted)cancel();
   const timer=setTimeout(cancel,Math.max(0,deadline-Date.now()));
   let worker=null,current=base,bestScore=-Infinity;
-  const live=()=>gen===P.gen&&!controller.signal.aborted&&aceEnabled()&&S.mix?.res===current&&P.sched?.kind==='mix'&&P.sched.tStart>ctx.currentTime+3;
-  const message=t=>{if(gen===P.gen&&!signal.aborted)aceMessage(t)};
+  const live=()=>epoch===aceConfigGeneration&&gen===P.gen&&!controller.signal.aborted&&aceEnabled()&&S.mix?.res===current&&P.sched?.kind==='mix'&&P.sched.tStart>ctx.currentTime+3;
+  const message=t=>{if(epoch===aceConfigGeneration&&gen===P.gen&&!signal.aborted)aceMessage(t)};
   try{
     const client=await aceClient(),candidates=settings.quality==='high'?2:1;
     message('Génération anticipée…');
     // Catch each task immediately: no unhandled rejection on a seek or track change.
     const jobs=Array.from({length:candidates},(_,k)=>client.generate({...plan.request,seed:aceSeed(S.tracks[i].hash||S.tracks[i].id,S.tracks[j].hash||S.tracks[j].id,k),priority:k},deadline,controller.signal,
       state=>message('ACE-Step · '+({queued:'en attente GPU',running:'génération',ready:'audio reçu'}[state]||state))).catch(()=>null));
+    const pending=new Map(jobs.map((job,k)=>[k,job.then(data=>({k,data}))]));
     await existingEnrich;
-    for(const job of jobs){
-      const data=await job;if(!data||!live())continue;
+    while(pending.size){
+      const {k,data}=await Promise.race(pending.values());pending.delete(k);
+      if(!data||!live())continue;
       message('Analyse et calage du candidat…');
+      try{
       const decoded=await ctx.decodeAudioData(data);
       if(!live()||decoded.duration>45||decoded.duration<plan.seconds||decoded.sampleRate!==ctx.sampleRate)continue;
-      worker ||=createEngine('ace-worker.js?v=1');
+      worker ||=createEngine('ace-worker.js?v=2');
       const abortWorker=()=>worker?.terminate();controller.signal.addEventListener('abort',abortWorker,{once:true});
       const L=base.buffer.getChannelData(0).slice(),R=base.buffer.getChannelData(1).slice();
       const generatedL=decoded.getChannelData(0).slice(),generatedR=decoded.getChannelData(Math.min(1,decoded.numberOfChannels-1)).slice();
@@ -1495,27 +1505,33 @@ async function prepareAce(base,i,j,gen,signal,existingEnrich){
       if(scheduleMix()){current=updated;bestScore=r.metrics.score;message('Transition hybride validée et programmée');diagnostic('ace-accepted',{model:plan.model,score:r.metrics.score});renderAll()}
       else{S.mix.res=current;break}
       if(P.sched.tStart-ctx.currentTime<15)break;
+      }catch(e){
+        worker?.terminate();worker=null;
+        if(!live())return;
+        diagnostic('ace-candidate-rejected',{message:String(e.message||e).slice(0,120)});
+      }
     }
     message(current!==base?'Transition hybride validée et programmée':'Aucun candidat IA validé à temps · DSP conservé');
   }catch(e){message(current!==base?'Transition hybride validée et programmée':'ACE-Step indisponible · DSP conservé');diagnostic('ace-fallback',{message:String(e.message||e).slice(0,120)})}
-  finally{clearTimeout(timer);controller.abort();signal.removeEventListener('abort',cancel);worker?.terminate()}
+  finally{clearTimeout(timer);controller.abort();aceActiveControllers.delete(controller);signal.removeEventListener('abort',cancel);worker?.terminate()}
 }
 function bindAce(){
   $('aceEnabled').checked=ls('aceEnabled')==='1';
   $('aceUrl').value=ls('aceUrl')||SITE.cloudAceUrl||'http://127.0.0.1:8766';aceAuthView();
   for(const [id, fallback] of [['aceModel','acestep-v15-xl-turbo'],['aceGenre','electronic'],['aceBars','4'],['aceCreativity','35'],['aceQuality','fast']]){$(id).value=ls(id)||fallback}
   for(const id of ['aceEnabled','aceUrl','aceModel','aceGenre','aceBars','aceCreativity','aceQuality'])$(id).addEventListener('change',()=>{
-    ls(id,id==='aceEnabled'?($(id).checked?'1':'0'):$(id).value);
-    if(id==='aceUrl')aceAuthView();stopAcePreview();if(id==='aceEnabled'&&!$(id).checked)aceMessage('Désactivé · AutoMix DSP');rePrep('configuration ACE-Step modifiée');
+    abortAce();ls(id,id==='aceEnabled'?($(id).checked?'1':'0'):$(id).value);
+    if(['aceUrl','aceModel'].includes(id)){$('aceGpu').textContent='GPU : à vérifier';$('aceModels').textContent='';aceMessage('Configuration modifiée · vérifier le serveur')}
+    if(id==='aceUrl')aceAuthView();if(id==='aceEnabled'&&!$(id).checked)aceMessage('Désactivé · AutoMix DSP');rePrep('configuration ACE-Step modifiée');
   });
-  $('aceToken').addEventListener('change',()=>rePrep('connexion ACE-Step modifiée'));
+  $('aceToken').addEventListener('change',()=>{abortAce();$('aceGpu').textContent='GPU : à vérifier';$('aceModels').textContent='';rePrep('connexion ACE-Step modifiée')});
   $('aceCheck').onclick=aceHealth;
   $('acePreview').onclick=async()=>{
     if(acePreviewAudio){stopAcePreview();return}
     if(S.playing||!S.mix?.res?.plan?.ace)return;
     try{acePreviewURL=URL.createObjectURL(new Blob([wav(S.mix.res.buffer)],{type:'audio/wav'}));
       const audio=acePreviewAudio=new Audio(acePreviewURL);audio.onended=stopAcePreview;audio.onerror=stopAcePreview;
-      await audio.play();$('acePreview').textContent='Arrêter la préécoute';
+      await audio.play();if(acePreviewAudio===audio)$('acePreview').textContent='Arrêter la préécoute';
     }catch{stopAcePreview();aceMessage('Préécoute indisponible')}
   };
 }

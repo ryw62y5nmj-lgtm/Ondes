@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 BASE=Path(__file__).parent.parent
@@ -42,6 +43,32 @@ class Tests(unittest.TestCase):
             self.assertTrue((Path(td)/(key+".wav")).is_file())
             with self.assertRaises(ValueError):b.submit({**SPEC,"model":"untrusted"})
             with self.assertRaises(ValueError):b.submit({**SPEC,"bpm":float("nan")})
+    def test_cancelled_and_resubmitted_attempts_are_isolated(self):
+        class Blocking(Upstream):
+            def __init__(self):
+                super().__init__();self.started=threading.Event();self.release=threading.Event();self.seeds=[]
+            def generate(self,spec,deadline):
+                self.seeds.append(spec["seed"])
+                if spec["seed"]==123:
+                    self.started.set()
+                    if not self.release.wait(3):raise RuntimeError("test timed out")
+                return super().generate(spec,deadline)
+        with tempfile.TemporaryDirectory(dir=BASE) as td:
+            u=Blocking();b=server.Bridge(u,td)
+            running=b.submit(SPEC);self.assertTrue(u.started.wait(2))
+            queued=b.submit({**SPEC,"seed":456})
+            self.assertEqual(b.cancel(queued)["state"],"cancelled")
+            self.assertEqual(b.submit({**SPEC,"seed":456}),queued)
+            self.assertEqual(b.cancel(running)["state"],"cancelled")
+            u.release.set();b.pending.join()
+            self.assertEqual(u.seeds,[123,456])
+            self.assertEqual(b.state(running)["state"],"cancelled")
+            self.assertFalse((Path(td)/(running+".wav")).exists())
+            self.assertEqual(b.state(queued)["state"],"ready")
+    def test_known_terminal_deadline_does_not_suspend_queue(self):
+        u=Upstream()
+        with self.assertRaises(server.GenerationExpired):u.generate(SPEC,time.monotonic()-1)
+
     def test_authorized_dataset_only(self):
         self.assertTrue(profiles.allowed({"artist":"A","title":"T","licenseUrl":"https://creativecommons.org/licenses/by/4.0/"}))
         self.assertFalse(profiles.allowed({"artist":"A","title":"T","licenseUrl":"https://creativecommons.org/licenses/by-nc/4.0/"}))

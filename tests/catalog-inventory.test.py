@@ -15,15 +15,25 @@ class Catalog(unittest.TestCase):
 
     def test_workflow_requires_audio_evidence(self):
         workflow=(Path(__file__).parent.parent/".github/workflows/full-catalog-training.yml").read_text()
-        self.assertIn("apt-get install -y -qq ffmpeg",workflow)
-        self.assertIn("No audio prepared",workflow)
-        self.assertIn("No actual transition measurements",workflow)
+        runner=(Path(__file__).parent.parent/"scripts/run-catalog-batch.sh").read_text()
+        self.assertIn("apt-get install -y -qq ffmpeg",runner)
+        self.assertIn("No audio prepared",runner)
+        self.assertIn("No actual transition measurements",runner)
+        self.assertIn("Pilot: no rendered transition passed audio verification",runner)
+        self.assertIn("trap finish EXIT",runner)
         self.assertIn("No usable audio evidence",workflow)
 
     def test_full_catalog_campaign_is_manual_only(self):
         workflow=(Path(__file__).parent.parent/".github/workflows/full-catalog-training.yml").read_text()
         self.assertIn("workflow_dispatch:",workflow)
         self.assertNotIn("pull_request:",workflow)
+        self.assertNotIn("push:",workflow)
+        self.assertIn("github.event.repository.private == false",workflow)
+        self.assertIn("needs: [inventory,pilot]",workflow)
+        self.assertIn("needs.pilot.result == 'success'",workflow)
+        self.assertIn("has_remaining",workflow)
+        self.assertIn("previous-summary/evidence",workflow)
+        self.assertIn("retry-batches.json",workflow)
 
     def test_explicit_licensing(self):
         for url in ["http://creativecommons.org/licenses/by/3.0/us/","https://creativecommons.org/licenses/by/4.0","https://creativecommons.org/publicdomain/zero/1.0/"]:

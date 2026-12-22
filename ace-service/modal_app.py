@@ -1,12 +1,17 @@
 """Private, separately deployed ACE-Step inference on Ondes' existing Modal account."""
+import asyncio
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
+import secrets
+import signal
 import subprocess
 import sys
 import time
+import threading
 
 import modal
 
@@ -26,10 +31,12 @@ MAX_PENDING=2
 MAX_BYTES=24*1024*1024
 CACHE_BYTES=512*1024*1024
 JOB_TTL=3600
+GPU_METRICS_TTL=60
+CANCEL_TIMEOUT=5
 app=modal.App(APP_NAME)
 weights=modal.Volume.from_name("ondes-acestep-weights",create_if_missing=True)
 generated=modal.Volume.from_name("ondes-acestep-generated",create_if_missing=True)
-state=modal.Dict.from_name("ondes-acestep-jobs-v1",create_if_missing=True)
+state=modal.Dict.from_name("ondes-acestep-jobs-v2",create_if_missing=True)
 local_bridge=Path(__file__).with_name("server.py")
 gpu_image=(modal.Image.debian_slim(python_version="3.11")
     .apt_install("git","ffmpeg","libsndfile1","build-essential","ca-certificates")
@@ -68,6 +75,9 @@ def prepare_weights():
 
 def cache_prune(root):
     now=time.time()
+    # A terminated container may have left an uncommitted partial file.
+    for p in root.glob("*.part"):
+        if re.fullmatch(r"[a-f0-9]{64}",p.stem):p.unlink(missing_ok=True)
     files=sorted(root.glob("*.wav"),key=lambda p:p.stat().st_mtime)
     for p in list(files):
         if now-p.stat().st_mtime>86400:p.unlink(missing_ok=True);files.remove(p)
@@ -81,7 +91,10 @@ def cache_prune(root):
 class Generator:
     @modal.enter()
     def load(self):
-        import secrets
+        self._process_lock=threading.Lock();self.process=None
+        self._launch(180)
+
+    def _launch(self,budget):
         self.cold=True;started=time.monotonic()
         weights.reload()
         if not (Path(WEIGHTS)/MODEL).is_dir():raise RuntimeError("Weights not prepared")
@@ -92,32 +105,50 @@ class Generator:
              "ACESTEP_API_PORT":str(API_PORT),"ACESTEP_QUEUE_WORKERS":"1","ACESTEP_API_KEY":token,
              "ACESTEP_OFFLOAD_TO_CPU":"false","ACESTEP_OFFLOAD_DIT_TO_CPU":"false"}
         # All official API routes (including file/training routes) stay on loopback.
-        self.process=subprocess.Popen(["uv","run","--no-sync","acestep-api"],cwd=ROOT,env=env)
+        # A separate process group also allows us to stop the uv child server.
+        with self._process_lock:
+            self.process=subprocess.Popen(["uv","run","--no-sync","acestep-api"],cwd=ROOT,env=env,start_new_session=True)
+            process=self.process
         self.upstream=bridge_module().Upstream(f"http://127.0.0.1:{API_PORT}",token)
-        while time.monotonic()-started<180:
-            if self.process.poll() is not None:raise RuntimeError("ACE-Step exited during startup")
-            try:
-                if MODEL in self.upstream.models():break
-            except Exception:pass
-            time.sleep(2)
-        else:
-            self.process.terminate()
+        watchdog=threading.Timer(max(0,budget),self._stop)
+        watchdog.daemon=True;watchdog.start()
+        try:
+            while time.monotonic()-started<budget:
+                if process.poll() is not None:raise RuntimeError("ACE-Step exited during startup")
+                try:
+                    if MODEL in self.upstream.models():
+                        self.load_seconds=round(time.monotonic()-started,2)
+                        return
+                except Exception:pass
+                time.sleep(2)
             raise TimeoutError("ACE-Step load timeout")
-        self.load_seconds=round(time.monotonic()-started,2)
+        except Exception:
+            self._stop()
+            raise
+        finally:
+            watchdog.cancel();watchdog.join()
+
+    def _stop(self):
+        with self._process_lock:
+            process=self.process
+            if not process:return
+            self.process=None
+            # The process group can contain the child server even if uv has exited.
+            try:os.killpg(process.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            try:process.wait(timeout=5)
+            except subprocess.TimeoutExpired:pass
 
     @modal.exit()
     def close(self):
-        if getattr(self,"process",None) and self.process.poll() is None:
-            self.process.terminate()
-            try:self.process.wait(timeout=10)
-            except subprocess.TimeoutExpired:self.process.kill()
+        self._stop()
 
     @modal.method()
     def generate(self,spec,key,expires_at):
         bridge=bridge_module()
         spec=bridge.validate(spec)
         if spec["model"]!=MODEL or not re.fullmatch(r"[a-f0-9]{64}",key):raise ValueError("Invalid job")
-        if time.time()>expires_at:raise TimeoutError("Queue deadline elapsed")
+        if time.time()>=expires_at:raise TimeoutError("Queue deadline elapsed")
         started=time.monotonic()
         root=Path(CACHE);root.mkdir(exist_ok=True,parents=True)
         generated.reload()
@@ -125,22 +156,43 @@ class Generator:
         cache_prune(root)
         cached=target.is_file()
         if cached:
-            data=target.read_bytes()
-            os.utime(target,None)
-        else:
-            # One request at a time; the GPU container has no concurrent inputs.
-            data=self.upstream.generate(spec,time.monotonic()+min(180,max(0,expires_at-time.time())))
-            if len(data)>MAX_BYTES:raise ValueError("Audio too large")
+            data=target.read_bytes() if target.stat().st_size<=MAX_BYTES else b""
+            if not valid_wav(data):
+                target.unlink(missing_ok=True)
+                cached=False
+            else:os.utime(target,None)
+        if not cached:
+            if self.process is None or self.process.poll() is not None:self._launch(min(180,max(0,expires_at-time.time())))
+            remaining=min(180,max(0,expires_at-time.time()))
+            if remaining<=0:raise TimeoutError("Queue deadline elapsed")
+            # Bound actual inference, not just the browser wait; kill the
+            # isolated server process group at the deadline. Restart on next use.
+            operation_deadline=time.monotonic()+remaining
+            watchdog=threading.Timer(remaining,self._stop)
+            watchdog.daemon=True;watchdog.start()
+            try:
+                data=self.upstream.generate(spec,operation_deadline)
+                if time.monotonic()>=operation_deadline or time.time()>=expires_at:raise TimeoutError("Generation deadline elapsed")
+                if not valid_wav(data):raise ValueError("Invalid WAV")
+            except Exception:
+                # An upstream exception can leave a hidden GPU task active.
+                self._stop()
+                raise
+            finally:
+                watchdog.cancel();watchdog.join()
             tmp=root/(key+".part")
             try:tmp.write_bytes(data);tmp.replace(target)
             finally:tmp.unlink(missing_ok=True)
         cache_prune(root);generated.commit()
         gpu=bridge.gpu_status()
-        metrics={"gpu":gpu,"model":MODEL,"seconds":round(time.monotonic()-started,2),
+        metrics={"gpu":gpu,"gpuMeasuredAt":time.time() if gpu is not None else None,"model":MODEL,"seconds":round(time.monotonic()-started,2),
                  "cold":self.cold,"loadSeconds":self.load_seconds,"cached":cached,"bytes":len(data)}
         self.cold=False
-        if len(data)>MAX_BYTES or data[:4]!=b"RIFF" or data[8:12]!=b"WAVE":raise ValueError("Invalid WAV")
+        if time.time()>=expires_at:raise TimeoutError("Generation deadline elapsed")
         return {"audio":data,"metrics":metrics}
+
+def valid_wav(data):
+    return isinstance(data,bytes) and 44<=len(data)<=MAX_BYTES and data[:4]==b"RIFF" and data[8:12]==b"WAVE"
 
 async def admin_access(auth):
     import httpx
@@ -155,39 +207,90 @@ async def admin_access(auth):
         if a.status_code!=200 or a.json().get("is_admin") is not True:return None
         return uid
 
-def create_web(check_access,store,spawn,poll):
-    """Dependency-injected API; test without a GPU or account credentials."""
+def create_web(check_access,store,spawn,poll,cancel=None,clock=time.time):
+    """Dependency-injected API; test without a GPU or account credentials.
+
+    One bounded ledger per administrator keeps quota, idempotency and job
+    changes atomic within the single-concurrency ASGI function. Distinct job
+    IDs prevent a late poll from observing a newer attempt at the same spec.
+    """
     from fastapi import FastAPI,Request
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse,Response
     web=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
     web.add_middleware(CORSMiddleware,allow_origins=ORIGINS,allow_methods=["GET","POST","OPTIONS"],
                        allow_headers=["authorization","content-type"],max_age=600)
+    lock=asyncio.Lock()
+    active={"queued","running"}
+
     def reply(status,data):
         return JSONResponse(data,status_code=status,headers={"Cache-Control":"no-store"})
+
     async def owner(req):
+        origin=req.headers.get("origin")
+        if origin and origin not in ORIGINS:return None
         try:return await check_access(req.headers.get("authorization",""))
         except Exception:return None
-    async def get_job(uid,key):
-        row=await store.get.aio("job:"+key)
-        if not row or row.get("owner")!=uid or time.time()-row["created"]>JOB_TTL:return None
-        return row
+
+    async def stop(row):
+        if not row.get("call") or not cancel:return False
+        try:
+            await asyncio.wait_for(cancel(row["call"]),CANCEL_TIMEOUT)
+            return True
+        except Exception:return False
+
+    def fail(row,error):
+        row.update(state="failed",error=error)
+
+    async def load(uid):
+        ledger=await store.get.aio("user:"+uid) or {"times":[],"jobs":{}}
+        now=clock()
+        ledger["times"]=[t for t in ledger["times"] if now-t<86400]
+        for key,row in list(ledger["jobs"].items()):
+            if row["state"] in active and now>=row["expires"]:
+                fail(row,"Délai écoulé")
+                row["cancelConfirmed"]=await stop(row)
+            elif row.get("hold") and now>=row["expires"]:
+                row["cancelConfirmed"]=await stop(row)
+                row["hold"]=False
+            if now-row["created"]>=JOB_TTL:ledger["jobs"].pop(key)
+        if now-ledger.get("metricsAt",0)>=GPU_METRICS_TTL:
+            ledger.pop("metrics",None);ledger.pop("metricsAt",None)
+        return ledger
+
+    async def save(uid,ledger):
+        await store.put.aio("user:"+uid,ledger)
+
+    def occupied(ledger,now):
+        return sum(now<row["expires"] and (row["state"] in active or row.get("hold",False))
+                   for row in ledger["jobs"].values())
+
+    def outcome(row,audio=False):
+        phase=row["state"]
+        payload={"state":phase}
+        if row.get("error"):payload["error"]=row["error"]
+        if phase=="cancelled":payload["cancelConfirmed"]=row.get("cancelConfirmed",False)
+        if audio:
+            return reply(202 if phase in active else 409,payload)
+        return reply(200,payload)
 
     @web.get("/")
     async def public_health():
-        return {"ok":True,"service":APP_NAME,"revision":REVISION,"model":MODEL}
+        return {"ok":True,"service":APP_NAME,"revision":REVISION,"model":MODEL,"inferenceStatus":"not_checked"}
 
     @web.get("/health")
     async def health(req:Request):
         uid=await owner(req)
         if not uid:return reply(401,{"error":"Admin Ondes requis"})
-        info=await store.get.aio("quota:"+uid) or {}
-        stats=await store.get.aio("metrics:"+uid) or {}
-        active=0
-        for key in info.get("pending",[]):
-            job=await get_job(uid,key)
-            if job and time.time()<job["expires"]:active+=1
-        return reply(200,{"models":[MODEL],"queue":active,"gpu":stats.get("gpu"),"gpuConfigured":"L40S","suspended":False,"limits":{"hour":MAX_HOURLY,"day":MAX_DAILY}})
+        async with lock:
+            ledger=await load(uid)
+            await save(uid,ledger)
+            count=occupied(ledger,clock())
+            return reply(200,{"models":[MODEL],"modelsAreConfigured":True,"queue":count,
+                              "gpu":ledger.get("metrics",{}).get("gpu"),"gpuConfigured":"L40S",
+                              "gpuMeasuredAt":ledger.get("metricsAt"),
+                              "status":"pending" if count else "recent" if ledger.get("metricsAt") else "configured",
+                              "suspended":False,"limits":{"hour":MAX_HOURLY,"day":MAX_DAILY}})
 
     @web.post("/jobs")
     async def submit(req:Request):
@@ -202,30 +305,54 @@ def create_web(check_access,store,spawn,poll):
             ttl=data.get("ttl",120)
             if type(ttl) not in (int,float) or not 5<=ttl<=300:raise ValueError("Délai invalide")
             if spec["model"]!=MODEL:raise ValueError("Seul XL Turbo est provisionné")
+            priority=data.get("priority",0)
+            if type(priority) is not int or not 0<=priority<=10:raise ValueError("Priorité invalide")
         except (ValueError,TypeError,AttributeError):return reply(400,{"error":"Paramètres invalides ou modèle non disponible"})
-        now=time.time()
-        key=hashlib.sha256(bridge_module().canonical([uid,REVISION,spec])).hexdigest()
-        previous=await get_job(uid,key)
-        if previous and (previous.get("ready") or now<previous["expires"]):
-            return reply(202,{"id":key,"state":"ready" if previous.get("ready") else "queued"})
-        quota=await store.get.aio("quota:"+uid) or {"times":[],"pending":[]}
-        times=[x for x in quota["times"] if now-x<86400]
-        pending=[]
-        for k in quota["pending"]:
-            other=await get_job(uid,k)
-            if other and not other.get("ready") and now<other["expires"]:pending.append(k)
-        if len(times)>=MAX_DAILY or sum(now-x<3600 for x in times)>=MAX_HOURLY or len(pending)>=MAX_PENDING:
-            return reply(429,{"error":"Quota ACE-Step atteint · DSP conservé"})
-        # The ASGI function has one container, one input: quota update is serialized.
-        # Reserve the slot before spawning; on ambiguous errors the reservation remains.
-        times.append(now);pending.append(key)
-        await store.put.aio("quota:"+uid,{"times":times,"pending":pending})
-        await store.put.aio("job:"+key,{"owner":uid,"created":now,"expires":now+ttl,"call":None})
-        try:
-            call=await spawn(spec,key,now+ttl)
-            await store.put.aio("job:"+key,{"owner":uid,"created":now,"expires":now+ttl,"call":call})
-        except Exception:return reply(503,{"error":"File GPU indisponible"})
-        return reply(202,{"id":key,"state":"queued"})
+
+        async with lock:
+            ledger=await load(uid);now=clock()
+            jobs=ledger["jobs"]
+            cache_key=hashlib.sha256(bridge_module().canonical([uid,REVISION,spec])).hexdigest()
+            for key,previous in jobs.items():
+                if previous.get("cacheKey")==cache_key and (previous["state"]=="ready" or
+                   previous["state"] in active and now<previous["expires"]):
+                    await save(uid,ledger)
+                    return reply(202,{"id":key,"state":"ready" if previous["state"]=="ready" else "queued"})
+            times=ledger["times"]
+            if len(times)>=MAX_DAILY or sum(now-x<3600 for x in times)>=MAX_HOURLY or occupied(ledger,now)>=MAX_PENDING:
+                await save(uid,ledger)
+                return reply(429,{"error":"Quota ACE-Step atteint · DSP conservé"})
+            key=secrets.token_hex(32)
+            row={"cacheKey":cache_key,"created":now,"expires":now+ttl,"call":None,"state":"queued"}
+            jobs[key]=row;times.append(now)
+            # Reserve before spawning; even an ambiguous failure costs a quota slot.
+            await save(uid,ledger)
+            try:
+                row["call"]=await spawn(spec,cache_key,row["expires"])
+            except Exception:
+                fail(row,"File GPU indisponible")
+                row["hold"]=True
+                await save(uid,ledger)
+                return reply(503,{"error":"File GPU indisponible"})
+            await save(uid,ledger)
+            return reply(202,{"id":key,"state":"queued"})
+
+    @web.post("/jobs/{key}/cancel")
+    async def cancel_job(key:str,req:Request):
+        uid=await owner(req)
+        if not uid:return reply(401,{"error":"Admin Ondes requis"})
+        if not re.fullmatch(r"[a-f0-9]{64}",key):return reply(404,{"error":"Introuvable"})
+        async with lock:
+            ledger=await load(uid);row=ledger["jobs"].get(key)
+            if not row:
+                await save(uid,ledger)
+                return reply(404,{"error":"Introuvable"})
+            if row["state"] in active:
+                row["state"]="cancelled";row["error"]="Annulé"
+                row["cancelConfirmed"]=await stop(row)
+                row["hold"]=not row["cancelConfirmed"]
+            await save(uid,ledger)
+            return outcome(row)
 
     @web.get("/jobs/{key}")
     @web.get("/jobs/{key}/audio")
@@ -233,23 +360,54 @@ def create_web(check_access,store,spawn,poll):
         uid=await owner(req)
         if not uid:return reply(401,{"error":"Admin Ondes requis"})
         if not re.fullmatch(r"[a-f0-9]{64}",key):return reply(404,{"error":"Introuvable"})
-        row=await get_job(uid,key)
-        if not row:return reply(404,{"error":"Introuvable"})
         audio=req.url.path.endswith("/audio")
-        if not row.get("call"):return reply(200,{"state":"failed","error":"Envoi GPU échoué"})
-        try:out=await poll(row["call"])
-        except TimeoutError:
-            if time.time()>row["expires"]:return reply(200,{"state":"failed","error":"Délai écoulé"})
-            return reply(202 if audio else 200,{"state":"running"})
-        except Exception:return reply(200,{"state":"failed","error":"Génération GPU échouée"})
-        data=out.get("audio",b"");metrics=out.get("metrics",{})
-        if not isinstance(data,bytes) or not 44<=len(data)<=MAX_BYTES or data[:4]!=b"RIFF" or data[8:12]!=b"WAVE":
-            return reply(200,{"state":"failed","error":"WAV invalide"})
-        if not row.get("ready"):
-            row["ready"]=True;await store.put.aio("job:"+key,row)
-            await store.put.aio("metrics:"+uid,metrics)
-        if audio:return Response(data,media_type="audio/wav",headers={"Cache-Control":"no-store"})
-        return reply(200,{"state":"ready","metrics":metrics})
+        async with lock:
+            ledger=await load(uid);row=ledger["jobs"].get(key)
+            if not row:
+                await save(uid,ledger)
+                return reply(404,{"error":"Introuvable"})
+            if row["state"] not in active|{"ready"}:
+                await save(uid,ledger)
+                return outcome(row,audio)
+            if not row.get("call"):
+                fail(row,"Envoi GPU échoué");row["hold"]=True
+                await save(uid,ledger)
+                return outcome(row,audio)
+            try:out=await poll(row["call"])
+            except TimeoutError:
+                if row["state"]!="ready":
+                    row["state"]="running"
+                    if clock()>=row["expires"]:
+                        fail(row,"Délai écoulé")
+                        row["cancelConfirmed"]=await stop(row)
+                else:fail(row,"Résultat GPU indisponible")
+                await save(uid,ledger)
+                return outcome(row,audio)
+            except Exception:
+                if row["state"] in active:
+                    row["cancelConfirmed"]=await stop(row);row["hold"]=not row["cancelConfirmed"]
+                fail(row,"Génération GPU échouée")
+                await save(uid,ledger)
+                return outcome(row,audio)
+            # Never serve a first-time result that arrived after its deadline.
+            if row["state"]!="ready" and clock()>=row["expires"]:
+                fail(row,"Délai écoulé")
+                await save(uid,ledger)
+                return outcome(row,audio)
+            data=out.get("audio",b"") if isinstance(out,dict) else b""
+            metrics=out.get("metrics",{}) if isinstance(out,dict) else {}
+            if not valid_wav(data) or not isinstance(metrics,dict):
+                fail(row,"WAV invalide")
+                await save(uid,ledger)
+                return outcome(row,audio)
+            if row["state"]!="ready":
+                row["state"]="ready"
+                measured_at=metrics.get("gpuMeasuredAt")
+                if type(measured_at) in (int,float) and math.isfinite(measured_at) and 0<=clock()-measured_at<GPU_METRICS_TTL:
+                    ledger["metrics"]=metrics;ledger["metricsAt"]=measured_at
+            await save(uid,ledger)
+            if audio:return Response(data,media_type="audio/wav",headers={"Cache-Control":"no-store"})
+            return reply(200,{"state":"ready","metrics":metrics})
     return web
 
 @app.function(image=web_image,max_containers=1,min_containers=0,scaledown_window=15,timeout=60)
@@ -261,23 +419,50 @@ def gateway():
         return call.object_id
     async def poll(call_id):
         return await modal.FunctionCall.from_id(call_id).get.aio(timeout=0)
-    return create_web(admin_access,state,spawn,poll)
+    async def cancel(call_id):
+        # The Generator has exactly one input in flight; stop its process
+        # container too, so no loopback server keeps an abandoned GPU task.
+        await modal.FunctionCall.from_id(call_id).cancel.aio(terminate_containers=True)
+    return create_web(admin_access,state,spawn,poll,cancel)
+
+def probe_audio(data,expected_seconds=12):
+    """Check a real WAV on the CI runner; the browser's DSP gate is separate."""
+    import tempfile
+    if not valid_wav(data):raise ValueError("Invalid generated WAV")
+    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+        f.write(data);f.flush()
+        probe=subprocess.run(["ffprobe","-v","error","-select_streams","a",
+                              "-show_entries","format=duration:stream=sample_rate,channels",
+                              "-of","json",f.name],capture_output=True,check=True,timeout=30)
+        info=json.loads(probe.stdout)
+        streams=info.get("streams",[])
+        duration=float(info["format"]["duration"])
+        if not math.isfinite(duration) or not .67*expected_seconds<=duration<=1.34*expected_seconds:
+            raise ValueError("Generated duration differs from request")
+        if len(streams)!=1 or int(streams[0]["channels"]) not in {1,2} or not 16000<=int(streams[0]["sample_rate"])<=96000:
+            raise ValueError("Invalid generated audio stream")
+        analysis=subprocess.run(["ffmpeg","-hide_banner","-nostdin","-i",f.name,
+                                 "-af","ebur128=peak=true","-f","null","-"],
+                                capture_output=True,text=True,check=True,timeout=60).stderr
+    summary=analysis.rsplit("Summary:",1)[-1]
+    loud=re.search(r"Integrated loudness:\s+I:\s+([+-]?[\d.]+|[-+]?inf)\s+LUFS",summary)
+    peak=re.search(r"True peak:\s+Peak:\s+([+-]?[\d.]+|[-+]?inf)\s+dBFS",summary)
+    if not loud or not peak:raise ValueError("Missing signal quality measurements")
+    lufs,dbtp=float(loud[1]),float(peak[1])
+    # Raw generation guard only: reject near silence or gross overdrive; the
+    # DSP gate downstream checks tighter broadcast/mix headroom and timing.
+    if not (math.isfinite(lufs) and math.isfinite(dbtp) and -45<lufs<-3 and -40<dbtp<=.5):
+        raise ValueError(f"Generated signal failed quality guard: {lufs} LUFS, {dbtp} dBTP")
+    return {**info,"integratedLUFS":lufs,"truePeakDBTP":dbtp}
 
 @app.local_entrypoint()
 def smoke():
     # Authorized one-generation GPU smoke; no login tokens needed for private SDK calls.
-    import secrets
     print(json.dumps(prepare_weights.remote()))
     spec={"model":MODEL,"prompt":"instrumental minimal house transition, clean kick and hats, C major, no vocals",
           "key_scale":"C Major","bpm":120,"duration":12,"creativity":.35,"seed":secrets.randbelow(2147483648)}
     key=hashlib.sha256(json.dumps(spec,sort_keys=True).encode()).hexdigest()
     result=Generator().generate.remote(spec,key,time.time()+900)
     # Inspect actual output WAV bytes on the CI runner. No public/audio artifact is uploaded.
-    import tempfile
-    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
-        f.write(result["audio"]);f.flush()
-        probe=subprocess.run(["ffprobe","-v","error","-show_entries","format=duration:stream=sample_rate,channels",
-                              "-of","json",f.name],capture_output=True,check=True,timeout=30)
-        info=json.loads(probe.stdout)
-    assert 8<=float(info["format"]["duration"])<=40
+    info=probe_audio(result["audio"],spec["duration"])
     print(json.dumps({"result":"ok","audio":info,**result["metrics"]},indent=2))

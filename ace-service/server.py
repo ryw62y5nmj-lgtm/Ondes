@@ -18,6 +18,9 @@ MODELS = {"acestep-v15-xl-base", "acestep-v15-xl-sft", "acestep-v15-xl-turbo",
           "acestep-v15-base", "acestep-v15-sft", "acestep-v15-turbo"}
 MAX_AUDIO = 24 * 1024 * 1024
 MAX_JOBS = 12
+class GenerationExpired(RuntimeError):
+    """Upstream is known terminal, but audio arrived after its deadline."""
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         raise ValueError("Unexpected upstream redirect")
@@ -82,7 +85,7 @@ class Upstream:
                 row=next((x for x in result if x.get("task_id")==task),None)
                 if row and row["status"]==2: raise RuntimeError("ACE-Step generation failed")
                 if row and row["status"]==1:
-                    if time.monotonic()>deadline: raise TimeoutError("Generation deadline elapsed")
+                    if time.monotonic()>deadline: raise GenerationExpired("Generation deadline elapsed")
                     records=json.loads(row["result"]) if isinstance(row["result"],str) else row["result"]
                     if not records: raise RuntimeError("Empty result")
                     item=records[0]
@@ -114,7 +117,7 @@ class Bridge:
                 self.jobs[key]={"state":"ready","updated":time.time()};return key
             if self.pending.full(): raise queue.Full()
             self.seq+=1
-            self.jobs[key]={"state":"queued","updated":time.time()}
+            self.jobs[key]={"state":"queued","updated":time.time(),"attempt":self.seq}
             self.pending.put_nowait((priority,self.seq,key,spec,time.monotonic()+ttl))
             self.prune()
             return key
@@ -128,27 +131,44 @@ class Bridge:
             self.jobs.pop(p.stem,None)
     def state(self,key):
         with self.lock: return dict(self.jobs.get(key,{"state":"missing"}))
-    def update(self,key,state,**extra):
-        with self.lock: self.jobs[key]={"state":state,"updated":time.time(),**extra}
+    def cancel(self,key):
+        with self.lock:
+            row=self.jobs.get(key)
+            if not row:return None
+            if row["state"] in {"queued","running"}:
+                row.update(state="cancelled",updated=time.time())
+            return dict(row)
     def worker(self):
         while True:
-            _,_,key,spec,deadline=self.pending.get()
+            _,seq,key,spec,deadline=self.pending.get()
             try:
-                if self.fault or time.monotonic()>deadline:
-                    self.update(key,"failed",error="Generation expired or GPU queue suspended");continue
-                self.update(key,"running")
+                with self.lock:
+                    row=self.jobs.get(key)
+                    # A queued key can be cancelled and resubmitted; don't execute
+                    # its stale attempt or overwrite the replacement.
+                    if not row or row.get("attempt")!=seq or row["state"]!="queued":continue
+                    if self.fault or time.monotonic()>deadline:
+                        row.update(state="failed",updated=time.time(),error="Generation expired or GPU queue suspended");continue
+                    row.update(state="running",updated=time.time())
                 audio=self.upstream.generate(spec,deadline)
-                temp=self.cache/(key+".part")
-                try: temp.write_bytes(audio);temp.replace(self.cache/(key+".wav"))
-                finally: temp.unlink(missing_ok=True)
-                self.update(key,"ready")
-                with self.lock: self.prune()
+                with self.lock:
+                    row=self.jobs.get(key)
+                    if not row or row.get("attempt")!=seq or row["state"]!="running":continue
+                    if time.monotonic()>deadline:
+                        row.update(state="failed",updated=time.time(),error="Generation deadline elapsed");continue
+                    temp=self.cache/(key+".part")
+                    try: temp.write_bytes(audio);temp.replace(self.cache/(key+".wav"))
+                    finally: temp.unlink(missing_ok=True)
+                    row.update(state="ready",updated=time.time())
+                    self.prune()
             except Exception as e:
-                # A network/timeout failure after submission has unknown upstream
-                # state; fail closed rather than flooding the GPU with new jobs.
-                if isinstance(e,(OSError,TimeoutError)): self.fault=True
-                self.update(key,"failed",error=str(e)[:180])
-            finally: self.pending.task_done()
+                with self.lock:
+                    # An unknown GPU state still fails closed, even on cancellation.
+                    if isinstance(e,(OSError,TimeoutError)):self.fault=True
+                    row=self.jobs.get(key)
+                    if row and row.get("attempt")==seq and row["state"]=="running":
+                        row.update(state="failed",updated=time.time(),error=str(e)[:180])
+            finally:self.pending.task_done()
 
 def gpu_status():
     try:
@@ -181,6 +201,15 @@ def handler(bridge, token, origins):
             self.end_headers()
         def do_POST(self):
             if not self.authorized(): self.reply(401,{"error":"Unauthorized"});return
+            cancel=re.fullmatch(r"/jobs/([0-9a-f]{64})/cancel",self.path)
+            if cancel:
+                try:
+                    size=int(self.headers.get("Content-Length","0"))
+                    if not 0<=size<=1024:raise ValueError("Invalid body length")
+                    if size:self.rfile.read(size)
+                except (ValueError,TypeError):self.reply(400,{"error":"Invalid request"});return
+                row=bridge.cancel(cancel[1])
+                self.reply(200 if row else 404,row or {"error":"Not found"});return
             if self.path!="/jobs": self.reply(404,{"error":"Not found"});return
             try:
                 size=int(self.headers.get("Content-Length","0"))

@@ -1,4 +1,4 @@
-import {hybridRender} from './ace-dsp.js?v=1';
+import {hybridRender} from './ace-dsp.js?v=2';
 self.onmessage=({data})=>{
   try{
     if(data.op!=='hybrid')throw Error('Unknown ACE DSP operation');

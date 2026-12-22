@@ -1071,7 +1071,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   }
   const prepare=eps=>{
     const bL=B.buffer.getChannelData(0).slice(i0,i1),bR=B.buffer.getChannelData(Math.min(1,B.buffer.numberOfChannels-1)).slice(i0,i1);
-    const nA=a1-a0,aL=Aprep?Aprep.L.slice(Aprep.off,Aprep.off+Math.round(plan.Lo*sr)):A.buffer.getChannelData(0).slice(a0,a1),aR=Aprep?Aprep.R.slice(Aprep.off,Aprep.off+Math.round(plan.Lo*sr)):A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)).slice(a0,a1);
+    const aL=Aprep?Aprep.L.slice(Aprep.off,Aprep.off+Math.round(plan.Lo*sr)):A.buffer.getChannelData(0).slice(a0,a1),aR=Aprep?Aprep.R.slice(Aprep.off,Aprep.off+Math.round(plan.Lo*sr)):A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)).slice(a0,a1);
     return engine.call({op:'prepare',sr,B:{L:bL,R:bR},startIn:Math.round((plan.entry.time-segStart)*sr),outLen:outLen-bd,rate:pointsFor(eps),Lo:plan.Lo,
       A:{L:aL,R:aR},fixedAdvance:opts.lockClock?plan.advanceSec:undefined,align:!!plan.align,maxShiftMs:CONFIG.maxAlignShiftMs,xfSec:0.03},[bL.buffer,bR.buffer,aL.buffer,aR.buffer]);
   };

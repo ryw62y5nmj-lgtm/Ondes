@@ -230,3 +230,17 @@ connue, ou une indisponibilité, et le modèle disponible (pas une preuve
 d'activité GPU à l'instant de l'affichage). Aucun accès client n'est ouvert
 par défaut. Le modèle FMA et la personnalisation LoRA sont indépendants ;
 aucun entraînement LoRA n'est déclenché par ce workflow.
+
+### Contrôles de robustesse
+
+Le navigateur borne les flux WAV à 24 Mio y compris sans Content-Length,
+vérifie leur conteneur et les annule au dépassement du délai ou au
+changement de compte. Les candidats sont évalués dans leur ordre d'arrivée ;
+un fichier incorrect ne doit pas faire abandonner une autre génération.
+Les harmonies adjacentes non admissibles au vérificateur final sont exclues
+avant inférence, et les transitions DSP restent la solution de repli.
+L'état affiché par Modal représente un modèle configuré, pas nécessairement
+chargé : l'état GPU affiché est une mesure récente, pas une télémétrie live.
+Le bridge local annule les tâches en attente et écarte les résultats
+annulés ou hors délai. Si l'inférence locale est déjà en cours, elle peut
+continuer jusqu'à un état terminal : aucun nouveau job ne la chevauche.

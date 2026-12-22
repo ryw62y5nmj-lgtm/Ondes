@@ -1,5 +1,6 @@
 /* Executed exclusively in the DSP worker. Conservatively enrich an already
    verified transition without changing its duration, resume point or edges. */
+import {compatibleAceKey} from './ace-transition.js?v=2';
 import {analyseTrack,loudness,SR} from './analysis.js?v=2612210600';
 import {stretch,strongOnsets,zpf,clickRate} from './dsp.js?v=2612220800';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -16,10 +17,6 @@ function peak4(L,R){
     p=Math.max(p,Math.abs(b));for(const t of [.25,.5,.75])p=Math.max(p,Math.abs(b+.5*t*(c-a+t*(2*a-5*b+4*c-d+t*(3*(b-c)+d-a)))));
   }return p;
 }
-function compatible(x,k){
-  if(!x||!k||x.conf<0.4)return false;
-  return x.pc===k.pc&&x.minor===k.minor||(x.minor!==k.minor&&(x.minor?(x.pc+3)%12===k.pc:(k.pc+3)%12===x.pc));
-}
 export function hybridRender({L,R,generatedL,generatedR,sr,plan}){
   if(!Number.isInteger(sr)||sr<22050||sr>96000||L.length!==R.length||generatedL.length!==generatedR.length||L.length>sr*120||generatedL.length>sr*45)throw Error('Invalid audio dimensions');
   for(const x of [L,R,generatedL,generatedR])for(const v of x)if(!Number.isFinite(v))throw Error('Non-finite audio');
@@ -30,7 +27,7 @@ export function hybridRender({L,R,generatedL,generatedR,sr,plan}){
 export function renderAnalyzed({L,R,generatedL,generatedR,sr,plan,analysis}){
   const g=analysis.grid, reject=reason=>({accepted:false,reason});
   if(!g||g.confidence<0.55||g.tempoStatus==='variable'||g.tempoStatus==='unknown'||g.stabilityCV>0.012||!g.downbeats?.length)return reject('Grille IA incertaine');
-  if(!compatible(analysis.key,plan.key)||!compatible(analysis.key,plan.sourceKey))return reject('Tonalité IA non compatible');
+  if(!compatibleAceKey(analysis.key,plan.key)||!compatibleAceKey(analysis.key,plan.sourceKey))return reject('Tonalité IA non compatible');
   const candidates=[g.beatBPM,g.beatBPM*2,g.beatBPM/2].sort((a,b)=>Math.abs(a-plan.bpm)-Math.abs(b-plan.bpm));
   const rate=plan.bpm/candidates[0];
   if(!Number.isFinite(rate)||Math.abs(rate-1)>0.055)return reject('Tempo IA trop éloigné');

@@ -14,10 +14,16 @@ test('planner preserves lead and handoff, derives metadata and rejects uncertain
   assert.equal(makeAcePlan(track,track,{...plan,align:false},settings),null);
   assert.equal(makeAcePlan(track,track,{...plan,harmony:{known:false}},settings),null);
   assert.equal(makeAcePlan(track,track,{...plan,cuts:[{t0:1,t1:2}]},settings),null);
+  assert.equal(makeAcePlan(track,track,plan,{...settings,model:'fake'}),null);
+  assert.equal(makeAcePlan(track,track,plan,{...settings,bars:NaN}),null);
+  const adjacent={...track,key:{...key,pc:7}};
+  assert.equal(makeAcePlan(track,adjacent,{...plan,harmony:{known:true,score:.85}},settings),null);
+  assert.ok(makeAcePlan(track,{...track,key:{...key,pc:9,minor:true}},plan,settings));
 });
 test('bridge client sends official adapter requests, respects auth and never uploads audio',async()=>{
   const id='a'.repeat(64),calls=[];
-  const fetcher=async(url,o)=>{calls.push({url,...o});return url.endsWith('/audio')?new Response(new Uint8Array(64)):new Response(JSON.stringify({id,state:'ready'}),{status:202})};
+  const wav=new Uint8Array(64);wav.set([82,73,70,70],0);wav.set([87,65,86,69],8);
+  const fetcher=async(url,o)=>{calls.push({url,...o});return url.endsWith('/audio')?new Response(wav,{headers:{'Content-Type':'audio/wav'}}):new Response(JSON.stringify({id,state:'ready'}),{status:202})};
   const c=new AceClient('http://127.0.0.1:8766','private-token',fetcher);
   const p=makeAcePlan(track,track,plan,settings);
   assert.equal((await c.generate({...p.request,seed:1},Date.now()+10000)).byteLength,64);
@@ -29,6 +35,21 @@ test('bridge client sends official adapter requests, respects auth and never upl
   await assert.rejects(c.generate({...p.request,seed:1},Date.now()+100));
   const failed=new AceClient('https://example.com','x',async()=>new Response('',{status:503}));
   await assert.rejects(failed.generate({...p.request,seed:1},Date.now()+10000),/503/);
+});
+test('client rejects misleading audio and cancels abandoned jobs without blocking fallback',async()=>{
+  const id='b'.repeat(64),calls=[];
+  const fetcher=async(url,o)=>{calls.push(url);return url.endsWith('/audio')?new Response('not audio',{headers:{'Content-Type':'text/plain'}}):new Response(JSON.stringify({id,state:'ready'}),{status:202})};
+  const c=new AceClient('https://example.com','token',fetcher);
+  await assert.rejects(c.generate({...settings,seed:1},Date.now()+10000),/Format audio inattendu/);
+  assert.ok(calls.some(url=>url.endsWith('/cancel')));
+});
+test('client caps audio streamed without Content-Length and cancels failed transfer',async()=>{
+  const id='c'.repeat(64),calls=[];
+  let cancelled=false;
+  const stream=new ReadableStream({pull(controller){controller.enqueue(new Uint8Array(8*1024*1024))},cancel(){cancelled=true}});
+  const c=new AceClient('https://example.com','token',async(url)=>{calls.push(url);return url.endsWith('/audio')?new Response(stream,{headers:{'Content-Type':'audio/wav'}}):new Response(JSON.stringify({id,state:'ready'}))});
+  await assert.rejects(c.generate({...settings,seed:1},Date.now()+10000),/trop volumineux/);
+  assert.ok(cancelled);assert.ok(calls.some(url=>url.endsWith('/cancel')));
 });
 const sr=22050;
 const synth=(seconds,phase=0,amp=.15)=>{

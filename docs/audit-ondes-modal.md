@@ -48,3 +48,36 @@ déploiement documente la disponibilité et les tests.
   reste toujours le clip DSP vérifié.
 - Pas de passage en production des modèles SFT/Base/2B ou de LoRA sans
   validation explicite des ressources et performances.
+
+## Stabilisation après la PR 28
+
+- PR 28 fusionnée : enregistrement des deux workflows manuels sans code
+  audio de production, déploiement Pages réussi. Ne pas fusionner PR 26/27
+  avant validation indépendante ; le test Chrome de main compare
+  `clean-blend` attendu à `filter-blend` obtenu (run 51044612627). La
+  branche hybride précédente réussit 107 tests JavaScript et 13 Python.
+- Lancement manuel avec droits d'écriture sur le dépôt. Le compte Jk593
+  n'a que le droit de lecture au moment de ce contrôle. Le connecteur
+  GitHub autorise les commits mais ne propose pas workflow_dispatch.
+  Le GPU corrigé et la campagne entière n'ont donc pas été relancés.
+- Renforcement du navigateur : capture atomique de l'URL de confiance
+  avant récupération de la session ; réponses audio WAV bornées même
+  sans Content-Length ; contrôle des paramètres/harmonies admissibles ;
+  annulation de génération et traitement des candidats dans l'ordre
+  d'arrivée ; un candidat rejeté ne bloque plus le suivant.
+- Nettoyage limité aux déclarations mortes et à l'exclusion des fichiers
+  temporaires. Pas de suppression de pages, tests ou ressources utilisés.
+- Toujours vérifier la latence froide, les droits réels et une écoute
+  comparative sur morceaux autorisés avant mise en production.
+
+- La campagne manuelle complète inclut désormais un pilote bloquant :
+  les autres lots ne démarrent que si le pilote contient une vraie paire
+  vérifiée. Les progrès sont enregistrés pendant l'analyse ; les preuves
+  cumulées, lots à reprendre et couverture réelle sont rapportés. Toute
+  publication du modèle est conditionnée à la couverture et à la validation.
+- La passerelle Modal isole les tentatives par identifiant, conserve un
+  registre borné par administrateur, fait expirer les mesures GPU, annule
+  au mieux les tâches abandonnées et ne permet pas à un résultat tardif de
+  remplacer une tâche expirée. L'inférence isolée s'arrête sur dépassement
+  de délai. Le smoke vérifie désormais également LUFS et true peak mesurés.
+  Le verrouillage des révisions des poids HF reste à vérifier sur GPU réel.
