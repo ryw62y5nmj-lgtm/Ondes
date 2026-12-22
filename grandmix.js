@@ -80,7 +80,7 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,m
     const prep=Math.max(0,Number.isFinite(est)?est:0),startMin=Math.max(earliest+prep,bodyStart);
     let best=null,rank=0;
     for(let e=db.length-1;e>=nb&&rank<16;e--){
-      if(db[e]>endMax)continue;if(handoff&&db[e]<handoff+0.1)break;const s=e-nb;if(db[s]<startMin){if(db[s]>=bodyStart)timeLimited=true;break}rank++;
+      if(db[e]>endMax)continue;if(handoff&&db[e]<handoff-0.01)break;const s=e-nb;if(db[s]<startMin){if(db[s]>=bodyStart)timeLimited=true;break}rank++;
       const i0=nearestIdx(beats,db[s]);if(i0<0||Math.abs(beats[i0]-db[s])>0.25*beat||i0+4*nb>beats.length-1)continue;
       const sec=sectionOf(a,s);if(nb>4&&sec&&/intro|outro/.test(sec.label))continue;
       const lu=barLU.slice(s,e);if(lu.length&&mean(lu)<body-4)continue;
@@ -488,8 +488,8 @@ export function incomingMelodyAnchor(master,incoming,W,plan){
   return {j,t,q,rate};
 }
 // Un seul donneur et une seule famille d'instruments, sur toute la fenêtre.
-export function incomingStage(W,melody,release){
-  const src=melody?{other:0,drums:'A',bass:'A'}:{other:'A',drums:0,bass:0};
+export function incomingStage(W,mode,release){
+  const src=mode===true?{other:0,drums:'A',bass:'A'}:mode==='drums'?{other:'A',drums:0,bass:'A'}:{other:'A',drums:0,bass:0};
   const cuts=[];
   // Un demi-temps juste avant une frontière de quatre mesures, hors raccord.
   for(let k=16;k<4*W.nb&&W.beatT[k]<release-W.beat;k+=16){
@@ -531,16 +531,18 @@ async function buildGrandMixAttempt(o){
   const master=k=>W.w0+W.beatT[k];
   const h=harmScore(bars(chA,master),bars(chB,k=>incomingSourceAt(o.incomingPlan,master(k),anchor.rate)),0);
   const preference=role=>clamp(Number(o.donorBias?.(next,role))||0,-1,1);
-  if(h.score<GM.harmMin||h.per<0.24)return {ok:false,why:'accord insuffisant pour la mélodie ou la basse du titre suivant'};
-  const preferGroove=h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'));
+  const harmonicOk=h.score>=GM.harmMin&&h.per>=0.24;
+  const rhythmOnly=!harmonicOk&&!o.incomingMelodyOnly;
+  if(!harmonicOk&&!rhythmOnly)return {ok:false,why:'accord insuffisant pour la mélodie anticipée du titre suivant'};
+  const preferGroove=rhythmOnly||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'));
   const incoming={...next,tf:fit,q:anchor.q,start:anchor,best:{s:0,sc:h.score},shift:0,useA:0,useB:W.T};
   const donors=[incoming],release=o.incomingPlan.exit.time+(o.incomingPlan.bDelay||0)*(o.incomingPlan.aRate?.rA??1)-W.w0;
   if(release<=0)return {ok:false,why:'aucun préambule avant le titre suivant'};
-  const {stages,cuts}=incomingStage(W,true,release);
+  const {stages,cuts}=incomingStage(W,rhythmOnly?'drums':true,release);
   const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.85,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
   const gm={v:2,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
-    melodyRelease:{donor:0,roles:['other'],t:release,duration:releaseDuration(o.incomingPlan)*(o.incomingPlan.aRate?.rA??1),bar:(o.incomingPlan.barSec??W.bar)*(o.incomingPlan.aRate?.rA??1)},
-    donors:donors.map(c=>({key:c.key,idx:c.idx,name:c.name,shift:+c.shift.toFixed(2),gapPct:+(c.tf.gap*100).toFixed(1),harm:c.best.sc,startSec:+c.start.t.toFixed(1),note:c.note||''}))};
+    melodyRelease:{donor:0,roles:rhythmOnly?['drums']:['other'],t:release,duration:releaseDuration(o.incomingPlan)*(o.incomingPlan.aRate?.rA??1),bar:(o.incomingPlan.barSec??W.bar)*(o.incomingPlan.aRate?.rA??1)},
+    donors:donors.map(c=>({key:c.key,idx:c.idx,name:c.name,shift:+c.shift.toFixed(2),gapPct:+(c.tf.gap*100).toFixed(1),harm:c.best.sc,startSec:+c.start.t.toFixed(1),note:rhythmOnly?'percussions seules (harmonie incompatible)':c.note||''}))};
   // 5) clip : du début du passage − marge à la fin + traîne, échantillon pour échantillon sur le titre en cours
   const a0=Math.max(0,Math.round((W.w0-m)*sr)),clipT0=a0/sr-W.w0,n=Math.min(A.buffer.length-a0,Math.round((W.T+GM.tailSec-clipT0)*sr));
   if(n<(W.T+0.7-clipT0)*sr)return {ok:false,why:'fin du titre trop proche'};
@@ -563,7 +565,7 @@ async function buildGrandMixAttempt(o){
     const r=await engine.call({op:'gmStretch',sr,L,R,segT0:s0/buf.sampleRate,map:mapP,tA,tB,useA:c.useA,useB:c.useB,clipT0,n,shift:c.shift,preserveClock:true,oL:xa,oR:xb,oOff:u0},[L.buffer,R.buffer,xa.buffer,xb.buffer]);stop();
     // L'alternative batterie + basse exige un accord local acceptable et
     // un calage mesuré. Ce choix précède tout appel au séparateur.
-    if(preferGroove&&!o.incomingMelodyOnly&&r.align?.ok&&Math.abs(r.align.afterMs)<=GM.maxAlignMs){
+    if(preferGroove&&!rhythmOnly&&!o.incomingMelodyOnly&&r.align?.ok&&Math.abs(r.align.afterMs)<=GM.maxAlignMs){
       stages[0].src=incomingStage(W,false,release).stages[0].src;
       gm.melodyRelease.roles=['drums','bass'];
     }
@@ -635,6 +637,7 @@ async function buildGrandMixAttempt(o){
 }
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 function rolesTxt(stages,i){const r=[];if(stages.some(s=>s.src.other===i))r.push('mélodies');if(stages.some(s=>s.src.drums===i))r.push('batterie');if(stages.some(s=>s.src.bass===i))r.push('basse');return r.join(' + ')}
+
 
 
 
