@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {planTransition,autoOf,sampleCurve,viewCurve} from '../engine.js';
-import {gmGains,incomingStage,joinedGrandMixWindow,grandMixHandoffEnd,buildGrandMix,gmOps} from '../grandmix.js';
+import {gmGains,incomingStage,joinedGrandMixWindow,grandMixHandoffEnd,buildGrandMix,gmOps,drumRelay} from '../grandmix.js';
 import {rateIntegral} from '../mix-clock.js';
 function song(id,bpm=80){
   const beats=Array.from({length:321},(_,i)=>i*60/bpm),bar=240/bpm, duration=80*bar;
@@ -57,4 +57,36 @@ test('EQ basses : grave sortant adouci avant la bascule, entrant restauré avant
  assert.equal(b[Math.round(p.Lo*40)],0);
  assert.ok(Math.abs(a[Math.round(p.Lo*60)])<1e-6);
  assert.equal(b.at(-1),1);assert.ok(p.effects.some(e=>e.type==='bassEQ'));
+});
+
+test('le relais batterie suit la montée de B, reste continu puis disparaît sans revenir',()=>{
+ const p=plan(song('a'),song('b')),r=drumRelay(p);
+ assert.ok(r&&r.start>0&&r.end>p.Lo*.5&&r.end<=p.Lo);
+ assert.ok(r.end-r.start>=Math.min(p.beatSec,(p.Lo-(p.bDelay||0))*.25)-1e-8);
+ assert.ok(Math.abs(grandMixHandoffEnd(p)-(p.exit.time+r.end*(p.aRate?.rA??1)))<1e-8);
+ const pre=3,W={nb:8,beat:.75,bar:3,T:24,beatT:Array.from({length:33},(_,i)=>i*.75)};
+ const gm={v:2,...W,...incomingStage(W,'drums',pre),donors:[{}],melodyRelease:{roles:['drums'],t:pre+r.start,duration:r.end-r.start,bar:3,relay:r.points.map(([t,v])=>[pre+t,v])}};
+ const before=gmGains(gm,pre);assert.ok(before.D[0].drums>.9);
+ let last=before.D[0].drums;
+ for(let t=pre+r.start;t<=pre+r.end;t+=.01){
+  const g=gmGains(gm,t);assert.ok(g.D[0].drums<=last+1e-8);assert.ok(Math.abs(g.D[0].drums+g.A.drums-1)<1e-8);last=g.D[0].drums;
+ }
+ assert.equal(gmGains(gm,pre+r.end+.02).D[0].drums,0);
+ assert.equal(gmGains(gm,pre+r.end+.3).D[0].other,0);
+});
+
+test('rendu du relais réel : la batterie donneuse est présente quand B commence à monter',async()=>{
+ const A=song('a'),B=song('b'),p=plan(A,B),sr=22050,n=125*sr;
+ const mix={...p,exit:{time:99},clipStart:89,entry:{time:0},advanceSec:0,aRate:{rA:1}};
+ const handoff=grandMixHandoffEnd(mix);
+ const samples=Float32Array.from({length:n},(_,i)=>.1*Math.sin(440*2*Math.PI*i/sr)),buffer={sampleRate:sr,numberOfChannels:1,length:n,getChannelData:()=>samples};
+ const engine={async call(m){if(m.op==='gmStretch')return {L:samples.slice(0,m.n),R:samples.slice(0,m.n),i0:0,align:{ok:true,afterMs:0,clockPreserved:true}};return gmOps[m.op](m)}};
+ const r=await buildGrandMix({A:{key:'a',analysis:A,buffer},cands:[{key:'b',analysis:B,name:'B',load:async()=>buffer}],incomingKey:'b',incomingPlan:mix,earliest:10,limit:handoff+3.75,handoff,maxBars:4,estimateSec:()=>1,engine,separate:async(L,R)=>({drums:{L,R}})});
+ assert.ok(r.ok,r.why);assert.ok(r.gm.overlapOnly);assert.ok(r.gm.melodyRelease.relay?.length>2);
+ assert.ok(r.L.every(Number.isFinite)&&r.R.every(Number.isFinite));
+ const m=r.gm.melodyRelease;
+ assert.ok(gmGains(r.gm,m.t).D[0].drums>.9);
+ assert.ok(gmGains(r.gm,m.t+m.duration*.5).D[0].drums>0);
+ assert.equal(gmGains(r.gm,m.t+m.duration+.001).D[0].drums,0);
+ assert.ok(Math.abs(r.gm.w0+m.t+m.duration-handoff)<.012);
 });

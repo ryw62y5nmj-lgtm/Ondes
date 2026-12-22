@@ -9,8 +9,8 @@ import {SITE} from './config.js?v=2612221300';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612220900';
 import {preferRender,scoreVerifiedTransition} from './transition-quality.js?v=2612220900';
-import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221800';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221800';
+import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221900';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221900';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-7',DB_NAME='onde-v9';
@@ -39,7 +39,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612220900');
+  const worker=createEngine('engine-worker.js?v=2612221900');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -77,7 +77,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612220900'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612221900'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -862,7 +862,7 @@ async function prepareGrandMix(why,signal,worker){
   if(!clip||clip.kind!=='mix'||!plan){GMS.note='Transition modifiée : GrandMix annulé';renderGm(true);return}
   const tG0=grid(P.startedAt+(res.a0/bsr-P.startPos));
   if(tG0<ctx.currentTime+0.5){GMS.note='GrandMix prêt trop tard pour ce titre';renderGm(true);return}
-  const audibleEnd=clip.tClip+(handoff-plan.exit.time)/(plan.aRate?.rA??1);
+  const audibleEnd=clip.tClip+(res.gm.w0+res.gm.melodyRelease.t+res.gm.melodyRelease.duration-plan.exit.time)/(plan.aRate?.rA??1);
   const audibleStart=res.gm.w0>=plan.exit.time?clip.tClip+(res.gm.w0-plan.exit.time)/(plan.aRate?.rA??1):res.gm.w0<plan.clipStart?tG0+res.gm.w0-(res.a0/bsr):
     clip.tStart+leadElapsedAtSource(plan.preSec,plan.aRate.rA,res.gm.w0-plan.clipStart);
   const playback=grandMixPlaybackWindow(tG0,audibleStart,transitionStart,audibleEnd,installed);
