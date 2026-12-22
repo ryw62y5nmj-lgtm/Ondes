@@ -9,8 +9,8 @@ import {SITE} from './config.js?v=2612221300';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612220900';
 import {preferRender,scoreVerifiedTransition} from './transition-quality.js?v=2612220900';
-import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221200';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221400';
+import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221415';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221415';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-7',DB_NAME='onde-v9';
@@ -804,7 +804,7 @@ async function prepareGrandMix(why,signal,worker){
   const keyOf=gmTrackKey;
   const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&k===sc.j&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:t.analysis,isNext:k===sc.j,
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
-  const common={engine:worker,maxBars,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn(),A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands, separate:gmSepFor(gen,signal,quality),
+  const common={engine:worker,maxBars,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn()&&!(ACC.access?.is_admin&&ls('grandMix')==='1'),A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands, separate:gmSepFor(gen,signal,quality),
     estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
   let res;
   try{
@@ -1075,7 +1075,7 @@ const commonBPM=p=>p.aRate&&p.aRate.tempo?p.aRate.tempo:p.tempo.tA;
 const pctTxt=(from,to)=>frNum(Math.abs(to/from-1)*100)+' %';
 const previewMemo=new Map();
 function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calculé : mêmes règles que le rendu
-  const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode(),gmOn()].join('|');
+  const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode(),gmOn(),S.recentTechniques.join(',')].join('|');
   let pl=previewMemo.get(k);
   if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,adaptive:true,grandMix:gmOn(),stemsLikely:stemsEnabled(),technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j))})}catch(e){pl={ok:false,reason:String(e.message||e)}}boundedSet(previewMemo,k,pl,64)}
   if(!pl.ok||!pl.plans?.length){resetPlanView('Original',pl.reason||'Pas de mélange possible pour cette paire');setCycle('Sans mix');return}
@@ -1141,8 +1141,9 @@ function phaseLabel(p,dt){
   else first='Les aigus puis les médiums du sortant descendent';
   if(dt<sw)return first;
   if(dt<swap)return 'Échange des basses';
-  if(dt<hold)return 'Entrant au tempo commun';
-  if(dt<ramp)return 'Retour au tempo natif';
+  if(dt<p.Lo)return first;
+  if(dt<hold&&p.holdBars>0)return 'Entrant au tempo commun';
+  if(dt<ramp&&(p.effects||[]).some(e=>e.type==='tempoBack'))return 'Retour au tempo natif';
   return 'Entrant à son tempo';
 }
 

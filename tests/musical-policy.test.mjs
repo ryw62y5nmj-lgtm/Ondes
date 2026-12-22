@@ -17,10 +17,10 @@ const plans=(a,b,opts={})=>{
   const r=planTransition(a,b,autoIntensity(a,b).intensity,{adaptive:true,entryMode:'dj',grandMix:true,...opts});
   assert.equal(r.ok,true,r.reason);return r.plans;
 };
-test('mêmes tempos, mix épuré sans filtre imposé, une famille GrandMix possible et repli natif',()=>{
+test('mêmes tempos, passage filtré équilibré, une famille GrandMix possible et repli natif',()=>{
   const a=song('a'),b=song('b'),all=plans(a,b),p=all[0];
-  assert.equal(p.technique,'clean-blend');assert.equal(p.lead,null);
-  assert.equal(p.automation.some(x=>/\.(hpfHz|lpfHz)$/.test(x.target)),false);
+  assert.equal(p.technique,'filter-blend');assert.equal(p.lead,null);
+  assert.equal(p.automation.some(x=>/\.(hpfHz|lpfHz)$/.test(x.target)),true);
   assert.ok(!p.effects.some(e=>e.type==='midSwap'));assert.equal(p.policy.separate,false);
   assert.equal(p.policy.grandMix,true);assert.ok(p.entry.bar<=8);
   assert.ok(all.at(-1).fallback&&!all.at(-1).align);

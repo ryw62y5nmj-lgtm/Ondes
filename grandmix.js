@@ -85,7 +85,7 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,m
     const prep=Math.max(0,Number.isFinite(est)?est:0),startMin=Math.max(earliest+prep,bodyStart);
     let best=null,rank=0;
     for(let e=db.length-1;e>=nb&&rank<16;e--){
-      if(db[e]>endMax)continue;if(handoff&&db[e]<handoff+0.1)break;const s=e-nb;if(db[s]<startMin){if(db[s]>=bodyStart)timeLimited=true;break}rank++;
+      if(db[e]>endMax)continue;if(handoff&&db[e]<handoff-0.01)break;const s=e-nb;if(db[s]<startMin){if(db[s]>=bodyStart)timeLimited=true;break}rank++;
       const i0=nearestIdx(beats,db[s]);if(i0<0||Math.abs(beats[i0]-db[s])>0.25*beat||i0+4*nb>beats.length-1)continue;
       const sec=sectionOf(a,s);if(nb>4&&sec&&/intro|outro/.test(sec.label))continue;
       const lu=barLU.slice(s,e);if(lu.length&&mean(lu)<body-4)continue;
