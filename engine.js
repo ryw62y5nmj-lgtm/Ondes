@@ -1171,6 +1171,23 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     align:{trimPpm:Math.round(trim*1e6),measured:!!al.ok,beforeMs:+al.beforeMs.toFixed(1),afterMs:+al.afterMs.toFixed(1),firstHalfMs:+(al.afterFirstMs??al.firstHalfMs).toFixed(1),secondHalfMs:+(al.afterSecondMs??al.secondHalfMs).toFixed(1),corr:+al.r.toFixed(2),joinCorr:al.joinCorr??null},
     tempo:{targetBPM:+tgt.toFixed(2),measuredBPM:tempoMeasured?+tempoMeasured.beatBPM.toFixed(2):null,errPct:tempoErrPct==null?null:+tempoErrPct.toFixed(3),errReanalysisPct:reErrPct==null?null:+reErrPct.toFixed(2),nativeBPM:+plan.tempo.tB.toFixed(2)},
     stems,loudness:{startLU:+Lstart.toFixed(1),endLU:+Lend.toFixed(1),maxDevBeforeLU:+maxDev.toFixed(2),maxDevAfterLU:+maxDevAfter.toFixed(2),devCurve,stemBreakLU:+stemBreakLU.toFixed(1)},truePeakDb:+pkDb.toFixed(2),limiterMaxReductionDb:limitedDb,buildMs:Math.round(performance.now()-t0)};
+  // Estimate simultaneous audible vocal activity from separated stem envelopes.
+  // This is a proxy, not a perceptual measurement of the final master.
+  const vocalEnergy=decks.view?.energy;
+  if(plan.vox&&vocalEnergy?.A?.vocRef>0&&vocalEnergy?.B?.vocRef>0&&plan.Lo>0){
+    const ea=vocalEnergy.A,eb=vocalEnergy.B;
+    const count=Math.min(ea.vocals.length,eb.vocals.length,Math.floor(plan.Lo/hop));
+    let conflict=0,active=0;
+    for(let i=0;i<count;i++){
+      const t=i*hop+0.2;
+      const a=clamp(Math.sqrt(Math.max(0,ea.vocals[i])/ea.vocRef))*Math.abs(stemGains(plan.vox,'A',t).vocals);
+      const b=clamp(Math.sqrt(Math.max(0,eb.vocals[i])/eb.vocRef))*Math.abs(stemGains(plan.vox,'B',t).vocals);
+      if(!Number.isFinite(a)||!Number.isFinite(b))continue;
+      if(Math.max(a,b)<0.15)continue;
+      active++;conflict+=Math.min(a,b);
+    }
+    if(active>=5){v.vocalClarity=clamp(1-conflict/active);v.vocalEvidence={method:'stem-envelope-proxy',activeFrames:active,hopSec:hop};}
+  }
   const V=CONFIG.verify;
   const maxAutoGain=Math.max(...plan.automation.filter(x=>/\.(gain|gLow|gMid|gHigh)$/.test(x.target)).flatMap(x=>x.points.map(q=>q.v)));
   v.maxEqGain=+maxAutoGain.toFixed(3);v.energyHole={db:+holeDb.toFixed(1),sec:+holeSec.toFixed(1),at:+holeAt.toFixed(1)};
