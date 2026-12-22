@@ -1241,6 +1241,10 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const passed=[],maxPredictedRenders=2;
   const finish=async candidate=>{
     const {r,p,quality}=candidate;
+    const preferStemRender=plan=>{
+      const upgraded=scoreVerifiedTransition(plan), original=quality||scoreVerifiedTransition(r.plan);
+      return (upgraded.adjustedScore??upgraded.score)>=(original.adjustedScore??original.score);
+    };
     r.plan.attempts=log.filter(x=>!x.skipped).length;
     r.plan.buildTotalMs=Math.round(performance.now()-t0);
     r.plan.attemptLog=log;
@@ -1250,18 +1254,18 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
       const base=r;
       r.upgrade=async()=>{
         check();const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
-        if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:base.plan.attempts,attemptLog:log,buildTotalMs:base.plan.buildTotalMs,
+        if(r2.plan.stemsUsed&&r2.plan.verifier.passed&&preferStemRender(r2.plan)){Object.assign(r2.plan,{attempts:base.plan.attempts,attemptLog:log,buildTotalMs:base.plan.buildTotalMs,
             qualityScore:scoreVerifiedTransition(r2.plan)});
           r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
-        base.plan.explanation=[...(base.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
+        base.plan.explanation=[...(base.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées a été refusé par la vérification ou le classement ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
         return null};
       return r}
     if(opts.separate){
       try{const r2=await buildStems(ctx,engine,A,B,p,{...opts,prepCache,stems:opts.separate});
-        if(r2.plan.stemsUsed&&r2.plan.verifier.passed){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0),
+        if(r2.plan.stemsUsed&&r2.plan.verifier.passed&&preferStemRender(r2.plan)){Object.assign(r2.plan,{attempts:r.plan.attempts,attemptLog:log,buildTotalMs:Math.round(performance.now()-t0),
             qualityScore:scoreVerifiedTransition(r2.plan)});
           r2.plan.explanation=[...(r2.plan.explanation||[]),stemNote(r2.plan)];if(r2.plan.stemsRetry)r2.plan.explanation.push('Pistes IA : version '+r2.plan.stemsRetry+'.');return r2}
-        r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées n\'a pas passé la vérification ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
+        r.plan.explanation=[...(r.plan.explanation||[]),r2.plan.stemsUsed?'Séparation IA non retenue : le rendu avec pistes séparées a été refusé par la vérification ou le classement ('+(r2.plan.verifier.violations||[]).join(' ; ')+').':'Séparation IA non utilisée : les deux titres ne se superposent pas dans cette technique.'];
       }catch(e){check();r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
     }
     return r;
