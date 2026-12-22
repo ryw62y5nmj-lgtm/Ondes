@@ -17,11 +17,11 @@ function selectGroup(tracks,target,maxPerArtist,makePlans){
   let inspected=0;
   for(const a of tracks)for(const b of tracks){
     if(a.artistId===b.artistId||a.id===b.id)continue;
-    const c=pairContext(a.analysis,b.analysis);
+    const c=pairContext(a.outAnalysis||a.analysis,b.analysis);
     // Release and non-aligned routes have at most two admissible techniques.
     // They cannot test a change in which TWO techniques are shortlisted.
     if(c.mode==='echo')continue;
-    const ctx=c.mode+'|'+c.harm,score=pairScore(a.analysis,b.analysis);
+    const ctx=c.mode+'|'+c.harm,score=pairScore(a.outAnalysis||a.analysis,b.analysis);
     if(!Number.isFinite(score))continue;
     const item={id:a.id+':'+b.id,a,b,ctx,score};
     if(!byContext.has(ctx))byContext.set(ctx,[]);
@@ -41,7 +41,7 @@ function selectGroup(tracks,target,maxPerArtist,makePlans){
         const item=queue.shift(),{a,b}=item;
         if((seen.get(a.artistId)||0)>=maxPerArtist||(seen.get(b.artistId)||0)>=maxPerArtist)continue;
         inspected++;
-        const plans=makePlans(a.analysis,b.analysis);
+        const plans=makePlans(a.outAnalysis||a.analysis,b.analysis);
         if(plans.length<3)continue;
         selected.push({...item,plans});
         seen.set(a.artistId,(seen.get(a.artistId)||0)+1);

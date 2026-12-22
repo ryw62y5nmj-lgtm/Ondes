@@ -3,7 +3,7 @@
 Le catalogue [FMA](https://github.com/mdeff/fma) propose des archives de
 morceaux distribués sous les licences choisies par leurs auteurs. Le
 préparateur lit les métadonnées historiques et ne sélectionne que les
-mentions exactes CC BY ou CC0/domaine public. Les licences NC, ND, SA et les
+mentions exactes CC BY ou CC0. Les licences NC, ND, SA et les
 licences inconnues sont exclues. Conserver les crédits, vérifier que les
 titulaires disposent des droits sur la composition et l'enregistrement,
 ainsi que les conditions d'accès et d'entraînement avant une exploitation
@@ -17,8 +17,9 @@ extraits arbitraires de 30 secondes.
 
 ## Exécution
 
-GitHub Actions : workflow **Ondes FMA training**, campagne ciblée de 100 titres sur
-la PR et lancement manuel possible en sélectionnant jusqu'à 120 titres.
+GitHub Actions : workflow **Ondes FMA training**, campagne ciblée manuelle
+(jusqu'à 120 titres). Pour la campagne exhaustive des titres admissibles et
+les sources complémentaires, voir [catalogues](catalog-training.md).
 La campagne peut valider un modèle de présélection si les données sont
 suffisantes; elle ne remplace pas les écoutes humaines.
 

@@ -1,13 +1,5 @@
 name: Ondes FMA training
 on:
-  pull_request:
-    paths:
-      - 'scripts/prepare-fma.py'
-      - 'scripts/train-fma.mjs'
-      - 'scripts/fma-browser.mjs'
-      - 'scripts/fma-pairs.mjs'
-      - 'fma-ranker.js'
-      - '.github/workflows/fma-training.yml'
   workflow_dispatch:
     inputs:
       tracks:

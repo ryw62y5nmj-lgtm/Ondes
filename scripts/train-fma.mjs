@@ -8,12 +8,14 @@ import {fitFmaRanker} from '../fma-ranker.js';
 
 const [input,output='fma-results']=process.argv.slice(2);
 if(!input)throw Error('Usage: node scripts/train-fma.mjs directory results-directory');
-const {tracks}=JSON.parse(await readFile(join(input,'manifest.json'),'utf8'));
-if(!Array.isArray(tracks)||tracks.length<4||tracks.some(t=>!/^\d{6}$/.test(t.id)))throw Error('Invalid manifest');
+const manifest=JSON.parse(await readFile(join(input,'manifest.json'),'utf8'));
+const {tracks}=manifest;
+const safeFile=name=>/^[a-z0-9-]{1,80}\.mp3$/.test(name);
+if(!Array.isArray(tracks)||tracks.some(t=>!/^[a-z0-9-]{1,60}$/.test(t.id)||!safeFile(t.audioFile||t.id+'.mp3')||(t.outAudioFile&&!safeFile(t.outAudioFile))))throw Error('Invalid manifest');
 const {mkdir}=await import('node:fs/promises');await mkdir(output,{recursive:true});
-await writeFile(join(output,'attribution.json'),JSON.stringify({dataset:'FMA',tracks},null,2));
+await writeFile(join(output,'attribution.json'),JSON.stringify(manifest,null,2));
 const profile=await mkdtemp(join(tmpdir(),'ondes-fma-'));
-const allowed=new Set(tracks.map(t=>t.id+'.mp3'));
+const allowed=new Set(tracks.flatMap(t=>[t.audioFile||t.id+'.mp3',t.outAudioFile].filter(Boolean)));
 const modules=new Set(['engine.js','engine-worker.js','dsp.js','analysis.js','grandmix.js','mix-clock.js','musical-policy.js','transition-quality.js','fma-model.js','fma-ranker.js']);
 const rows=[],errors=[];
 const timeoutMs=Number(process.env.ONDES_TIMEOUT_MS)||25*60*1000;
@@ -53,7 +55,8 @@ child.on('error',fail);child.once('exit',code=>fail(Error('Chrome '+code+' '+log
 const timer=setTimeout(()=>fail(Error('Training timeout')),timeoutMs);
 try{
   await done;
-  if(!rows.length)throw Error('No measured pairs');
+  await writeFile(join(output,'measurements.json'),JSON.stringify(rows,null,2));
+  await writeFile(join(output,'errors.json'),JSON.stringify(errors,null,2));
   const model=fitFmaRanker(rows);
   await writeFile(join(output,'campaign.json'),JSON.stringify({selection,timedOut,measured:rows.length,errors:errors.length},null,2)+'\n');
   await writeFile(join(output,'model.json'),JSON.stringify(model,null,2)+'\n');
