@@ -91,3 +91,19 @@ export function rankVerifiedTransitions(candidates) {
     (b.plan.scores?.total ?? 0) - (a.plan.scores?.total ?? 0) ||
     a.index - b.index);
 }
+
+// Comparer le même passage avec les mêmes seuils. Une mesure vocale
+// disponible uniquement après séparation ne donne pas de bonus automatique.
+export function preferRender(original, candidate) {
+  if (candidate?.verifier?.passed !== true) return false;
+  if (original?.verifier?.passed !== true) return true;
+  const components = p => scoreVerifiedTransition({...p, stemsUsed:false}).components;
+  const before = components(original), after = components(candidate);
+  let delta = 0;
+  for (const [key, weight] of Object.entries(QUALITY_WEIGHTS)) {
+    if (!finite(before[key]) || key === 'vocal' && !finite(after[key])) continue;
+    if (!finite(after[key])) return false;
+    delta += weight * (after[key] - before[key]);
+  }
+  return delta >= -1e-8;
+}

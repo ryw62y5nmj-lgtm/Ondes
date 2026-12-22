@@ -6,9 +6,10 @@ import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612210300';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
-import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612212334';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612220531';
+import {stemGains} from './dsp.js?v=2612220800';
+import {preferRender,scoreVerifiedTransition} from './transition-quality.js?v=2612220800';
+import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612220800';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612220800';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-7',DB_NAME='onde-v9';
@@ -37,7 +38,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612220531');
+  const worker=createEngine('engine-worker.js?v=2612220800');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -75,7 +76,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612220531'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612220800'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -615,7 +616,8 @@ async function buildMix(i,j,planOpts={},buildOpts={}){
   const c=ensureCtx(),{gen,signal,worker}=buildOpts;
   checkGeneration(gen,signal);const bufA=await getBuffer(i);checkGeneration(gen,signal);const bufB=await getBuffer(j);checkGeneration(gen,signal);
   const A={analysis:S.tracks[i].analysis,buffer:bufA,name:S.tracks[i].name},B={analysis:S.tracks[j].analysis,buffer:bufB,name:S.tracks[j].name};
-  const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,adaptive:true,grandMix:gmOn(),stemsLikely:stemsEnabled(),recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j))});
+  const localHarmony=localHarmonyReader(A.analysis,B.analysis,GMS.chroma.get(gmTrackKey(S.tracks[i])),GMS.chroma.get(gmTrackKey(S.tracks[j])));
+  const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,localHarmony,adaptive:true,grandMix:gmOn(),stemsLikely:stemsEnabled(),recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j))});
   if(!pl.ok)return {none:pl.reason||pl.code};
   return {res:await buildBest(c,worker,A,B,pl.plans,{check:()=>checkGeneration(gen,signal),...(stemsEnabled()?{separate:stemSepFor(gen,signal),deferStems:!!buildOpts.deferStems}:{})})};
 }
@@ -822,7 +824,8 @@ async function prepareGrandMix(why,signal,worker){
         const rendered=await buildTransition(ctx,worker,{analysis:tr.analysis,buffer:a},{analysis:trackB.analysis,buffer:trackB.buffer},local,
           {requireMeasuredAlign:true,lockClock:true,check:()=>{if(cancelled()||P.sched!==sc)throw Error('Raccord remplacé')}});
         if(cancelled()||P.sched!==sc||S.mix?.res!==old)return;
-        if(rendered.plan.verifier.passed&&t0>=ctx.currentTime+1){
+        if(preferRender(old.plan,rendered.plan)&&t0>=ctx.currentTime+1){
+          rendered.plan.qualityScore=scoreVerifiedTransition(rendered.plan);
           Object.assign(rendered.plan,{exit:p.exit,clipStart:p.clipStart,grandMixJoined:true});
           S.mix.res=rendered;
           if(scheduleMix()){installed=true;old.upgrade=null}else S.mix.res=old;

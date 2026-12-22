@@ -1,10 +1,10 @@
-import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220531';
-import {prescreenTransitionCandidates,rankVerifiedTransitions,scoreVerifiedTransition} from './transition-quality.js?v=2612220531';
+import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220800';
+import {preferRender,prescreenTransitionCandidates,rankVerifiedTransitions,scoreVerifiedTransition} from './transition-quality.js?v=2612220800';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612210600';
-import {stemGains,zpf} from './dsp.js?v=2612201806';
+import {stemGains,voiceSpace,zpf} from './dsp.js?v=2612220800';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
@@ -59,7 +59,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612220531'){
+export function createEngine(url='engine-worker.js?v=2612220800'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -228,7 +228,17 @@ export function gridRatePoints(a,b,e,f,N,k,rA){
     const i=Math.abs(beats[lo]-anchor)<Math.abs(beats[hi]-anchor)?lo:hi;
     const interval=(beats[Math.min(i+1,beats.length-1)]-beats[Math.max(i-1,0)])/2;
     if(!(interval>0)||Math.abs(beats[i]-anchor)>0.18*interval)return NaN;
-    return at(beats,i+4*part);
+    // Un seul temps très décalé crée deux erreurs opposées. Ne réparer
+    // que ce point, en conservant les temps voisins et les débuts de mesure.
+    const index=i+4*part, j=Math.round(index);
+    if(Math.abs(index-j)<1e-8 && j>i && j<i+4 && i+4<beats.length){
+      const step=(db[start+whole+1]-anchor)/4;
+      const left=beats[j]-beats[j-1],right=beats[j+1]-beats[j];
+      if(step>0 && Math.abs(left-right)>.16*step &&
+         Math.abs(left+right-2*step)<.04*step && Math.abs(beats[j]-anchor-(j-i)*step)>.07*step)
+        return (beats[j-1]+beats[j+1])/2;
+    }
+    return at(beats,index);
   };
   const make=sub=>{
     const A=a?.downbeats||[],B=b?.downbeats||[],times=[],rates=[];
@@ -687,6 +697,13 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const sVoc=spec.vocal?(secB.has(f+1)?1:secB.has(f+2)?0.8:0.5*PHB(f+1)):null;
           const score=spec.vocal?0.38*sExit+0.15*sEntry+0.37*sVoc+0.1*lvl+jitter:spec.drop?0.3*sExit+0.12*sEntry+0.33*sDrop+0.17*aLive+0.08*lvl+jitter:0.5*sExit+0.3*sEntry+0.2*lvl+jitter;
           const evidence=route?localEvidence(a,b,e,f,N,local.k):null;
+          if(evidence&&opts.localHarmony){
+            const similarity=opts.localHarmony(e,f,N,local.k);
+            if(Number.isFinite(similarity)){
+              evidence.localHarmony=similarity;
+              evidence.bonus+=.06*similarity;
+            }
+          }
           // Une annonce ne doit pas faire sauter un couplet. Seule une intro détectée est admissible.
           if(route&&f>fFirst&&(s0B?.label!=='intro?'||f-fFirst>8||tf-b.audible.start>24))continue;
           const preview=route&&opts.grandMix&&route.kind==='natural'&&f>fFirst&&tf-b.audible.start>=3.9*iB.barDur/local.k ? .095:0;
@@ -967,6 +984,12 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
       const bp=x=>zpf(zpf(sl(x,off),'highpass',300,sr,1),'lowpass',3500,sr,1);o.otherMid=await ml(bp(st.other.L),bp(st.other.R));
       const vs=Array.from(o.vocals).filter(e=>e>1e-9).sort((a,b)=>a-b);o.vocRef=vs.length?vs[Math.floor(0.95*(vs.length-1))]:0;return o};
     view.energy={A:await kEn(stemsA,Aprep?Aprep.off:a0-s0),B:await kEn(stemsB,0)};
+    if(vox&&wA&&wB){
+      const start=Math.max(0,(wA[0]-offA)/sr,wB[0]/sr);
+      const end=Math.min(plan.Lo,(wA[1]-offA)/sr,wB[1]/sr);
+      view.coverage={start,end};
+      if(end-start>=1)vox={...vox,voiceSpace:voiceSpace(vox,view.energy,start,end)};
+    }
     for(const st of [stemsA,stemsB])for(const v of Object.values(st))stemTr.push(v.L.buffer,v.R.buffer)}
   // sortie travaillée : la section « sortant seul » (devant le clip) passe dans la même platine que le mélange, avec des courbes
   // prolongées vers l'avant ; un seul traitement continu, donc aucun saut de filtre au début du mélange
@@ -1011,8 +1034,14 @@ async function renderGraph({sr,plan,decks,solo=null,master=null}){
   if(solo!=='A'&&decks.B)play(decks.B).connect(mix);
   return off.startRendering();
 }
-function truePeak(buf){ // estimation 4× (interpolation de Catmull-Rom)
-  let pk=0;for(let c=0;c<buf.numberOfChannels;c++){const x=buf.getChannelData(c);for(let i=1;i<x.length-2;i++){const p0=x[i-1],p1=x[i],p2=x[i+1],p3=x[i+2];for(let k=0;k<4;k++){const t=k/4,v=0.5*((2*p1)+(-p0+p2)*t+(2*p0-5*p1+4*p2-p3)*t*t+(-p0+3*p1-3*p2+p3)*t*t*t);const a=Math.abs(v);if(a>pk)pk=a}}}
+export function truePeak(buf){ // estimation 4× (interpolation de Catmull-Rom)
+  let pk=0;for(let c=0;c<buf.numberOfChannels;c++){const x=buf.getChannelData(c);
+    if(!x.length||!Number.isFinite(x[0]))return Infinity;
+    pk=Math.max(pk,Math.abs(x[0]));
+    for(let i=0;i<x.length-1;i++){
+      const p0=x[Math.max(0,i-1)],p1=x[i],p2=x[i+1],p3=x[Math.min(x.length-1,i+2)];
+      if(!Number.isFinite(p2))return Infinity;
+      pk=Math.max(pk,Math.abs(p2));for(let k=0;k<4;k++){const t=k/4,v=0.5*((2*p1)+(-p0+p2)*t+(2*p0-5*p1+4*p2-p3)*t*t+(-p0+3*p1-3*p2+p3)*t*t*t);const a=Math.abs(v);if(a>pk)pk=a}}}
   return pk;
 }
 const arrays=buf=>({L:buf.getChannelData(0).slice(),R:buf.getChannelData(Math.min(1,buf.numberOfChannels-1)).slice()});
@@ -1161,7 +1190,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     const n=Math.round(spanSec*sr),sl=Bclip.getChannelData(0).slice(0,n),sr2=Bclip.getChannelData(1).slice(0,n);
     const r=await engine.call({op:'tempo',sr,L:sl,R:sr2},[sl.buffer,sr2.buffer]);tempoMeasured={beatBPM:r.beatBPM,pulseBPM:r.pulseBPM,conf:r.conf};
   }
-  const pk=truePeak(mixBuf),pkDb=20*Math.log10(Math.max(pk,1e-9));
+
   const al=prep.align,tgt=plan.aRate?plan.aRate.tempo:plan.tempo.tA; // tempo commun réellement joué pendant le recouvrement
   const reErrPct=tempoMeasured?Math.min(...[1,0.5,2,2/3,3/2].map(m=>Math.abs(tempoMeasured.beatBPM*m/tgt-1)))*100:null; // l'analyseur confond parfois les rapports 1:2 et 2:3 ; la mesure principale reste la dérive de calage
   // erreur de tempo « par dérive » : écart de calage kick/clap entre les deux moitiés du recouvrement, rapporté à sa durée (A est à son tempo natif)
@@ -1170,23 +1199,27 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   const v={durationSec:+T.toFixed(2),
     align:{trimPpm:Math.round(trim*1e6),measured:!!al.ok,beforeMs:+al.beforeMs.toFixed(1),afterMs:+al.afterMs.toFixed(1),firstHalfMs:+(al.afterFirstMs??al.firstHalfMs).toFixed(1),secondHalfMs:+(al.afterSecondMs??al.secondHalfMs).toFixed(1),corr:+al.r.toFixed(2),joinCorr:al.joinCorr??null},
     tempo:{targetBPM:+tgt.toFixed(2),measuredBPM:tempoMeasured?+tempoMeasured.beatBPM.toFixed(2):null,errPct:tempoErrPct==null?null:+tempoErrPct.toFixed(3),errReanalysisPct:reErrPct==null?null:+reErrPct.toFixed(2),nativeBPM:+plan.tempo.tB.toFixed(2)},
-    stems,loudness:{startLU:+Lstart.toFixed(1),endLU:+Lend.toFixed(1),maxDevBeforeLU:+maxDev.toFixed(2),maxDevAfterLU:+maxDevAfter.toFixed(2),devCurve,stemBreakLU:+stemBreakLU.toFixed(1)},truePeakDb:+pkDb.toFixed(2),limiterMaxReductionDb:limitedDb,buildMs:Math.round(performance.now()-t0)};
+    stems,loudness:{startLU:+Lstart.toFixed(1),endLU:+Lend.toFixed(1),maxDevBeforeLU:+maxDev.toFixed(2),maxDevAfterLU:+maxDevAfter.toFixed(2),devCurve,stemBreakLU:+stemBreakLU.toFixed(1)},limiterMaxReductionDb:limitedDb,buildMs:Math.round(performance.now()-t0)};
   // Estimate simultaneous audible vocal activity from separated stem envelopes.
   // This is a proxy, not a perceptual measurement of the final master.
   const vocalEnergy=decks.view?.energy;
   if(plan.vox&&vocalEnergy?.A?.vocRef>0&&vocalEnergy?.B?.vocRef>0&&plan.Lo>0){
     const ea=vocalEnergy.A,eb=vocalEnergy.B;
     const count=Math.min(ea.vocals.length,eb.vocals.length,Math.floor(plan.Lo/hop));
-    let conflict=0,active=0;
+    let conflict=0,active=0,heardA=0,heardB=0;
     for(let i=0;i<count;i++){
       const t=i*hop+0.2;
+      const range=decks.view.coverage;
+      if(!range||t-.2<range.start||t+.2>range.end)continue;
       const a=clamp(Math.sqrt(Math.max(0,ea.vocals[i])/ea.vocRef))*Math.abs(stemGains(plan.vox,'A',t).vocals);
       const b=clamp(Math.sqrt(Math.max(0,eb.vocals[i])/eb.vocRef))*Math.abs(stemGains(plan.vox,'B',t).vocals);
       if(!Number.isFinite(a)||!Number.isFinite(b))continue;
       if(Math.max(a,b)<0.15)continue;
+      if(a>=.15)heardA++;
+      if(b>=.15)heardB++;
       active++;conflict+=Math.min(a,b);
     }
-    if(active>=5){v.vocalClarity=clamp(1-conflict/active);v.vocalEvidence={method:'stem-envelope-proxy',activeFrames:active,hopSec:hop};}
+    if(active>=5&&heardA>=2&&heardB>=2){v.vocalClarity=clamp(1-conflict/active);v.vocalEvidence={method:'stem-envelope-proxy',activeFrames:active,hopSec:hop};}
   }
   const V=CONFIG.verify;
   const maxAutoGain=Math.max(...plan.automation.filter(x=>/\.(gain|gLow|gMid|gHigh)$/.test(x.target)).flatMap(x=>x.points.map(q=>q.v)));
@@ -1202,7 +1235,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   if(maxDevAfter>maxDevLU)viol.push('Variation de volume de '+maxDevAfter.toFixed(1)+' LU');
   if(tempoErrPct!=null&&tempoErrPct>V.maxTempoErrPct)viol.push('Tempo de B mesuré à '+tempoErrPct.toFixed(2)+' % de la cible');
   if(reErrPct!=null&&spanSec>=18&&reErrPct>1.5)viol.push('Réanalyse du tempo de B : '+reErrPct.toFixed(2)+' % d’écart');
-  v.passed=!viol.length;v.violations=viol;
+
   // rampe du sortant placée devant le clip vérifié (A seul, même gain que sa lecture native)
   if(Aprep&&Aprep.off>0){
     const off=Aprep.off,gA=plan.gains.A,pL=new Float32Array(off),pR=new Float32Array(off);
@@ -1216,7 +1249,13 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   // quelles que soient les petites différences laissées par l'étirement, les effets ou le limiteur
   {const X=Math.round(0.03*sr),r=Math.round(resume*sr),gB=plan.gains.B,N=mixBuf.length;
    for(let c=0;c<2;c++){const y=mixBuf.getChannelData(c),x=B.buffer.getChannelData(Math.min(c,B.buffer.numberOfChannels-1));
-     for(let j=0;j<X;j++){const i=N-X+j,k=r-X+j;if(i<0||k<0)continue;const w=0.5-0.5*Math.cos(Math.PI*(j+1)/X);y[i]=y[i]*(1-w)+x[k]*gB*w}}}
+     for(let j=0;j<X;j++){const i=N-X+j,k=r-X+j;if(i<0||k<0||k>=x.length)continue;const w=0.5-0.5*Math.cos(Math.PI*(j+1)/X);y[i]=y[i]*(1-w)+x[k]*gB*w}}}
+  const peak=truePeak(mixBuf);
+  v.truePeakDb=Number.isFinite(peak)?+(20*Math.log10(Math.max(peak,1e-9))).toFixed(2):null;
+  if(!Number.isFinite(peak))viol.push('Échantillon invalide après raccord');
+  else if(peak>1)viol.push('Crête après raccord au-dessus de 0 dBFS');
+  v.passed=!viol.length;v.violations=viol;
+  v.buildMs=Math.round(performance.now()-t0);
   const vx=plan.vox,f2=x=>+x.toFixed(2);
   const effects=decks.stems&&vx&&vx.script?plan.effects:decks.stems&&vx?[...(plan.effects||[]).filter(e=>e.type!=='midSwap'),
     {type:'voxOut',start:f2((vx.tVa??vx.Tm)-(vx.beat||0.5)),end:f2(vx.tVa??vx.Tm)},
@@ -1258,10 +1297,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const passed=[],maxPredictedRenders=2;
   const finish=async candidate=>{
     const {r,p,quality}=candidate;
-    const preferStemRender=plan=>{
-      const upgraded=scoreVerifiedTransition(plan), original=quality||scoreVerifiedTransition(r.plan);
-      return (upgraded.adjustedScore??upgraded.score)>=(original.adjustedScore??original.score);
-    };
+    const preferStemRender=plan=>preferRender(r.plan,plan);
     r.plan.attempts=log.filter(x=>!x.skipped).length;
     r.plan.buildTotalMs=Math.round(performance.now()-t0);
     r.plan.attemptLog=log;

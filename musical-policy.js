@@ -13,7 +13,12 @@ export function localEvidence(a,b,e,f,n,k){
   const density=x==null||y==null?null:Math.min(x,y);
   const bass=lx==null||ly==null?null:Math.min(lx,ly);
   const continuity=x==null||y==null?0.5:1-Math.abs(x-y);
-  return {phrase,density,bass,bonus:.15*phrase+.06*(continuity-.5)-.08*(density??0)-.05*(bass??0)};
+  // Anticiper les deux mesures qui suivent la sortie de A.
+  const resume=f+Math.ceil(n/k);
+  const tail=activity(b,Math.max(f,resume-2),Math.min(2,resume-f));
+  const next=activity(b,resume,2);
+  const drop=next==null||tail==null?0:unit(tail-next-.15);
+  return {phrase,density,bass,drop,bonus:-.12*drop+.15*phrase+.06*(continuity-.5)-.08*(density??0)-.05*(bass??0)};
 }
 export function musicalRoute(a,b,tm,H){
   const grids=[a.grid,b.grid],conf=Math.min(...grids.map(g=>g.confidence??0));

@@ -132,7 +132,7 @@ export function deckARaw(seg,off,sr,n,p){
    tP…tC : « percussions seules » (tonalités éloignées) : mélodies et basses coupées, seules les batteries jouent ;
    tC : batterie et basse du sortant coupées net, basse (et mélodies si pause) de l'entrant ;
    tVb : la voix de l'entrant arrive (fondu d'un temps) ; sans pause, les mélodies se croisent autour de Tm. */
-export function stemGains(v,side,t){
+function baseStemGains(v,side,t){
   const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),up=(t,a,b)=>1-dn(t,a,b),A=side==='A',bt=v.beat||0.5,cut=0.015,xc=0.03;
   if(v.script==='drop'){
     // Dépouillement et relance : le sortant perd ses mélodies (fondu d'une mesure) puis sa basse (sur un temps fort) et ne garde que
@@ -310,3 +310,35 @@ export function clickRate(L,R,sr,from=0,to=L.length){
   return cnt/((to-from)/sr);
 }
 
+
+// Atténuer seulement les instruments en concurrence avec une voix audible.
+// Les trames de 400 ms sont centrées à 200 ms, puis espacées de 100 ms.
+export function voiceSpace(vox, energy, start, end) {
+  const values = [];
+  let smooth = 0;
+  const count = Math.min(energy.A.vocals.length, energy.B.vocals.length);
+  for (let i=0; i<count; i++) {
+    const t = i*.1+.2;
+    const edge = Math.max(0, Math.min(1,(t-start-.2)/.3,(end-t-.2)/.3));
+    let voice=0, music=0;
+    for (const side of ['A','B']) {
+      const g = baseStemGains(vox,side,t), e=energy[side];
+      voice += e.vocals[i]*g.vocals**2;
+      music += e.otherMid[i]*g.other**2;
+    }
+    const target = voice>1e-7 && music>1e-7
+      ? Math.min(1,voice/.001)*music/(music+voice) : 0;
+    smooth += (target-smooth)*(target>smooth ? .55 : .22);
+    values.push(1-.22*edge*smooth);
+  }
+  return values;
+}
+
+export function stemGains(v,side,t) {
+  const gains = baseStemGains(v,side,t), curve=v.voiceSpace;
+  if (!curve) return gains;
+  const x=(t-.2)*10, i=Math.floor(x);
+  if (i>=0 && i+1<curve.length)
+    gains.other *= curve[i]+(curve[i+1]-curve[i])*(x-i);
+  return gains;
+}

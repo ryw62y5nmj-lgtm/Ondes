@@ -9,7 +9,7 @@
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
 import {incomingSourceAt} from './mix-clock.js?v=2612210600';
-import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201806';
+import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612220800';
 import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612210600';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -641,3 +641,28 @@ function rolesTxt(stages,i){const r=[];if(stages.some(s=>s.src.other===i))r.push
 
 
 
+
+// Réutiliser les spectres déjà en mémoire sans bloquer la lecture ni lancer de séparation.
+export function localHarmonyReader(a,b,framesA,framesB) {
+  if(!framesA?.length || !framesB?.length)return null;
+  const reader=(analysis,frames)=>{
+    const db=analysis.grid.downbeats, cache=new Map();
+    return i=>{
+      if(!Number.isFinite(db[i+1]))return null;
+      if(!cache.has(i)){
+        const v=barChroma(frames,db[i],db[i+1]);
+        cache.set(i,v.some(x=>x>0)?v:null);
+      }
+      return cache.get(i);
+    };
+  };
+  const left=reader(a,framesA),right=reader(b,framesB);
+  return (e,f,n,k)=>{
+    const A=[],B=[];
+    for(let i=0;i<n;i++){
+      const x=left(e+i),y=right(f+Math.floor(i/k));
+      if(x&&y){A.push(x);B.push(y)}
+    }
+    return A.length>=Math.max(1,n/2)?harmScore(A,B,0).score:null;
+  };
+}
