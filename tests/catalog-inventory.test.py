@@ -1,10 +1,30 @@
 import importlib.util
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 spec=importlib.util.spec_from_file_location("catalog",Path(__file__).parent.parent/"scripts/catalog-inventory.py")
 catalog=importlib.util.module_from_spec(spec);spec.loader.exec_module(catalog)
 
 class Catalog(unittest.TestCase):
+    def test_prepare_requires_audio_tools_before_download(self):
+        loader=importlib.util.spec_from_file_location("prepare",Path(__file__).parent.parent/"scripts/prepare-catalog-batch.py")
+        prepare=importlib.util.module_from_spec(loader);loader.loader.exec_module(prepare)
+        with patch.object(prepare.shutil,"which",return_value=None):
+            with self.assertRaisesRegex(RuntimeError,"ffmpeg, ffprobe"):
+                prepare.prepare("never-read.json","never-create")
+
+    def test_workflow_requires_audio_evidence(self):
+        workflow=(Path(__file__).parent.parent/".github/workflows/full-catalog-training.yml").read_text()
+        self.assertIn("apt-get install -y -qq ffmpeg",workflow)
+        self.assertIn("No audio prepared",workflow)
+        self.assertIn("No actual transition measurements",workflow)
+        self.assertIn("No usable audio evidence",workflow)
+
+    def test_full_catalog_campaign_is_manual_only(self):
+        workflow=(Path(__file__).parent.parent/".github/workflows/full-catalog-training.yml").read_text()
+        self.assertIn("workflow_dispatch:",workflow)
+        self.assertNotIn("pull_request:",workflow)
+
     def test_explicit_licensing(self):
         for url in ["http://creativecommons.org/licenses/by/3.0/us/","https://creativecommons.org/licenses/by/4.0","https://creativecommons.org/publicdomain/zero/1.0/"]:
             self.assertIsNotNone(catalog.license_from_url(url))

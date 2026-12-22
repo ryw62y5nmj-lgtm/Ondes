@@ -1,11 +1,5 @@
 name: Ondes full licensed catalogue
 on:
-  pull_request:
-    paths:
-      - 'scripts/catalog-inventory.py'
-      - 'scripts/prepare-catalog-batch.py'
-      - 'scripts/aggregate-catalog.mjs'
-      - '.github/workflows/full-catalog-training.yml'
   workflow_dispatch:
     inputs:
       start_batch:
@@ -30,7 +24,7 @@ jobs:
   inventory:
     # Standard Linux runners are free for public repositories. Do not start a
     # large campaign on a private fork or after a visibility change.
-    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -92,16 +86,29 @@ jobs:
         with:
           name: catalogue-inventory
           path: inventory
+      - name: Install and verify actual audio tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -version
+          ffprobe -version
+          google-chrome --version
       - name: Prepare licensed batch
         env:
           BATCH: ${{ matrix.batch }}
-        run: python scripts/prepare-catalog-batch.py --batch "inventory/batch-$BATCH.json" --output "$RUNNER_TEMP/catalog"
+        run: |
+          python scripts/prepare-catalog-batch.py --batch "inventory/batch-$BATCH.json" --output "$RUNNER_TEMP/catalog"
+          mkdir -p batch-results
+          cp "$RUNNER_TEMP/catalog/manifest.json" batch-results/attribution.json
+          python -c "import json; d=json.load(open('batch-results/attribution.json')); assert d['tracks'], 'No audio prepared; inspect exclusions'"
       - name: Analyze and measure actual audio transitions
         env:
           ONDES_CHROME: google-chrome
           ONDES_TIMEOUT_MS: '3600000'
           ONDES_FMA_MAX_PAIRS: '100'
-        run: node scripts/train-fma.mjs "$RUNNER_TEMP/catalog" batch-results
+        run: |
+          node scripts/train-fma.mjs "$RUNNER_TEMP/catalog" batch-results
+          python -c "import json; d=json.load(open('batch-results/campaign.json')); assert d['measured'] > 0, 'No actual transition measurements'"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -147,3 +154,6 @@ jobs:
           name: full-catalog-results
           path: catalog-results/
           retention-days: 30
+      - name: Require actual aggregate measurements
+        run: |
+          python -c "import json; d=json.load(open('catalog-results/report.json')); assert d['analyzed'] > 0 and d['usablePairs'] > 0, 'No usable audio evidence; no trained model'"

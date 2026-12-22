@@ -23,4 +23,5 @@ jobs:
           python -m pip install "fastapi==0.116.1" "httpx==0.28.1"
           python tests/ace-service.test.py
           python tests/ace-modal.test.py
+          python tests/catalog-inventory.test.py
 

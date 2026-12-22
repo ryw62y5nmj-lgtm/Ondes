@@ -37,10 +37,10 @@ export function musicalRoute(a,b,tm,H){
 }
 export function enhancementPolicy(route,tech,align,evidence,rate){
   const stable=['natural','guarded','separate'].includes(route.kind)&&align&&rate.every(([,r])=>r>=.85&&r<=1.15);
-  const grandMix=stable&&!['loop','percussion-bridge'].includes(tech);
+  const grandMix=stable;
   const separate=align&&route.kind==='separate'&&evidence.density!=null&&evidence.density>.55;
   const reason=grandMix?'Annonce possible sur le préambule du titre suivant':
     !stable?'Le raccord simple préserve le calage et le timbre':
-    'La technique garde le rythme du titre sortant';
+    'Le calage du raccord ne permet pas une annonce sûre';
   return {grandMix,separate,reason};
 }

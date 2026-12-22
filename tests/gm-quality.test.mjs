@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {grandMixHandoffEnd,buildGrandMix,gmOps,gmGains,incomingStage} from '../grandmix.js';
+import {grandMixHandoffEnd,grandMixPlaybackWindow,buildGrandMix,gmOps,gmGains,incomingStage} from '../grandmix.js';
 
 const sr=22050;
 const beats=Array.from({length:400},(_,i)=>i/2);
@@ -21,6 +21,23 @@ test('aucune séparation si les deux familles sont harmoniquement incompatibles'
  let calls=0;
  const r=await buildGrandMix({...setup(6),incomingMelodyOnly:true,separate:()=>calls++});
  assert.equal(r.ok,false);assert.match(r.why,/accord insuffisant/);assert.equal(calls,0);
+});
+test('harmonie incompatible : conserve la transition et peut annoncer la batterie seule',async()=>{
+ const engine={async call(m){
+   if(m.op==='gmStretch')return {L:samples.slice(0,m.n),R:samples.slice(0,m.n),i0:0,align:{ok:true,afterMs:0,clockPreserved:true}};
+   return gmOps[m.op](m);
+ }};
+ const separate=async(L,R)=>({drums:{L,R}});
+ const r=await buildGrandMix({...setup(6),engine,separate});
+ assert.ok(r.ok,r.why);assert.deepEqual(r.gm.melodyRelease.roles,['drums']);
+ assert.deepEqual(r.gm.donors[0].roles,['drums']);
+ assert.match(r.gm.donors[0].note,/percussions seules/);
+});
+test('GrandMix reste visible jusqu’au relais quand il est intégré, sinon avant le raccord seulement',()=>{
+ assert.deepEqual(grandMixPlaybackWindow(8,12,20,26,true),{mode:'joined',end:26});
+ assert.deepEqual(grandMixPlaybackWindow(8,12,20,26,false),{mode:'preview',end:20});
+ assert.equal(grandMixPlaybackWindow(8,20,20,26,false),null);
+ assert.equal(grandMixPlaybackWindow(19.8,20,20,26,false),null);
 });
 test('quatre mesures suffisent pour annoncer B sur un long recouvrement, préambule intact',async()=>{
  let calls=0;

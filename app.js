@@ -9,8 +9,8 @@ import {SITE} from './config.js?v=2612221300';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612220900';
 import {preferRender,scoreVerifiedTransition} from './transition-quality.js?v=2612220900';
-import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612220900';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221000';
+import {localHarmonyReader,buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,grandMixPlaybackWindow} from './grandmix.js?v=2612221200';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221201';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-7',DB_NAME='onde-v9';
@@ -839,16 +839,22 @@ async function prepareGrandMix(why,signal,worker){
       }catch(e){if(cancelled()||P.sched!==sc)return;console.warn('Raccord GrandMix',e)}
     }
   }
-  if(!installed&&res.ok){GMS.note='Transition AutoMix conservée : GrandMix non raccordé';renderGm(true);return}
+  if(!installed&&res.ok){GMS.note='GrandMix pré-transition · AutoMix conservé';renderGm(true)}
   if(!res.ok){GMS.note='Transition conservée sans GrandMix : '+(res.why||'passage indisponible');renderGm(true);return}
+  const clip=P.sched,plan=clip?.plan,transitionStart=clip?.tStart;
+  if(!clip||clip.kind!=='mix'||!plan){GMS.note='Transition modifiée : GrandMix annulé';renderGm(true);return}
   const tG0=grid(P.startedAt+(res.a0/bsr-P.startPos));
-  const tG1=P.sched.tStart;
   if(tG0<ctx.currentTime+0.5){GMS.note='GrandMix prêt trop tard pour ce titre';renderGm(true);return}
+  const audibleEnd=clip.tClip+(handoff-plan.exit.time)/(plan.aRate?.rA??1);
+  const audibleStart=res.gm.w0<plan.clipStart?tG0+res.gm.w0-(res.a0/bsr):
+    clip.tStart+leadElapsedAtSource(plan.preSec,plan.aRate.rA,res.gm.w0-plan.clipStart);
+  const playback=grandMixPlaybackWindow(tG0,audibleStart,transitionStart,audibleEnd,installed);
+  if(!playback){GMS.note='GrandMix prêt trop près du raccord';renderGm(true);return}
   const buf=ctx.createBuffer(2,res.n,bsr);buf.copyToChannel(res.L,0);buf.copyToChannel(res.R,1);
   const src=ctx.createBufferSource(),g=ctx.createGain(),base=P.baseGain??1,gate=P.gateA;src.buffer=buf;src.connect(g);g.connect(masterIn);
   g.gain.setValueAtTime(0,ctx.currentTime);g.gain.setValueAtTime(0,tG0+0.01);g.gain.linearRampToValueAtTime(base,tG0+0.11);
   gate.gain.cancelScheduledValues(ctx.currentTime);gate.gain.setValueAtTime(1,ctx.currentTime);
-  gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.11);gate.gain.setValueAtTime(1,tG1);
+  gate.gain.setValueAtTime(1,tG0+0.01);gate.gain.linearRampToValueAtTime(0,tG0+0.11);gate.gain.setValueAtTime(1,transitionStart);
   const gmOwner=learningUid(),gmRoles={};
   if(gmOwner&&tr.hash)for(const d of res.gm.donors||[]){
     const donor=S.tracks[d.idx];if(!donor?.hash||donor.hash===tr.hash)continue;
@@ -856,13 +862,10 @@ async function prepareGrandMix(why,signal,worker){
     for(const role of d.roles||[]){const name=role==='other'?'melody':role;
       if(['melody','drums','bass'].includes(name))gmRoles[name]={ctx:key,pair:tr.hash+':'+donor.hash,voted:false};}
   }
-  const clip=P.sched,plan=clip.plan,skipStart=res.a0/bsr;
+  const skipStart=res.a0/bsr;
   const sourceTime=t=>t<clip.tStart?skipStart+(t-tG0):t<clip.tClip?
     plan.clipStart+leadSourceOffset(plan.preSec,plan.aRate.rA,t-clip.tStart):
     plan.exit.time+(t-clip.tClip)*plan.aRate.rA;
-  const audibleStart=res.gm.w0<plan.clipStart?tG0+res.gm.w0-skipStart:
-    clip.tStart+leadElapsedAtSource(plan.preSec,plan.aRate.rA,res.gm.w0-plan.clipStart);
-  const audibleEnd=clip.tClip+(handoff-plan.exit.time)/plan.aRate.rA;
   const finish=()=>{
     if(GMS.sched?.src!==src)return;
     if(gmOwner&&gmOwner===learningUid()&&Object.keys(gmRoles).length){
@@ -870,8 +873,8 @@ async function prepareGrandMix(why,signal,worker){
     }
     GMS.sched=null;renderGm(true);
   };
-  src.start(tG0);src.stop(tG1);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{}};
-  GMS.sched={tG0,tG1:audibleEnd,audibleStart,sourceTime,finish,src,g,gate,gm:res.gm,clipT0:res.clipT0,idx:i,metrics:res.metrics};GMS.note='';
+  src.start(tG0);src.stop(transitionStart);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{}};
+  GMS.sched={tG0,tG1:playback.end,mode:playback.mode,audibleStart,sourceTime,finish,src,g,gate,gm:res.gm,clipT0:res.clipT0,idx:i,metrics:res.metrics};GMS.note='';
   const M=res.metrics;prepLog('GrandMix · programmé à '+time(res.gm.w0)+' : '+res.gm.nb+' mesures · '+M.sepCalls+' séparations · '+Math.round(M.ms/1000)+' s de préparation · niveau '+M.medianDevDb+' dB (bosse max '+M.bumpDb+') · limiteur '+M.limitDb+' dB');
   renderGm(true);
 }
@@ -887,7 +890,7 @@ function renderGm(force=false){
     const h=document.createElement('div');h.className='gm-head';h.innerHTML='<b>GrandMix</b>';const p=document.createElement('div');p.className='gm-note';p.textContent=GMS.note;el.append(h,p);return}
   if(gmBuilt===g&&!force)return;gmBuilt=g;el.hidden=false;el.replaceChildren();
   const gm=g.gm,nm=d=>esc((gm.donors[d]?.name||'?').replace(/\.(mp3|flac|wav|m4a|aac)$/i,''));
-  const h=document.createElement('div');h.className='gm-head';h.innerHTML='<b>GrandMix</b><span>'+time(gm.w0)+' → '+time(gm.w1)+' · '+gm.nb+' mesures</span>';
+  const h=document.createElement('div');h.className='gm-head';h.innerHTML='<b>GrandMix</b><span>'+time(gm.w0)+' → '+time(gm.w1)+' · '+gm.nb+' mesures'+(g.mode==='preview'?' · avant le raccord':' · intégré au raccord')+'</span>';
   const strip=document.createElement('div');strip.className='gm-strip';
   for(const s of gm.stages){const d=document.createElement('span');d.style.flexGrow=String(s.t1-s.t0);d.style.background=GM_COL[gmKind(s)];strip.append(d)}
   const cur=document.createElement('i');cur.id='gmCursor';strip.append(cur);

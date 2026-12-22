@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import urllib.parse
 import urllib.request
@@ -39,6 +40,8 @@ def normalize(raw,track,out):
     return {**track,"sha256":digest,"duration":duration,"audioFile":name,"windows":"full"}
 
 def prepare(manifest,output,audio=None):
+    missing_tools=[name for name in ("ffmpeg","ffprobe") if not shutil.which(name)]
+    if missing_tools:raise RuntimeError("Missing required audio tools: "+", ".join(missing_tools))
     tracks=json.loads(Path(manifest).read_text(encoding="utf-8"))
     out=Path(output);out.mkdir(parents=True,exist_ok=True)
     raw=out/"temporary-audio";picked=[];skipped=[]
