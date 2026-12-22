@@ -1,7 +1,7 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612210600';
 import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612201806';
-import {gmOps} from './grandmix.js?v=2612212334';
+import {gmOps} from './grandmix.js?v=2612221900';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
@@ -164,6 +164,7 @@ self.onmessage=e=>{
     }else{throw new Error('Opération audio inconnue')}
   }catch(err){self.postMessage({id:m.id,ok:false,error:String(err&&err.stack||err)})}
 };
+
 
 
 
