@@ -75,7 +75,10 @@ export function scoreVerifiedTransition(plan, weights = QUALITY_WEIGHTS) {
   const score = coverage
     ? entries.reduce((sum, [key, weight]) => sum + weight * (components[key] ?? 0), 0) / coverage
     : 0;
-  return {score: +score.toFixed(4), coverage: +coverage.toFixed(4), components};
+  const confidence = coverage / entries.reduce((sum, [, weight]) => sum + weight, 0);
+  // Shrink incomplete evidence toward zero rather than rewarding missing measurements.
+  const adjustedScore = score * (0.75 + 0.25 * confidence);
+  return {score: +score.toFixed(4), adjustedScore: +adjustedScore.toFixed(4), coverage: +coverage.toFixed(4), components};
 }
 
 export function rankVerifiedTransitions(candidates) {
@@ -84,7 +87,7 @@ export function rankVerifiedTransitions(candidates) {
     ? passed.filter(x => !x.plan.fallback)
     : passed.filter(x => x.plan.fallback).slice(0, 1);
   return eligible.sort((a, b) =>
-    b.quality.score - a.quality.score ||
+    (b.quality.adjustedScore ?? b.quality.score) - (a.quality.adjustedScore ?? a.quality.score) ||
     (b.plan.scores?.total ?? 0) - (a.plan.scores?.total ?? 0) ||
     a.index - b.index);
 }
