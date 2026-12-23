@@ -10,7 +10,7 @@
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
 import {incomingSourceAt} from './mix-clock.js?v=2612210600';
 import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201806';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612210600';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612231400';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
