@@ -7,11 +7,11 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612201806';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612230100';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612221900';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612231400';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612231400';
 
 const $=id=>document.getElementById(id);
-const CACHE_VER='v9-7',DB_NAME='onde-v9';
+const CACHE_VER='v9-8',DB_NAME='onde-v9';
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem('onde-v9-'+k);localStorage.setItem('onde-v9-'+k,v)}catch{return null}};
 const time=s=>{s=Math.max(0,isFinite(s)?s:0);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -37,7 +37,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612221900');
+  const worker=createEngine('engine-worker.js?v=2612231400');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -75,7 +75,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612221900'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612231400'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -111,7 +111,7 @@ async function addFiles(list){
       if(S.tracks.some(x=>x.hash===hash)){dup.push(f.name);continue}
       t.hash=hash;t.tagBpm=readBpmTag(bytes);S.tracks.push(t);fresh.push(t);renderAll();
       let r=await cacheGet(key),from='analyse';
-      if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
+      if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis?.version==='v9-tempo7'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
       if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
       t.analysis=r.analysis;t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
