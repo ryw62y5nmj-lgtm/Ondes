@@ -106,7 +106,46 @@ function cubic(x,p){const i=Math.floor(p),t=p-i,x0=x[i-1]||0,x1=x[i]||0,x2=x[i+1
 /* Matière brute de A dans le temps du clip : lecture simple, boucle (raccords en fondu de 12 ms qui finissent pile sur le point de bouclage), ou frein (vitesse variable, interpolation cubique). */
 export function deckARaw(seg,off,sr,n,p){
   const L=new Float32Array(n),R=new Float32Array(n),endA=Math.round((p.Lo+0.02)*sr),fo=Math.round(0.005*sr);
-  if(p.loop){
+  const steps=p.loop?.steps;
+  const staged=Array.isArray(steps)&&steps.length>0&&steps.length<=16&&
+    Number.isFinite(p.loop.start)&&p.loop.start>=0&&Number.isFinite(p.loop.len)&&p.loop.len>0&&
+    steps.every(s=>Number.isFinite(s?.len)&&s.len>0&&s.len<=p.loop.len+1e-6&&
+      Number.isInteger(s.repeats)&&s.repeats>0&&s.repeats<=64);
+  if(staged){
+    const stop=Math.min(n,endA),start=Math.min(stop,Math.round(p.loop.start*sr));
+    for(let i=0;i<start;i++){L[i]=seg.L[off+i]||0;R[i]=seg.R[off+i]||0}
+    let pos=start,last=null;
+    // Chaque étape garde une copie de la matière réellement jouée, y compris
+    // les jonctions des étapes précédentes. Le préfixe sert au fondu avant saut.
+    const capture=len=>{
+      const size=Math.max(1,Math.min(Math.round(len*sr),Math.max(1,off+pos)));
+      const xf=Math.min(Math.round(0.012*sr),size>>2);
+      const l=new Float32Array(size+xf),r=new Float32Array(size+xf);
+      for(let j=0;j<size+xf;j++){
+        const k=pos-size-xf+j;
+        l[j]=k>=0?L[k]:(seg.L[off+k]||0);
+        r[j]=k>=0?R[k]:(seg.R[off+k]||0);
+      }
+      return {size,xf,l,r};
+    };
+    const repeat=(v,limit)=>{
+      const {size,xf,l,r}=v;
+      for(let u=0;u<xf;u++){
+        const i=pos-xf+u;if(i<0)continue;
+        const w=0.5-0.5*Math.cos(Math.PI*(u+0.5)/xf);
+        L[i]=L[i]*(1-w)+l[u]*w;R[i]=R[i]*(1-w)+r[u]*w;
+      }
+      const count=Math.min(size,limit-pos);
+      if(count>0){L.set(l.subarray(xf,xf+count),pos);R.set(r.subarray(xf,xf+count),pos);pos+=count}
+    };
+    for(const step of steps){
+      if(pos>=stop)break;
+      last=capture(step.len);
+      for(let j=0;j<step.repeats&&pos<stop;j++)repeat(last,stop);
+    }
+    // Les quelques millisecondes après Lo restent raccordées au dernier tour.
+    while(last&&pos<stop)repeat(last,stop);
+  }else if(p.loop){
     const iS=Math.round(p.loop.start*sr),Ls=Math.max(1,Math.round(p.loop.len*sr)),L0=off+iS-Ls,xf=Math.min(Math.round(0.012*sr),Ls>>2);
     for(let i=0;i<Math.min(n,endA);i++){const k=i<iS?off+i:L0+((i-iS)%Ls);L[i]=seg.L[k]||0;R[i]=seg.R[k]||0}
     for(let sm=iS;sm<Math.min(n,endA);sm+=Ls){ // le passage qui précède chaque point de bouclage glisse vers ce qui précède le début de la boucle
