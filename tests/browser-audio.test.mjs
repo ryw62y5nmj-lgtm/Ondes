@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
@@ -46,7 +46,9 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre rac
   const profile=await mkdtemp(join(tmpdir(),'ondes-'));
   let resolve,reject;
   const done=new Promise((ok,fail)=>{resolve=ok;reject=fail});
-  const modules=new Set(['analysis.js','engine.js','engine-worker.js','dsp.js','grandmix.js','mix-clock.js','musical-policy.js','crossfade.js','dj-fx-plan.js','double-drop.js','effects.js']);
+  // Les nouveaux modules du moteur sont disponibles au navigateur sans liste à maintenir.
+  const entries=await readdir(new URL('../',import.meta.url),{withFileTypes:true});
+  const modules=new Set(entries.filter(e=>e.isFile()&&e.name.endsWith('.js')).map(e=>e.name));
   const server=createServer(async(req,res)=>{
     const file=new URL(req.url,'http://localhost').pathname.slice(1);
     if(!file){
