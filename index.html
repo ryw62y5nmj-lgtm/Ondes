@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
 <title>Ondes</title>
-<meta name="ondes-build" content="2612231401">
+<meta name="ondes-build" content="2612231600">
 <meta name="theme-color" content="#151922">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="assets/icone-180.png">
@@ -86,6 +86,15 @@
 </div>
 <progress id="mixProgress" max="1" value="0" aria-label="Progression de la transition"></progress>
 <details class="admin-only" id="mixTools" style="margin:12px 0"><summary style="cursor:pointer;padding:10px 0">Technique, tempo et effets</summary>
+<p><label>Gestes DJ <select id="djFxMode">
+<option value="auto">Automatique</option><option value="off">Désactivés</option>
+<option value="gater">Gater</option><option value="cut">Cut rythmique</option>
+<option value="roll">Boucle courte</option><option value="filter-up">Filtre ouvrant</option>
+<option value="filter-down">Filtre fermant</option><option value="scratch">Scratch</option>
+<option value="highpass-up">Passe-haut montant</option><option value="highpass-down">Passe-haut descendant</option>
+<option value="spinback">Retour disque</option><option value="brake">Frein</option>
+<option value="double-drop">Double relance si compatible</option>
+</select></label></p>
 <p class="admin-only"><label>Durée maximale de l’annonce GrandMix <select id="gmBars"><option value="8" selected>8 mesures · équilibré</option><option value="4">4 mesures · qualité privilégiée</option></select></label></p>
 <div class="strategy-grid admin-only" aria-label="Caractéristiques de la transition">
 <div class="strategy-tile strategy-main"><span>Technique</span><strong id="strategyName">—</strong></div>
@@ -182,7 +191,7 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612231401"></script>
+<script type="module" src="app.js?v=2612231800"></script>
 </body>
 </html>
 

@@ -1,7 +1,8 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612231400';
-import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612201806';
+import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612231600';
 import {gmOps} from './grandmix.js?v=2612231400';
+import {applyDjEffect} from './effects.js?v=2612231800';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
@@ -129,7 +130,11 @@ self.onmessage=e=>{
       if(m.A){
         // sortie travaillée : les « lead » échantillons qui précèdent le clip sont traités dans la même passe, puis séparés
         const lead=m.A.lead|0,withLead=(x,y)=>{if(!lead)return y;const o={L:new Float32Array(lead+y.L.length),R:new Float32Array(lead+y.R.length)};o.L.set(x.L.subarray(0,lead));o.R.set(x.R.subarray(0,lead));o.L.set(y.L,lead);o.R.set(y.R,lead);return o};
-        const raw=withLead(m.A,deckARaw(m.A,m.A.off,sr,n,p)),sA=rawStems(m.stemsA,v=>withLead(v,deckARaw(v,m.A.off,sr,n,p))),d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands||!!lead&&!!(m.cvA.gLow||m.cvA.gMid||m.cvA.gHigh),p.bandsHz,m.wantPre,sA,m.vox&&sA?{...m.vox,side:'A',off:lead}:null);
+        const fx=p.djFx?.side==='A'?{...p.djFx,start:p.djFx.start+lead/sr}:null;
+        const gesture=v=>fx?applyDjEffect(v.L,v.R,sr,fx):v;
+        const raw=gesture(withLead(m.A,deckARaw(m.A,m.A.off,sr,n,p)));
+        const sA=rawStems(m.stemsA,v=>gesture(withLead(v,deckARaw(v,m.A.off,sr,n,p))));
+        const d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands||!!lead&&!!(m.cvA.gLow||m.cvA.gMid||m.cvA.gHigh),p.bandsHz,m.wantPre,sA,m.vox&&sA?{...m.vox,side:'A',off:lead}:null);
         const cut=x=>x.slice(lead);
         out.A={L:cut(d.L),R:cut(d.R)};tr.push(out.A.L.buffer,out.A.R.buffer);
         if(lead){out.Alead={L:d.L.slice(0,lead),R:d.R.slice(0,lead)};tr.push(out.Alead.L.buffer,out.Alead.R.buffer)}
