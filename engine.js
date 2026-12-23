@@ -58,7 +58,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612221900'){
+export function createEngine(url='engine-worker.js?v=2612231400'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -163,15 +163,30 @@ function applyFx(automation,fx,floorHz,tech){
     'B.hpfHz':v=>v<=floorHz?v:Math.min(5000,floorHz*Math.pow(v/floorHz,kI)),'B.lpfHz':v=>Math.max(250,20000*Math.pow(v/20000,kI))};
   for(const o of automation){const m=map[o.target];if(m)o.points=o.points.map(p=>({...p,v:m(p.v)}))}
 }
+// Les anciennes analyses ne possèdent pas roleConfidence. Leurs étiquettes
+// restent utilisables avec une confiance modérée.
+export function transitionSectionProfile(a,b){
+  const section=(s,label,start,end)=>{
+    if(!s||s.label!==label)return {seconds:0,confidence:0};
+    const confidence=Number.isFinite(s.roleConfidence)?clamp(s.roleConfidence,0,1):0.55;
+    if(confidence<0.55)return {seconds:0,confidence};
+    return {seconds:Math.max(0,Math.min(end,s.end)-Math.max(start,s.start))||0,confidence};
+  };
+  const sa=a.sections||[],sb=b.sections||[];
+  return {
+    intro:section(sb[0],'intro?',b.audible?.start??0,b.audible?.end??b.durationSec),
+    outro:section(sa.at(-1),'outro?',a.audible?.start??0,a.audible?.end??a.durationSec)
+  };
+}
 export function autoIntensity(a,b){
   const iA=barInfo(a),iB=barInfo(b);
   if(!iA||!iB)return {intensity:'equilibre',reason:'grille de mesures incomplète, réglage moyen'};
   const tm=tempoMatch(a,b),H=harmony(a,b),gap=Math.abs(tm.gap)*100,f=v=>v.toFixed(0);
   if(tm.mode==='echo')return {intensity:'equilibre',reason:'tempos trop éloignés ('+f(gap)+' %) : sortie sans étirement de durée moyenne'};
   if(H.tier==='clash')return {intensity:'discret',reason:'tonalités éloignées ('+a.key.camelot+' → '+b.key.camelot+') : recouvrement court pour limiter la dissonance'};
-  const sB=b.sections||[],sA=a.sections||[],first=sB[0],last=sA[sA.length-1];
-  const intro=first&&first.label==='intro?'?Math.max(0,first.end-Math.max(b.audible.start,first.start)):0;
-  const outro=last&&last.label==='outro?'?Math.max(0,Math.min(a.audible.end,last.end)-last.start):(a.fadeOut?Math.max(0,a.audible.end-a.fadeOut.start):0);
+  const profile=transitionSectionProfile(a,b);
+  const intro=profile.intro.seconds;
+  const outro=profile.outro.seconds||(a.fadeOut?Math.max(0,a.audible.end-a.fadeOut.start):0);
   const close=['identical','relative','adjacent'].includes(H.tier);
   if(tm.mode==='ramp'){
     if(gap>15)return {intensity:'discret',reason:'écart de tempo de '+f(gap)+' % : étirement fort, recouvrement court'};
@@ -306,14 +321,21 @@ function autoTech(tech,cfg,c){
       fx.push({type:'teaser',start:f2(tt),end:f2(tt+len)});break}
     case 'blend-eq':{
       extra.bands=true;extra.bandsHz=BANDS_HZ;
+      const softOut=(c.sectionProfile?.outro.seconds||0)>=8&&!c.clash;
+      const clearIntro=(c.sectionProfile?.intro.seconds||0)>=8;
+      const midIn=clearIntro?.18:.25,midFull=clearIntro?.78:.7;
+      const midOut=softOut?.45:.35,midEnd=softOut?.96:.9;
       out.push({target:'A.gain',points:[Pt(0,1),Pt(Lo,1)]},{target:'B.gain',points:[Pt(0,1),Pt(Lo,1)]},
-        {target:'A.gHigh',points:[Pt(0,1),Pt(0.15*Lo,1),Pt(0.6*Lo,0,'cos')]},{target:'A.gMid',points:[Pt(0,1),Pt(0.35*Lo,1),Pt(0.9*Lo,0,'cos')]},{target:'A.gLow',points:aGain},
-        {target:'B.gHigh',points:[Pt(0,0),Pt(0.1*Lo,0),Pt(0.5*Lo,1,'sin')]},{target:'B.gMid',points:[Pt(0,0),Pt(0.25*Lo,0),Pt(0.7*Lo,1,'sin')]},{target:'B.gLow',points:[Pt(0,0),Pt(Lo-aOut,0),Pt(Lo+open,1,'sin')]});
-      fx.push({type:'eqHighIn',start:f2(0.1*Lo),end:f2(0.5*Lo)},{type:'eqHighOut',start:f2(0.15*Lo),end:f2(0.6*Lo)},{type:'eqMidIn',start:f2(0.25*Lo),end:f2(0.7*Lo)},{type:'eqMidOut',start:f2(0.35*Lo),end:f2(0.9*Lo)},bass);break}
+        {target:'A.gHigh',points:[Pt(0,1),Pt(0.15*Lo,1),Pt(0.6*Lo,0,'cos')]},{target:'A.gMid',points:[Pt(0,1),Pt(midOut*Lo,1),Pt(midEnd*Lo,0,'cos')]},{target:'A.gLow',points:aGain},
+        {target:'B.gHigh',points:[Pt(0,0),Pt(0.1*Lo,0),Pt(0.5*Lo,1,'sin')]},{target:'B.gMid',points:[Pt(0,0),Pt(midIn*Lo,0),Pt(midFull*Lo,1,'sin')]},{target:'B.gLow',points:[Pt(0,0),Pt(Lo-aOut,0),Pt(Lo+open,1,'sin')]});
+      fx.push({type:'eqHighIn',start:f2(0.1*Lo),end:f2(0.5*Lo)},{type:'eqHighOut',start:f2(0.15*Lo),end:f2(0.6*Lo)},{type:'eqMidIn',start:f2(midIn*Lo),end:f2(midFull*Lo)},{type:'eqMidOut',start:f2(midOut*Lo),end:f2(midEnd*Lo)},bass);break}
     case 'filter-sweep':{
       const bal=c.balanced&&!c.clash,tsw=bal?Lo/2:Math.max(beat,Math.round(0.3*Lo/beat)*beat),bassF={type:'bass',start:f2(0.3*Lo),end:f2(tsw+open)};
-      out.push({target:'A.gain',points:bal?[Pt(0,1),Pt(Lo,0,'cos')]:[Pt(0,1),Pt(0.7*Lo,1),Pt(Lo,0,'cos')]},{target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(0.5*Lo,150,'exp'),Pt(0.9*Lo,1500,'exp'),Pt(Lo,1500,'exp')]},
-        {target:'B.gain',points:bal?[Pt(0,0),Pt(Lo,1,'sin')]:[Pt(0,0),Pt(0.12*Lo,0),Pt(0.35*Lo,0.14,'smooth'),Pt(0.92*Lo,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,250,'exp'),Pt(tsw,250,'exp'),Pt(tsw+open,25,'exp')]},{target:'B.lpfHz',points:[Pt(0,2500,'exp'),Pt(0.4*Lo,2500,'exp'),Pt(0.9*Lo,20000,'exp'),Pt(Lo,20000,'exp')]});
+      const softOut=(c.sectionProfile?.outro.seconds||0)>=8&&!c.clash;
+      const clearIntro=(c.sectionProfile?.intro.seconds||0)>=8;
+      const hpEnd=softOut?850:1500,lpStart=clearIntro?4200:2500;
+      out.push({target:'A.gain',points:bal?[Pt(0,1),Pt(Lo,0,'cos')]:[Pt(0,1),Pt(0.7*Lo,1),Pt(Lo,0,'cos')]},{target:'A.hpfHz',points:[Pt(0,20,'exp'),Pt(0.5*Lo,150,'exp'),Pt(0.9*Lo,hpEnd,'exp'),Pt(Lo,hpEnd,'exp')]},
+        {target:'B.gain',points:bal?[Pt(0,0),Pt(Lo,1,'sin')]:[Pt(0,0),Pt(0.12*Lo,0),Pt(0.35*Lo,0.14,'smooth'),Pt(0.92*Lo,1,'smooth')]},{target:'B.hpfHz',points:[Pt(0,250,'exp'),Pt(tsw,250,'exp'),Pt(tsw+open,25,'exp')]},{target:'B.lpfHz',points:[Pt(0,lpStart,'exp'),Pt(0.4*Lo,lpStart,'exp'),Pt(0.9*Lo,20000,'exp'),Pt(Lo,20000,'exp')]});
       fx.push({type:'highpassOut',start:0,end:f2(0.9*Lo)},{type:'lowpassIn',start:f2(0.4*Lo),end:f2(0.9*Lo)},bassF);break}
     case 'echo-out':{
       const tb=Math.max(beat,Math.round(Lo*0.25/beat)*beat);extra.bDelay=+tb.toFixed(4);
@@ -348,8 +370,11 @@ function autoTech(tech,cfg,c){
         fx.push({type:'highpassOut',start:f2(Lo-wh),end:f2(Lo)},{type:'eqMidOut',start:f2(m0),end:f2(m1)},{type:'eqMidIn',start:f2(m0),end:f2(m1)});
       }else if(tech==='filter-blend'){
         const w8=Math.min(Lo,Math.max(8*beat,Lo*0.55)),wb=Math.min(w8,Lo*0.55);
-        out.push({target:'A.lpfHz',points:c.balanced?[Pt(0,20000,'exp'),Pt(Lo*.5,6500,'exp'),Pt(Lo,310,'exp')]:[Pt(0,20000,'exp'),Pt(Lo-w8,20000,'exp'),Pt(Lo,310,'exp')]},{target:'B.lpfHz',points:c.balanced?[Pt(0,800,'exp'),Pt(Lo*.5,6500,'exp'),Pt(Lo,20000,'exp')]:[Pt(0,1200,'exp'),Pt(wb,20000,'exp'),Pt(Lo,20000,'exp')]});
-        fx.push({type:'lowpassOut',start:f2(c.balanced?0:Lo-w8),end:f2(Lo),floorHz:310},{type:'lowpassIn',start:0,end:f2(c.balanced?Lo:wb)});
+        const softOut=(c.sectionProfile?.outro.seconds||0)>=8&&!c.clash;
+        const clearIntro=(c.sectionProfile?.intro.seconds||0)>=8;
+        const floor=softOut?700:310,midOut=softOut?9500:6500,beginIn=clearIntro?1600:800,midIn=clearIntro?9000:6500;
+        out.push({target:'A.lpfHz',points:c.balanced?[Pt(0,20000,'exp'),Pt(Lo*.5,midOut,'exp'),Pt(Lo,floor,'exp')]:[Pt(0,20000,'exp'),Pt(Lo-w8,20000,'exp'),Pt(Lo,floor,'exp')]},{target:'B.lpfHz',points:c.balanced?[Pt(0,beginIn,'exp'),Pt(Lo*.5,midIn,'exp'),Pt(Lo,20000,'exp')]:[Pt(0,clearIntro?2000:1200,'exp'),Pt(wb,20000,'exp'),Pt(Lo,20000,'exp')]});
+        fx.push({type:'lowpassOut',start:f2(c.balanced?0:Lo-w8),end:f2(Lo),floorHz:floor},{type:'lowpassIn',start:0,end:f2(c.balanced?Lo:wb)});
       }else if(tech==='highpass-release'){
         const wh=Math.min(Lo,Math.max(6*beat,Lo*0.5));out.push({target:'A.hpfHz',points:c.balanced?[Pt(0,20,'exp'),Pt(Lo*.5,160,'exp'),Pt(Lo,1700,'exp')]:[Pt(0,20,'exp'),Pt(Lo-wh,150,'exp'),Pt(Lo,1700,'exp')]});
         if(c.balanced){out.push({target:'B.lpfHz',points:[Pt(0,2000,'exp'),Pt(Lo*.5,9000,'exp'),Pt(Lo,20000,'exp')]});fx.push({type:'lowpassIn',start:0,end:f2(Lo)})}
@@ -586,6 +611,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const ordered=techniqueOrder(a,b,tm,H,intensity,seed,opts);
   const recent=opts.recentTechniques||[],forced=!!opts.technique;
   const route=opts.adaptive&&!forced?musicalRoute(a,b,tm,H):null;
+  const sectionProfile=transitionSectionProfile(a,b);
   if(route?.kind==='free'){
     const p=fade(route.reason);
     return p?{ok:true,plans:[p]}:{ok:false,code:'AUCUN_POINT',reason:'Temps restant insuffisant pour un fondu'};
@@ -631,11 +657,23 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const preferred=list.filter(t=>FILTERED_TECHNIQUES.has(t)&&t!==last).sort((a,b)=>frequency(a)-frequency(b));
     if(preferred.length){const rest=list.filter(t=>!preferred.includes(t));list.splice(0,list.length,...preferred,...rest)}
   }
+  // Une introduction ou une conclusion reconnue oriente le choix des filtres.
+  // Les techniques restent soumises aux mêmes contrôles de rendu.
+  if(route&&['natural','guarded','separate'].includes(route.kind)&&
+      (sectionProfile.intro.seconds>0||sectionProfile.outro.seconds>0)){
+    const preference=route.kind==='separate'?['filter-sweep','highpass-release']:
+      route.kind==='natural'&&sectionProfile.intro.seconds>=8&&sectionProfile.outro.seconds<8?
+        ['blend-eq','filter-blend','filter-sweep']:
+      sectionProfile.intro.seconds>=8||sectionProfile.outro.seconds>=8?
+        ['filter-blend','filter-sweep','highpass-release']:['filter-sweep','filter-blend','highpass-release'];
+    const chosen=preference.filter(t=>list.includes(t)&&t!==repeated);
+    list.splice(0,list.length,...chosen,...list.filter(t=>!chosen.includes(t)));
+  }
   const note=ordered.note;
   const fFirst=Math.max(0,iB.db.findIndex(t=>t>=b.audible.start-0.1));
   const entryMode=opts.entryMode==='dj'?'dj':'debut';
   // « debut » : B démarre sur son premier temps fort audible (rien n'est sauté) ; « dj » : l'intro peut être sautée (jusqu'à 32 mesures)
-  const s0B=(b.sections||[])[0],introEnd=entryMode!=='dj'||!s0B?b.audible.start:s0B.label==='intro?'?s0B.end:Math.min(s0B.end,b.audible.start+16*iB.barDur);
+  const s0B=(b.sections||[])[0],introEnd=entryMode!=='dj'||!s0B?b.audible.start:sectionProfile.intro.seconds>0?s0B.end:Math.min(s0B.end,b.audible.start+16*iB.barDur);
   const entriesAll=entryMode==='dj'&&route?.kind!=='free'&&route?.kind!=='release'
     ?[...new Set([fFirst,2,4,8,12,16,24,32,...(route?(b.sections||[]).map(x=>x.startBar).filter(i=>i>fFirst&&i<=32):[])])].sort((a,b)=>a-b):[fFirst];
   // Le partage est calculé par candidat, à partir des tempos dans les zones jouées.
@@ -708,9 +746,13 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const score=spec.vocal?0.38*sExit+0.15*sEntry+0.37*sVoc+0.1*lvl+jitter:spec.drop?0.3*sExit+0.12*sEntry+0.33*sDrop+0.17*aLive+0.08*lvl+jitter:0.5*sExit+0.3*sEntry+0.2*lvl+jitter;
           const evidence=route?localEvidence(a,b,e,f,N,local.k):null;
           // Une annonce ne doit pas faire sauter un couplet. Seule une intro détectée est admissible.
-          if(route&&f>fFirst&&(s0B?.label!=='intro?'||f-fFirst>8||tf-b.audible.start>24))continue;
+          if(route&&f>fFirst&&(!sectionProfile.intro.seconds||f-fFirst>8||tf-b.audible.start>24))continue;
           const preview=route&&opts.grandMix&&['natural','guarded','separate'].includes(route.kind)&&f>fFirst&&tf-b.audible.start>=1.9*iB.barDur/local.k ? .105:0;
-          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,score:score+(evidence?.bonus||0)+preview,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
+          const outroSection=sectionProfile.outro.seconds>0?a.sections?.at(-1):null;
+          const introSection=sectionProfile.intro.seconds>0?b.sections?.[0]:null;
+          const roleBonus=(outroSection&&t0>=outroSection.start-0.1?0.035*sectionProfile.outro.confidence:0)+
+            (introSection&&tf<=introSection.end+0.1?0.035*sectionProfile.intro.confidence:0);
+          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,score:score+(evidence?.bonus||0)+preview+roleBonus,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
         }
       }
       if(cands.length){cands.sort((x,y)=>y.score-x.score);byN.push({N,cands});if(byN.length>=4)break}
@@ -733,7 +775,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const mk=(tech,c)=>{
     const tm=c.tempo||globalTempo;
     const spec=SPEC[tech],sync=spec.sync,beat=c.barSec/4,hb=c.hold*c.barSec,rb=c.ramp*c.barSec;
-    const {automation,effects,extra}=autoTech(tech,cfg,{...c,harm:H.known?H.score:undefined,clash:H.tier==='clash',balanced:!!route&&sync&&c.mode!=='echo'});
+    const {automation,effects,extra}=autoTech(tech,cfg,{...c,sectionProfile:route?sectionProfile:null,harm:H.known?H.score:undefined,clash:H.tier==='clash',balanced:!!route&&sync&&c.mode!=='echo'});
     // Même les raccords EQ de secours reçoivent un balayage doux, sans séparation.
     if(route&&sync&&['clean-blend','bass-swap','blend-eq'].includes(tech)){
       const Lo=c.Lo, start=Lo*0.55, end=Lo*0.55;
