@@ -560,8 +560,9 @@ export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handof
   if(normal.ok)return {...normal,overlapOnly:false};
   if(melodyOnly)return normal;
   const overlap=gmWindow(a,earliest,limit,estimateSec,handoff,w=>{
-    // Une mesure ou davantage avant le relais, sans empiéter sur le titre B seul.
-    return timely(w)&&w.w0>=entry-.025&&w.w0<=entry+.25*bar&&handoff-w.w0>=.7*bar&&!!anchor(w);
+    // Le début peut suivre l'entrée de B si une durée suffisante reste avant le relais.
+    // L'ancrage conserve la position réellement jouée par B pendant le fondu.
+    return timely(w)&&w.w0>=entry-.025&&handoff-w.w0>=.7*bar&&!!anchor(w);
   },maxBars,true,relayBars);
   return overlap.ok?{...overlap,overlapOnly:true}:normal.late?normal:overlap;
 }
