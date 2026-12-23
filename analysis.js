@@ -197,7 +197,7 @@ function fadeAnalysis(Mraw,hop,dur){
 }
 
 /* ---------- Sections (matrice d'auto-similarité par mesure + nouveauté en damier) ---------- */
-function sectionAnalysis(bars,F,blockPower,hopSec){
+function sectionAnalysis(bars,F,blockPower,hopSec,fades){
   const nb=F.nb,nBar=bars.length-1;
   const vec=[],barLU=[];
   for(let b=0;b<nBar;b++){
@@ -230,9 +230,49 @@ function sectionAnalysis(bars,F,blockPower,hopSec){
     sections.push({startBar:b0,endBar:b1,start:+bars[b0].toFixed(3),end:+bars[b1].toFixed(3),bars:b1-b0,lufs:+mean(barLU.slice(b0,b1)).toFixed(2),boundaryStrength:+nov[b0].toFixed(3),_v:v,repeatGroup:-1})}
   let g=0;const cosv=(a,b)=>{let d=0,x=0,y=0;for(let k=0;k<nb;k++){d+=a[k]*b[k];x+=a[k]**2;y+=b[k]**2}return d/Math.sqrt(x*y+1e-9)};
   for(const s of sections){if(s.repeatGroup>=0)continue;s.repeatGroup=g;for(const t of sections)if(t.repeatGroup<0&&cosv(s._v,t._v)>0.8)t.repeatGroup=g;g++}
-  const bodyLU=median(sections.map(s=>s.lufs));
-  sections.forEach((s,i)=>{delete s._v;s.label=i===0&&s.lufs<bodyLU-1.5?'intro?':i===sections.length-1&&s.lufs<bodyLU-1.5?'outro?':'unknown'});
-  return {sections,novelty:Array.from(nov,v=>+v.toFixed(3)),barLU:barLU.map(v=>+v.toFixed(2))};
+  sections.forEach(s=>delete s._v);
+  return {sections:classifyEdgeSections(sections,barLU,fades),novelty:Array.from(nov,v=>+v.toFixed(3)),barLU:barLU.map(v=>+v.toFixed(2))};
+}
+
+// Indices relatifs au titre. Une section calme ou un fondu seul ne suffit pas
+// à identifier avec certitude une intro ou un outro.
+export function classifyEdgeSections(sections,barLU,{fadeIn,fadeOut}={}){
+  if(!Array.isArray(sections)||!sections.length)return [];
+  const result=sections.map(s=>({...s,label:'unknown',roleConfidence:0}));
+  if(result.length<2||!barLU?.length)return result;
+  for(const [idx,role,fade] of [[0,'intro?',fadeIn],[result.length-1,'outro?',fadeOut]]){
+    const s=result[idx],first=idx===0;
+    const others=result.filter((_,i)=>i!==idx);
+    // Une section répétée dans le corps du titre ressemble davantage à un
+    // couplet ou un refrain. Le niveau du corps est mesuré sans la section testée.
+    const repeated=s.repeatGroup!=null&&s.repeatGroup>=0&&others.some(q=>q.repeatGroup===s.repeatGroup);
+    const body=median(others.map(q=>q.lufs).filter(Number.isFinite));
+    if(!Number.isFinite(s.lufs)||!others.some(q=>Number.isFinite(q.lufs)))continue;
+    const levels=barLU.slice(Math.max(0,s.startBar),s.endBar).filter(Number.isFinite);
+    if(levels.length<2)continue;
+    const span=Math.min(3,Math.max(1,Math.floor(levels.length/2)));
+    const slope=first?mean(levels.slice(-span))-mean(levels.slice(0,span)):
+      mean(levels.slice(0,span))-mean(levels.slice(-span));
+    const boundary=first?result[1].boundaryStrength:s.boundaryStrength;
+    const overlap=fade&&Number.isFinite(fade.start)&&Number.isFinite(fade.end)&&fade.end>fade.start
+      ?clamp((Math.min(s.end,fade.end)-Math.max(s.start,fade.start))/(fade.end-fade.start)):0;
+    const quiet=clamp((body-s.lufs)/5),trend=clamp(slope/4);
+    const boundaryEvidence=clamp((boundary||0)/0.35);
+    // Une courte section unique, séparée d'un corps qui se répète, peut
+    // être une intro ou un outro même si son niveau reste constant.
+    const bodyGroups=new Set(others.filter(q=>q.repeatGroup>=0&&
+      others.some(r=>r!==q&&r.repeatGroup===q.repeatGroup)).map(q=>q.repeatGroup));
+    const shortEdge=levels.length<=Math.max(8,0.75*median(others.map(q=>q.bars||0)))&&
+      levels.length<=0.25*barLU.length;
+    const structure=(!repeated&&shortEdge&&bodyGroups.size>0)?0.26*boundaryEvidence:0;
+    let confidence=0.42*quiet+0.18*trend+0.18*boundaryEvidence+
+      0.22*overlap+(repeated?0:0.12)+structure;
+    if(repeated)confidence-=0.12;
+    if(levels.length>32&&levels.length>barLU.length*0.35)confidence*=0.75;
+    s.roleConfidence=+clamp(confidence).toFixed(3);
+    if(s.roleConfidence>=0.55)s.label=role;
+  }
+  return result;
 }
 
 // Repères locaux relatifs au titre. Le grave spectral ne permet pas de distinguer
@@ -401,7 +441,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   if(ppb&&downbeats.length){const barDur=mi*ppb;while(downbeats[0]-barDur>=0)downbeats.unshift(+(downbeats[0]-barDur).toFixed(4))}
   const beatBpm=ppb?pulseBpm*4/ppb*1:pulseBpm,bars=downbeats.slice();
   if(ppb&&bars.length)bars.push(+(bars[bars.length-1]+mi*ppb).toFixed(4));
-  const sec=ppb?sectionAnalysis(bars,F,loud.blockPower,loud.hopSec):{sections:[],novelty:[],barLU:[]};
+  const sec=ppb?sectionAnalysis(bars,F,loud.blockPower,loud.hopSec,fades):{sections:[],novelty:[],barLU:[]};
   const local=measureActivity(bars,F,onset,sec);
   // points de mix
   const fullEnd=fades.fadeOut?fades.fadeOut.start:fades.audible.end,exits=[],entries=[],nB=bars.length-1;
@@ -430,7 +470,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   const conf=clamp(Math.min(clamp(maxEnh/0.55),0.20*hit+0.15*clamp(1-cv*20)+0.20*meter.confidence+0.25*best.observed+0.20*clamp(margin/0.2)));
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   return {
-    version:'v9-tempo6',id,durationSec:+dur.toFixed(3),
+    version:'v9-tempo7',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
