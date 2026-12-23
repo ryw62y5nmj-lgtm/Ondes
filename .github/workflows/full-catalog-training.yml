@@ -30,14 +30,14 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: python tests/catalog-inventory.test.py
       - name: Restore exact earlier inventory for a resumed campaign
         if: github.event_name == 'workflow_dispatch' && inputs.previous_run != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.previous_run }}
@@ -61,7 +61,7 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('matrix='+json.dumps(matrix,separators=(',',':'))+'\n')
           print('Processing',len(matrix['batch']),'batches')
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: catalogue-inventory
           path: inventory/
@@ -75,14 +75,14 @@ jobs:
       max-parallel: 3
       matrix: ${{ fromJSON(needs.inventory.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: catalogue-inventory
           path: inventory
@@ -109,7 +109,7 @@ jobs:
         run: |
           node scripts/train-fma.mjs "$RUNNER_TEMP/catalog" batch-results
           python -c "import json; d=json.load(open('batch-results/campaign.json')); assert d['measured'] > 0, 'No actual transition measurements'"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: catalog-batch-${{ matrix.batch }}
@@ -124,22 +124,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: catalogue-inventory
           path: inventory
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           pattern: catalog-batch-*
           path: batches
       - name: Load earlier measurements if requested
         if: github.event_name == 'workflow_dispatch' && inputs.previous_run != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.previous_run }}
@@ -149,7 +149,7 @@ jobs:
         run: |
           mkdir -p batches previous
           node scripts/aggregate-catalog.mjs inventory catalog-results batches previous
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: full-catalog-results
           path: catalog-results/
