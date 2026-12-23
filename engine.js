@@ -166,16 +166,18 @@ function applyFx(automation,fx,floorHz,tech){
 // Les anciennes analyses ne possèdent pas roleConfidence. Leurs étiquettes
 // restent utilisables avec une confiance modérée.
 export function transitionSectionProfile(a,b){
-  const section=(s,label,start,end)=>{
+  const section=(s,label,track,start,end)=>{
     if(!s||s.label!==label)return {seconds:0,confidence:0};
     const confidence=Number.isFinite(s.roleConfidence)?clamp(s.roleConfidence,0,1):0.55;
     if(confidence<0.55)return {seconds:0,confidence};
-    return {seconds:Math.max(0,Math.min(end,s.end)-Math.max(start,s.start))||0,confidence};
+    const from=s.start??track.grid?.downbeats?.[s.startBar]??start;
+    const to=s.end??track.grid?.downbeats?.[s.endBar]??end;
+    return {seconds:Math.max(0,Math.min(end,to)-Math.max(start,from))||0,confidence};
   };
   const sa=a.sections||[],sb=b.sections||[];
   return {
-    intro:section(sb[0],'intro?',b.audible?.start??0,b.audible?.end??b.durationSec),
-    outro:section(sa.at(-1),'outro?',a.audible?.start??0,a.audible?.end??a.durationSec)
+    intro:section(sb[0],'intro?',b,b.audible?.start??0,b.audible?.end??b.durationSec),
+    outro:section(sa.at(-1),'outro?',a,a.audible?.start??0,a.audible?.end??a.durationSec)
   };
 }
 export function autoIntensity(a,b){
@@ -662,7 +664,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   if(route&&['natural','guarded','separate'].includes(route.kind)&&
       (sectionProfile.intro.seconds>0||sectionProfile.outro.seconds>0)){
     const preference=route.kind==='separate'?['filter-sweep','highpass-release']:
-      route.kind==='natural'&&sectionProfile.intro.seconds>=8&&sectionProfile.outro.seconds<8?
+      route.kind==='natural'&&sectionProfile.intro.confidence>=0.7&&sectionProfile.intro.seconds>=8&&sectionProfile.outro.seconds<8?
         ['blend-eq','filter-blend','filter-sweep']:
       sectionProfile.intro.seconds>=8||sectionProfile.outro.seconds>=8?
         ['filter-blend','filter-sweep','highpass-release']:['filter-sweep','filter-blend','highpass-release'];
