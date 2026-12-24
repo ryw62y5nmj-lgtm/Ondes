@@ -368,3 +368,11 @@ select.chip-select:hover:not(:disabled){border-color:#75b8d2;filter:none}
 .file-import{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;border-radius:12px;min-height:42px}
 .file-import input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:100px}
 .file-import[aria-disabled=true]{opacity:.55;pointer-events:none}
+
+/* Continuous compositor-driven vinyl motion, independent of UI refresh. */
+@keyframes ondes-vinyl-spin { from { transform:rotate(0deg) } to { transform:rotate(360deg) } }
+.platter-face { transition:none; animation:ondes-vinyl-spin 1.8s linear infinite; animation-play-state:paused; }
+.disc-spinning .platter-face { animation-play-state:running; }
+.disc-center.has-artwork { position:relative; z-index:1; box-shadow:none; }
+.disc-center.has-artwork span { width:5%; }
+@media (prefers-reduced-motion: reduce) { .platter-face { animation:none; } }
