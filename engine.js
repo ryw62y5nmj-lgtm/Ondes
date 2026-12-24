@@ -1026,7 +1026,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           automation.splice(0,automation.length,...curves);
           effects.splice(0,effects.length,{type:'bass',start:t-.015,end:t+.015},{type:'doubleDrop',start:t,end:t+c.barSec});
           extra.bands=true;extra.bandsHz=BANDS_HZ;
-          delete extra.vox;delete extra.cuts;delete extra.allowBassOverlap;lead=null;
+          delete extra.vox;delete extra.cuts;delete extra.allowBassOverlap;delete extra.dominanceProfile;lead=null;
           if(policy){policy.grandMix=false;policy.reason='Double relance préparée sur les deux titres'}
           ex.splice(0,ex.length,'Double relance : les deux sections montent ensemble, les graves passent sur l’attaque.',H.text);
         }
