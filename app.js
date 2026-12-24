@@ -127,6 +127,7 @@ function queueMusicEnrichment(file,hash,key,r){
     const cloud=await enrichImportedAudio(file);
     if(!cloud||!S.tracks.some(t=>t.hash===hash)||!accountActive()||await A.accessToken()!==token)return;
     r.analysis.musicIntelligence=cloud;
+    const track=S.tracks.find(t=>t.hash===hash);if(track){const tags=cloud.tags||{};track.coverTags={...tags,...Object.fromEntries(Object.entries(track.coverTags||{}).filter(([k,v])=>v))};if(!track.coverTags.artist&&cloud.metadata?.status==='matched')track.coverTags.artist=cloud.metadata.artist;if(!track.coverTags.title&&cloud.metadata?.status==='matched')track.coverTags.title=cloud.metadata.title;}
     renderQueue();updatePairPick();deckInfo();
     await cachePut(key,r);
     await A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration});
@@ -150,7 +151,7 @@ async function addFiles(list){
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
       if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
       if(!r.analysis.musicIntelligence)queueMusicEnrichment(f,hash,key,r);
-      t.analysis=r.analysis;t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
+      t.analysis=r.analysis;t.coverTags={...(r.analysis.musicIntelligence?.tags||{}),...Object.fromEntries(Object.entries(t.coverTags||{}).filter(([k,v])=>v))};t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
     }catch(e){console.error(e);t.status='err';t.err=String(e.message||e);bad.push(f.name);if(!S.tracks.includes(t)){S.tracks.push(t)}}
     renderAll();
   }
