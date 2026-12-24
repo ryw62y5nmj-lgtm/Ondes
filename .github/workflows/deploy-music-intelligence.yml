@@ -1,6 +1,9 @@
 name: Deploy Ondes music intelligence
 on:
   workflow_dispatch:
+  push:
+    branches: [feature/music-intelligence-integration]
+    paths: ['.github/workflows/deploy-music-intelligence.yml']
 permissions:
   contents: read
 jobs:
@@ -17,4 +20,5 @@ jobs:
           python-version: '3.11'
       - run: pip install modal
       - run: python -m compileall backend
+      - run: modal app list
       - run: modal deploy backend/modal_app.py
