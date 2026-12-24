@@ -2,13 +2,15 @@
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
 import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition} from './mix-clock.js?v=2612210600';
-import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612210300';
+import {fitRanker,scoreRanker} from './api/ondes-api.js?v=2';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612231600';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612231400';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612231800';
+import {buildGrandMix} from './api/ondes-api.js?v=2';
+import {precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612231400';
+import {analyseFile,planTransition,buildBest,pairScore} from './api/ondes-api.js?v=2';
+import {createEngine,buildTransition,autoIntensity,pairContext,CONFIG,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612231800';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-8',DB_NAME='onde-v9';
