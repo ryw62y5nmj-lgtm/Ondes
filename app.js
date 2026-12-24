@@ -144,7 +144,7 @@ async function addFiles(list){
     try{
       const bytes=await f.arrayBuffer(),hash=await sha256(bytes),key=CACHE_VER+':'+hash;
       if(S.tracks.some(x=>x.hash===hash)){dup.push(f.name);continue}
-      t.hash=hash;t.tagBpm=readBpmTag(bytes);t.coverTags=flacCoverTags(bytes);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}S.tracks.push(t);fresh.push(t);renderAll();
+      t.hash=hash;t.tagBpm=readBpmTag(bytes);t.coverTags=localAudioTags(bytes,f.name);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}S.tracks.push(t);fresh.push(t);renderAll();
       let r=await cacheGet(key),from='analyse';
       if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis?.version==='v9-tempo7'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
@@ -1370,12 +1370,29 @@ function buttons(){
 }
 const coverCache=new WeakMap();
 let coverNetworkTail=Promise.resolve();
+// Read common ID3 text frames locally, without decoding audio.
+function id3CoverTags(buf){
+ const u=new Uint8Array(buf),v=new DataView(buf),out={},names={TIT2:'title',TPE1:'artist',TPE2:'albumartist',TALB:'album',TCON:'genre',TRCK:'track',TPOS:'disc',TDRC:'date',TYER:'date',TCOM:'composer',TSRC:'isrc',TT2:'title',TP1:'artist',TP2:'albumartist',TAL:'album'};
+ const ascii=(p,n)=>String.fromCharCode(...u.subarray(p,p+n)),ss=p=>((u[p]&127)<<21)|((u[p+1]&127)<<14)|((u[p+2]&127)<<7)|(u[p+3]&127);
+ try{if(u.length>=10&&ascii(0,3)==='ID3'&&[2,3,4].includes(u[3])&&!(u[5]&192)){
+ const ver=u[3],h=ver===2?6:10,end=Math.min(u.length,10+ss(6));
+ for(let p=10;p+h<=end;){const id=ascii(p,ver===2?3:4),n=ver===2?(u[p+3]<<16)|(u[p+4]<<8)|u[p+5]:ver===4?ss(p+4):v.getUint32(p+4),q=p+h,e=q+n;if(!n||e>end)break;
+ if(names[id]&&n<16384&&(ver===2||!u[p+9])){const enc=u[q],codec=['windows-1252','utf-16','utf-16be','utf-8'][enc];if(codec)out[names[id]]=new TextDecoder(codec).decode(u.subarray(q+1,e)).replace(/\0/g,' ').trim()}p=e}
+ }
+ if(u.length>=128&&ascii(u.length-128,3)==='TAG'){const p=u.length-128;for(const [k,o,n] of [['title',3,30],['artist',33,30],['album',63,30],['date',93,4]])if(!out[k])out[k]=new TextDecoder('windows-1252').decode(u.subarray(p+o,p+o+n)).replace(/\0/g,'').trim()}
+ }catch{}return out;
+}
+function localAudioTags(buf,name){
+ const tags={...id3CoverTags(buf),...flacCoverTags(buf)};
+ if(!tags.artist&&!tags.title){const m=name.replace(/\.[^.]+$/,'').match(/^(.+?)\s+-\s+(.+)$/);if(m){tags.artist=m[1].trim();tags.title=m[2].trim();tags.inferred=true}}
+ return tags;
+}
 function flacCoverTags(buf){
   const u=new Uint8Array(buf),v=new DataView(buf),out={};
   if(u.length<4||String.fromCharCode(...u.subarray(0,4))!=='fLaC')return out;
   for(let p=4;p+4<=u.length;){const n=(u[p+1]<<16)|(u[p+2]<<8)|u[p+3],e=p+4+n;if(e>u.length)break;
     if((u[p]&127)===4){let q=p+4;try{q+=4+v.getUint32(q,true);if(q+4>e)break;const count=v.getUint32(q,true);q+=4;
-      for(let i=0;i<count&&q+4<=e;i++){const len=v.getUint32(q,true);q+=4;if(q+len>e)break;if(len<4096){const str=new TextDecoder().decode(u.subarray(q,q+len)),k=str.indexOf('=');const name=str.slice(0,k).toLowerCase();if(k>0&&['artist','albumartist','album','title'].includes(name))out[name]=str.slice(k+1).trim()}q+=len}
+      for(let i=0;i<count&&q+4<=e;i++){const len=v.getUint32(q,true);q+=4;if(q+len>e)break;if(len<4096){const str=new TextDecoder().decode(u.subarray(q,q+len)),k=str.indexOf('=');const name=str.slice(0,k).toLowerCase();if(k>0&&['artist','albumartist','album','title','genre','date','tracknumber','discnumber','composer','isrc','label'].includes(name))out[name]=str.slice(k+1).trim()}q+=len}
     }catch{}break}if(u[p]&128)break;p=e;
   }return out;
 }
@@ -1399,7 +1416,7 @@ async function coverFetch(c,label,url){
 }
 function renderCoverDiagnostics(){
   const panel=document.getElementById('coverDiagnosticsOutput');if(!panel)return;
-  const lines=['Version 2612241130'];
+  const lines=['Version 2612241150'];
   for(const [deck,t] of [['deckA',S.tracks[S.cur]],['deckB',S.tracks[S.nextIdx]]]){
     lines.push('','--- '+deck+' ---');if(!t){lines.push('Aucun morceau');continue}
     const c=coverCache.get(t),tags=t.coverTags||{},el=document.querySelector('#'+deck+' .disc-center');
