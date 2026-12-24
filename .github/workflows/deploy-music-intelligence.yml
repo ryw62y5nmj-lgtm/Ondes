@@ -2,8 +2,8 @@ name: Deploy Ondes music intelligence
 on:
   workflow_dispatch:
   push:
-    branches: [feature/music-intelligence-integration]
-    paths: ['.github/workflows/deploy-music-intelligence.yml']
+    branches: [main]
+    paths: ['.github/workflows/deploy-music-intelligence.yml', 'backend/**']
 permissions:
   contents: read
 jobs:
@@ -33,3 +33,4 @@ jobs:
           PY
       - run: modal app list
       - run: modal deploy backend/modal_app.py
+      - run: curl --fail --retry 3 https://ryw62y5nmj-lgtm--ondes-music-intelligence-api.us-east.modal.run/api/v2/health
