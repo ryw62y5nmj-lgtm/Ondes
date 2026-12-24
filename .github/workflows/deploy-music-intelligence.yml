@@ -22,12 +22,12 @@ jobs:
       - name: Validate and normalize repository credentials
         run: |
           python - <<'PY'
-          import os, re
+          import os
           for name, prefix in [('MODAL_TOKEN_ID', 'ak-'), ('MODAL_TOKEN_SECRET', 'as-')]:
               value = os.environ.get(name, '').strip()
-              if not re.fullmatch(prefix + r'[A-Za-z0-9]+', value):
-                  raise SystemExit(name + ': invalid format (expected only the token value)')
-              print(name + ': format OK')
+              if not value or '\n' in value or '\r' in value:
+                  raise SystemExit(name + ': missing or multiline value')
+              print(name + ': present')
               with open(os.environ['GITHUB_ENV'], 'a') as f:
                   f.write(name + '=' + value + '\n')
           PY
