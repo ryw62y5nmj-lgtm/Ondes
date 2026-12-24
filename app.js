@@ -407,14 +407,14 @@ const isAdminView=()=>!document.body.classList.contains('vue-client');
 let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612201900'));
 // Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
 // montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
-const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
-const stemsEnabled=()=>!!(ACC.access&&((ACC.access.is_admin&&ls('stemsExp')==='1')||(clientAI()&&cloudUrl())));
+const clientAI=()=>!!(ACC.access?.active&&SITE.aiForClients!==false);
+const stemsEnabled=()=>!!(clientAI()&&cloudUrl());
 // Séparation dans le cloud (serveur Ondes sur Modal) : adresse dans config.js, remplaçable pour les essais (réglage « cloudUrl »)
 const cloudUrl=()=>String(SITE.cloudStemsUrl||'').trim();
-const cloudOn=()=>clientAI()?!!cloudUrl():ls('stemsCloud')!=='0'&&!!cloudUrl(); // le cloud par défaut ; le calcul sur le téléphone seulement si l'option est décochée
+const cloudOn=()=>!!(clientAI()&&cloudUrl()); // le cloud par défaut ; le calcul sur le téléphone seulement si l'option est décochée
 let cloudMB=0;
 const QUAL_NAME={pro:'pro',haute:'haute',rapide:'rapide'};
-const cloudQual=()=>{if(clientAI())return 'haute';const q=ls('stemsQuality');return QUAL_NAME[q]?q:'pro'};
+const cloudQual=()=> 'haute';
 // chaque étape est aussi notée : si l'app ou la page se ferme, on sait à quelle étape au relancement
 const stemMsg=t=>{const e=$('stemsExpStatus');if(e)e.textContent=t;stemLive=/^Séparation IA \d\/2|^Préparation du modèle|^Téléchargement/.test(t)?'Pistes IA : '+t.replace(/^Séparation IA /,'séparation '):'';if(ls('stemsBusy')==='1')ls('stemsLast',new Date().toLocaleTimeString('fr-FR')+' · '+t)};
 const STEM_BUDGET_MS=window.Capacitor?.isNativePlatform?.()?150000:90000;  // dans l'application, le calcul natif ne bloque pas la page
@@ -530,7 +530,7 @@ function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&
   document.body.classList.toggle('vue-client',!adm||asClient);$('adminPanel').hidden=!adm||asClient;$('clientPreview').hidden=!(adm&&asClient);
   $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';
   const melodyControl=$('incomingMelodyControl'),melodyToggle=$('incomingMelody'),melodyInfo=$('incomingMelodyInfo');
-  const melodyAvailable=!!(ACC.access&&(ACC.access.is_admin?isAdminView():clientAI()));
+  const melodyAvailable=clientAI();
   melodyControl.hidden=!melodyAvailable;melodyToggle.checked=ls('incomingMelody')==='1';
   melodyToggle.disabled=!melodyAvailable||!cloudUrl();
   if(!cloudUrl())melodyInfo.textContent='Option indisponible : le serveur de séparation audio n’est pas configuré.';
@@ -807,9 +807,9 @@ async function saveChroma(key,frames){
     tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error)
   })}catch{}finally{db?.close()}
 }
-const gmAllowed=()=>!!(ACC.access&&(ACC.access.is_admin?isAdminView():clientAI())&&cloudUrl());
+const gmAllowed=()=>!!(clientAI()&&cloudUrl());
 const melodyPreviewOn=()=>ls('incomingMelody')==='1';
-const gmOn=()=>gmAllowed()&&((ACC.access?.is_admin&&ls('grandMix')==='1')||melodyPreviewOn());
+const gmOn=()=>gmAllowed()&&(ls('grandMix')==='1'||melodyPreviewOn());
 function warmPlaylistChroma(){
   if(!gmOn()||P.srcA||S.loading||S.importing)return;
   const priority=[S.tracks[S.cur],S.tracks[S.nextIdx]];
@@ -863,7 +863,7 @@ async function prepareGrandMix(why,signal,worker){
   const keyOf=gmTrackKey;
   const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&k===sc.j&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:t.analysis,isNext:k===sc.j,
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
-  const common={engine:worker,maxBars,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn()&&!(ACC.access?.is_admin&&ls('grandMix')==='1'),A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands, separate:gmSepFor(gen,signal,quality),
+  const common={engine:worker,maxBars,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn()&&ls('grandMix')!=='1',A:{key:keyOf(tr),name:tr.name,analysis:tr.analysis,buffer:tr.buffer},cands, separate:gmSepFor(gen,signal,quality),
     estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
   let res;
   try{
@@ -1475,8 +1475,8 @@ function frame(){
       /préambule|intro/i.test(note)?'introduction trop courte':
       /grille|tempo incompatible|calage non mesurable|pulsation/i.test(note)?'rythme incertain':
       /sépar|serveur|cloud/i.test(note)?'séparation indisponible':'';
-    const enhancement=ACC.access?.is_admin?'GrandMix':'Mélodie anticipée';
-    const label='AutoMix · '+auto+(gmAllowed()?'  |  '+enhancement+' · '+grand+(reason&&grand==='non retenu'?' · '+reason:''):'');
+    const enhancement='GrandMix';
+    const label='AutoMix · '+auto+(gmAllowed()?'  |  '+enhancement+' · '+grand+(isAdminView()&&reason&&grand==='non retenu'?' · '+reason:''):'');
     if(summary.textContent!==label)summary.textContent=label;
   }
   if(!a){const live=$('liveMixInfo');if(live)live.textContent='Tempo de lecture : —';for(const id of ['wave','waveB']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
