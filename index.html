@@ -191,7 +191,16 @@
 <p id="gateMsg" class="gate-msg" role="status"></p>
 </div>
 </div>
-<script type="module" src="app.js?v=2612240500"></script>
+<script>
+document.getElementById('authForm').addEventListener('submit',function(e){
+ e.preventDefault();
+ if(!window.ondesAuthReady) document.getElementById('gateMsg').textContent='Connexion non initialisée : le module Ondes ou Supabase ne s’est pas chargé. Recharge la page ou essaie dans Safari/Chrome.';
+});
+window.addEventListener('error',function(e){
+ if(!window.ondesAuthReady && (e.message || e.target?.tagName==='SCRIPT')) document.getElementById('gateMsg').textContent='Erreur de chargement Ondes. Vérifie la connexion réseau et recharge.';
+},true);
+</script>
+<script type="module" src="app.js?v=2612240510"></script>
 <script type="module" src="api/music-search.js?v=2"></script>
 </body>
 </html>
