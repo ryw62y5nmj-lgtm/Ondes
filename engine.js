@@ -553,7 +553,7 @@ export function adaptiveDominance(automation,Lo,swap,profile=0){
     for(let i=0;i<=Math.ceil(Lo*20);i++)times.add(Math.min(Lo,i/20));
     o.points=[...times].sort((a,b)=>a-b).map(t=>{
       const q=clamp((t-center+width/2)/width), u=q*q*(3-2*q);
-      const cap=side==='A'?1-.82*Math.pow(u,shape):.18+.82*Math.pow(u,shape);
+      const cap=side==='A'?Math.cos(Math.PI/2*Math.pow(u,shape)):.18+.82*Math.sin(Math.PI/2*Math.pow(u,shape));
       const v=curveAt(base,t);
       return Pt(t,Math.min(v,cap));
     });
@@ -712,6 +712,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       natural:['filter-blend','highpass-release','percussion-bridge','filter-sweep','bass-down','blend-eq','bass-swap','clean-blend']
     };
     ordered.list=choices[route.kind];
+    if(route.kind==='natural'&&recent.length){const last=recent.at(-1);const alternatives=ordered.list.filter(t=>t!==last);if(alternatives.length)ordered.list=[...alternatives,last];}
   }
   // Les effets avec coupure restent disponibles sur demande explicite.
   if(!forced){
