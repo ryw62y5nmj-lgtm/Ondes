@@ -36,6 +36,7 @@
 <b id="inName">Fin de file</b><span id="inTempo" class="number">—</span><div class="meter"><div id="gainB"></div></div>
 </div>
 </div>
+<details id="coverDiagnostics" style="margin:8px 0"><summary>Diagnostic des pochettes A/B</summary><button type="button" id="coverDiagnosticsRetry">Relancer la recherche</button><pre id="coverDiagnosticsOutput" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:300px;overflow:auto" aria-live="polite">Importe un morceau pour commencer.</pre></details>
 <div class="current-title"><h1 id="current">Ondes</h1><span id="trackMeta" class="muted">Bibliothèque vide</span></div>
 <div class="wave-well">
 <div class="wave-row"><span class="wave-side">A</span><canvas id="wave" aria-label="Forme d'onde du titre sortant"></canvas></div>
@@ -200,7 +201,7 @@ window.addEventListener('error',function(e){
  if(!window.ondesAuthReady && (e.message || e.target?.tagName==='SCRIPT')) document.getElementById('gateMsg').textContent='Erreur de chargement Ondes. Vérifie la connexion réseau et recharge.';
 },true);
 </script>
-<script type="module" src="app.js?v=2612241110"></script>
+<script type="module" src="app.js?v=2612241120"></script>
 </body>
 </html>
 
