@@ -393,7 +393,7 @@ let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2
 const clientAI=()=>!!(ACC.access&&!ACC.access.is_admin&&ACC.access.active&&SITE.aiForClients!==false);
 const stemsEnabled=()=>!!(ACC.access&&((ACC.access.is_admin&&ls('stemsExp')==='1')||(clientAI()&&cloudUrl())));
 // Séparation dans le cloud (serveur Ondes sur Modal) : adresse dans config.js, remplaçable pour les essais (réglage « cloudUrl »)
-const cloudUrl=()=>String(ls('cloudUrl')||SITE.cloudStemsUrl||'').trim();
+const cloudUrl=()=>String(SITE.cloudStemsUrl||'').trim();
 const cloudOn=()=>clientAI()?!!cloudUrl():ls('stemsCloud')!=='0'&&!!cloudUrl(); // le cloud par défaut ; le calcul sur le téléphone seulement si l'option est décochée
 let cloudMB=0;
 const QUAL_NAME={pro:'pro',haute:'haute',rapide:'rapide'};
