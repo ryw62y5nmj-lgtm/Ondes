@@ -1,0 +1,19 @@
+const finite=x=>typeof x==='number'&&Number.isFinite(x);
+const unit=x=>Math.max(0,Math.min(1,x));
+const series=x=>Array.isArray(x)?x.map(v=>finite(v)?v:null):[];
+export function musicalSignature(a={}){
+ return {version:3,durationSec:finite(a.durationSec)?a.durationSec:null,bpm:finite(a.grid?.beatBPM)?a.grid.beatBPM:null,
+ key:a.key?.camelot||null,beats:series(a.grid?.beats),downbeats:series(a.grid?.downbeats),
+ activity:series(a.perBar?.activity),lowActivity:series(a.perBar?.lowActivity),lufs:series(a.perBar?.barLUFS),phrase:series(a.perBar?.phraseStrength)};
+}
+export const SCORE_WEIGHTS=Object.freeze({rhythm:25,harmony:20,collision:20,energy:15,spectrum:10,diversity:5,learning:5});
+export function mathematicalScore(metrics={}){
+ let sum=0,weight=0;
+ for(const [k,w] of Object.entries(SCORE_WEIGHTS))if(finite(metrics[k])){sum+=w*unit(metrics[k]);weight+=w;}
+ return {score:weight?100*sum/weight:null,coverage:weight/100};
+}
+export function signatureCompatibility(a,b){
+ const x=musicalSignature(a),y=musicalSignature(b),metrics={};
+ if(x.bpm>0&&y.bpm>0){const ratio=x.bpm/y.bpm;metrics.rhythm=unit(1-Math.min(...[.5,1,2].map(k=>Math.abs(Math.log2(ratio/k))))*4);}
+ return mathematicalScore(metrics);
+}
