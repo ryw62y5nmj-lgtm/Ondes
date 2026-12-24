@@ -1396,12 +1396,12 @@ function coverFor(t){
         if(res&&cache)await cache.put(key,res.clone()).catch(()=>{});
       }
       if(res){const b=await res.blob();if(b.size<=5*1024*1024&&/^image\/(jpeg|png|webp)$/.test(b.type)){c.url=URL.createObjectURL(b);deckInfo()}}
-    }catch(e){console.warn('Pochette indisponible',e)}finally{c.pending=false;c.tried=true}
+    }catch(e){console.warn('Pochette indisponible',e)}finally{c.pending=false;c.tried=true;deckInfo()}
   });return null;
 }
 function paintCover(deck,t){
   const el=document.querySelector('#'+deck+' .disc-center');if(!el)return;
-  const url=coverFor(t);el.style.backgroundImage=url?'url("'+url+'")':'';el.style.backgroundSize='cover';el.style.backgroundPosition='center';
+  const url=coverFor(t);el.style.backgroundImage=url?'url("'+url+'")':'';el.style.backgroundSize='cover';el.style.backgroundPosition='center';el.style.width=url?'76%':'';el.title=!t?'':url?'Pochette disponible':coverCache.get(t)?.pending?'Recherche de pochette…':coverCache.get(t)?.tried?'Pochette indisponible':'Pochette en attente d’identification';
 }
 function deckInfo(){
   const c=S.tracks[S.cur],n=S.tracks[S.nextIdx];
