@@ -127,6 +127,7 @@ function queueMusicEnrichment(file,hash,key,r){
     const cloud=await enrichImportedAudio(file);
     if(!cloud||!S.tracks.some(t=>t.hash===hash)||!accountActive()||await A.accessToken()!==token)return;
     r.analysis.musicIntelligence=cloud;
+    renderQueue();updatePairPick();
     await cachePut(key,r);
     await A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration});
   }).catch(e=>console.warn('Analyse cloud indisponible, analyse locale conservée',e));
@@ -211,6 +212,20 @@ function markPlayed(i){
   S.played.add(S.tracks[i].id);
 }
 function candidates(){return S.tracks.map((t,i)=>i).filter(i=>ready(i)&&i!==S.cur)}
+// Cloud evidence adjusts selection only; local beat grid remains authoritative.
+function enrichedPairScore(a,b){
+  const base=pairScore(a,b),x=a?.musicIntelligence?.analysis,y=b?.musicIntelligence?.analysis;
+  if(!x||!y)return base;
+  let sum=0,weight=0;
+  if(Number.isFinite(x.bpm)&&Number.isFinite(y.bpm)&&x.bpm>0&&y.bpm>0&&x.tempo_confidence>=2&&y.tempo_confidence>=2){
+    const gap=Math.min(...[0.5,1,2].map(f=>Math.abs(y.bpm*f/x.bpm-1)));
+    sum+=0.6*Math.max(0,1-gap/0.15);weight+=0.6;
+  }
+  if(Number.isFinite(x.rms)&&Number.isFinite(y.rms)&&x.rms>0&&y.rms>0){
+    sum+=0.4*Math.max(0,1-Math.abs(20*Math.log10(x.rms/y.rms))/12);weight+=0.4;
+  }
+  return weight?Math.round(Math.max(0,Math.min(100,0.85*base+15*sum/weight))):base;
+}
 function chooseNext(){
   const cur=S.cur;if(cur<0||!ready(cur))return -1;
   const ct=S.tracks[cur],mode=orderMode();
@@ -230,7 +245,7 @@ function chooseNext(){
   // aléatoire guidé par Ondes : tirage au sort parmi les titres qui donnent les meilleurs enchaînements avec le titre en cours
   // (tempo, tonalité, niveau), pondéré par leur score ; le choix reste fixe tant que le titre en cours ne change pas
   const keep=S.shuffleChoice;if(keep&&keep.from===ct.id&&pool.includes(keep.to))return keep.to;
-  const sc=pool.map(i=>({i,s:pairScore(ct.analysis,S.tracks[i].analysis)})).sort((x,y)=>y.s-x.s),top=sc.filter(x=>x.s>=sc[0].s-12).slice(0,4);
+  const sc=pool.map(i=>({i,s:enrichedPairScore(ct.analysis,S.tracks[i].analysis)})).sort((x,y)=>y.s-x.s),top=sc.filter(x=>x.s>=sc[0].s-12).slice(0,4);
   const w=top.map(x=>Math.exp((x.s-sc[0].s)/6)),tot=w.reduce((a,b)=>a+b,0);let r=Math.random()*tot,to=top[0].i;for(let k=0;k<top.length;k++){r-=w[k];if(r<=0){to=top[k].i;break}}
   S.shuffleChoice={from:ct.id,to};return to;
 }
@@ -1303,9 +1318,10 @@ function renderQueue(){
   S.tracks.forEach((t,i)=>{
     const li=document.createElement('li');li.className='track'+(i===S.cur?' active':'')+(i===S.nextIdx&&i!==S.cur?' next':'');
     const title=document.createElement('div');title.className='name';const meta=document.createElement('div');meta.className='track-meta';
-    const b=document.createElement('button');b.type='button';b.textContent=t.name;b.onclick=()=>{if(ready(i)&&!S.loading){S.override=null;if(i!==S.cur)S.history.push(S.cur);startTrack(i,0)}};title.append(b);
+    const b=document.createElement('button');b.type='button';b.textContent=t.analysis?.musicIntelligence?.metadata?.status==='matched'?(t.analysis.musicIntelligence.metadata.artist+' — '+t.analysis.musicIntelligence.metadata.title):t.name;b.onclick=()=>{if(ready(i)&&!S.loading){S.override=null;if(i!==S.cur)S.history.push(S.cur);startTrack(i,0)}};title.append(b);
     const amb=t.analysis&&(t.analysis.grid.tempoMargin<0.08||t.analysis.grid.halfBarAmbiguous);
     const desc=document.createElement('span');desc.className='tag';desc.textContent=(t.status==='busy'?'Analyse…':t.status==='err'?'Illisible':S.played.has(t.id)&&i!==S.cur?'Déjà joué':'Import local')+(t.noMix?' · Original':'')+(amb?' · tempo à confirmer':'');meta.append(desc);
+    const cloud=t.analysis?.musicIntelligence;if(cloud){const info=document.createElement('span');info.className='tag';const a=cloud.analysis||{};info.textContent='Essentia'+(Number.isFinite(a.bpm)?' · '+frNum(a.bpm,1)+' BPM':'')+(a.key?' · '+a.key+' '+(a.scale||''):'')+' · '+(cloud.metadata?.status==='matched'?'Identifié':'Non identifié');meta.append(info)}
     if(isAdminView()&&keyTxt(t)!=='—'){const k=document.createElement('span');k.className='tag';k.textContent=keyTxt(t);meta.append(k)}
     const opt=document.createElement('button');opt.type='button';opt.className='track-option';opt.disabled=lock||t.status!=='ok';opt.textContent=t.noMix?'Activer le mix':'Lire sans mix';opt.setAttribute('aria-pressed',String(!!t.noMix));
     opt.onclick=()=>{if(inMixSafe())return;t.noMix=!t.noMix;rePrep('« lire sans mix » modifié');renderAll()};meta.append(opt);title.append(meta);
@@ -1330,8 +1346,8 @@ function updatePairPick(){
   if(!cur||S.nextIdx<0){const o=document.createElement('option');o.value='';o.textContent='Choisir le titre suivant';sel.append(o)}
   S.tracks.forEach((t,i)=>{
     if(i===S.cur||!ready(i))return;
-    const sc=cur&&ready(S.cur)?pairScore(cur.analysis,t.analysis):null,o=document.createElement('option');
-    o.value=String(t.id);o.textContent=t.name+(S.played.has(t.id)?' · déjà joué':orderMode()==='smart'&&sc!=null&&isAdminView()?' · '+sc+'/100':'');o.selected=i===S.nextIdx;sel.append(o);
+    const sc=cur&&ready(S.cur)?enrichedPairScore(cur.analysis,t.analysis):null,o=document.createElement('option');
+    o.value=String(t.id);o.textContent=t.name+(S.played.has(t.id)?' · déjà joué':orderMode()==='smart'&&sc!=null?' · '+sc+'/100':'');o.selected=i===S.nextIdx;sel.append(o);
   });
   const k=cur&&S.nextIdx>=0?pairKey(S.cur,S.nextIdx):null;
   const ts=$('technique'),want=k&&S.pairTech[k]||'';
