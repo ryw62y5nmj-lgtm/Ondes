@@ -34,3 +34,6 @@ jobs:
       - run: modal app list
       - run: modal deploy backend/modal_app.py
       - run: curl --fail --retry 3 https://ryw62y5nmj-lgtm--ondes-music-intelligence-api.us-east.modal.run/api/v2/health
+
+      - run: modal deploy backend/stems_modal.py
+      - run: curl --fail --retry 3 https://ryw62y5nmj-lgtm--ondes-stems-stems-api.us-east.modal.run/
