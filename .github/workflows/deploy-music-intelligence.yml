@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: modal-production
     env:
-      MODAL_TOKEN_ID: ${{ secrets.ONDES_MODAL_TOKEN_ID }}
-      MODAL_TOKEN_SECRET: ${{ secrets.ONDES_MODAL_TOKEN_SECRET }}
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,6 +22,6 @@ jobs:
       - run: python -m compileall backend
       - name: Check dedicated credentials
         run: |
-          test -n "$MODAL_TOKEN_ID" && test -n "$MODAL_TOKEN_SECRET" || { echo "Dedicated Ondes Modal secrets missing"; exit 1; }
+          test -n "$MODAL_TOKEN_ID" && test -n "$MODAL_TOKEN_SECRET" || { echo "Repository Modal secrets missing"; exit 1; }
       - run: modal app list
       - run: modal deploy backend/modal_app.py
