@@ -127,7 +127,7 @@ function queueMusicEnrichment(file,hash,key,r){
     const cloud=await enrichImportedAudio(file);
     if(!cloud||!S.tracks.some(t=>t.hash===hash)||!accountActive()||await A.accessToken()!==token)return;
     r.analysis.musicIntelligence=cloud;
-    renderQueue();updatePairPick();
+    renderQueue();updatePairPick();deckInfo();
     await cachePut(key,r);
     await A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration});
   }).catch(e=>console.warn('Analyse cloud indisponible, analyse locale conservée',e));
@@ -144,7 +144,7 @@ async function addFiles(list){
     try{
       const bytes=await f.arrayBuffer(),hash=await sha256(bytes),key=CACHE_VER+':'+hash;
       if(S.tracks.some(x=>x.hash===hash)){dup.push(f.name);continue}
-      t.hash=hash;t.tagBpm=readBpmTag(bytes);S.tracks.push(t);fresh.push(t);renderAll();
+      t.hash=hash;t.tagBpm=readBpmTag(bytes);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}S.tracks.push(t);fresh.push(t);renderAll();
       let r=await cacheGet(key),from='analyse';
       if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis?.version==='v9-tempo7'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
@@ -1368,8 +1368,44 @@ function buttons(){
   $('playOrder').disabled=busy||inMixSafe();
   $('play').textContent=S.playing?'❚❚ Pause':'▶ Lecture';
 }
+const coverCache=new WeakMap();
+let coverNetworkTail=Promise.resolve();
+function embeddedCover(buf){
+  const u=new Uint8Array(buf),v=new DataView(buf),str=(p,n)=>String.fromCharCode(...u.subarray(p,p+n)),ss=p=>((u[p]&127)<<21)|((u[p+1]&127)<<14)|((u[p+2]&127)<<7)|(u[p+3]&127);
+  const image=(p,end)=>{if(end-p>5*1024*1024||end<=p)return null;const mime=u[p]===255&&u[p+1]===216?'image/jpeg':u[p]===137&&str(p+1,3)==='PNG'?'image/png':null;return mime?new Blob([u.subarray(p,end)],{type:mime}):null};
+  if(str(0,3)==='ID3'&&u.length>=10&&[3,4].includes(u[3])&&!(u[5]&192)){
+    const end=Math.min(u.length,10+ss(6));for(let p=10;p+10<=end;){const n=u[3]===4?ss(p+4):v.getUint32(p+4),e=p+10+n;if(!n||e>end)break;
+      if(str(p,4)==='APIC'&&!(u[p+9])){let q=p+11;while(q<e&&u[q])q++;q+=2;const enc=u[p+10];if(enc===0||enc===3){while(q<e&&u[q])q++;q++}else{while(q+1<e&&(u[q]||u[q+1]))q+=2;q+=2}const b=image(q,e);if(b)return b}p=e;}
+  }
+  if(str(0,4)==='fLaC'){for(let p=4;p+4<=u.length;){const type=u[p]&127,n=(u[p+1]<<16)|(u[p+2]<<8)|u[p+3],e=p+4+n;if(e>u.length)break;if(type===6){let q=p+8;try{q+=4+v.getUint32(q);q+=4+v.getUint32(q);q+=16;const len=v.getUint32(q);if(q+4+len<=e)return image(q+4,q+4+len)}catch{}}if(u[p]&128)break;p=e}}
+  return null;
+}
+function coverFor(t){
+  if(!t)return null;
+  let c=coverCache.get(t);if(!c){c={};coverCache.set(t,c)}
+  if(c.url)return c.url;
+  const id=t.analysis?.musicIntelligence?.metadata?.mbid;
+  if(!id||!/^[-a-f0-9]{36}$/i.test(id)||c.pending||c.tried)return null;
+  c.pending=true;
+  coverNetworkTail=coverNetworkTail.then(async()=>{
+    try{const key='https://coverartarchive.org/recording/'+id;
+      const cache=typeof caches!=='undefined'?await caches.open('ondes-covers-v1').catch(()=>null):null;
+      let res=await cache?.match(key);
+      if(!res){const mb=await fetch('https://musicbrainz.org/ws/2/recording/'+id+'?inc=releases&fmt=json',{signal:AbortSignal.timeout(12000)});if(!mb.ok)return;const data=await mb.json();
+        for(const rel of (data.releases||[]).slice(0,3)){if(!/^[a-f0-9-]{36}$/i.test(rel.id))continue;const a=await fetch('https://coverartarchive.org/release/'+rel.id+'/front-250',{signal:AbortSignal.timeout(12000)});if(a.ok){res=a;break}}
+        if(res&&cache)await cache.put(key,res.clone()).catch(()=>{});
+      }
+      if(res){const b=await res.blob();if(b.size<=5*1024*1024&&/^image\/(jpeg|png|webp)$/.test(b.type)){c.url=URL.createObjectURL(b);deckInfo()}}
+    }catch(e){console.warn('Pochette indisponible',e)}finally{c.pending=false;c.tried=true}
+  });return null;
+}
+function paintCover(deck,t){
+  const el=document.querySelector('#'+deck+' .disc-center');if(!el)return;
+  const url=coverFor(t);el.style.backgroundImage=url?'url("'+url+'")':'';el.style.backgroundSize='cover';el.style.backgroundPosition='center';
+}
 function deckInfo(){
   const c=S.tracks[S.cur],n=S.tracks[S.nextIdx];
+  paintCover('deckA',c);paintCover('deckB',n);
   $('outName').textContent=c?c.name:'—';$('inName').textContent=n?n.name:'Fin de file';
   if(!inMixSafe()){$('outTempo').textContent=c?bpmTxt(c):'—';$('inTempo').textContent=n?bpmTxt(n):'—'}
   $('current').textContent=c?c.name:'Ondes';
