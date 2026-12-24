@@ -12,11 +12,3 @@ export function searchLibrary(tracks,query='',reference=null){
 export async function separate(...args){const m=await import('../stems.js');return m.cloudSeparate(...args)}
 export async function feedback(...args){const m=await import('../account.js');return m.pushLearning(...args)}
 export async function sharedModel(){const m=await import('../account.js');return m.sharedModel()}
-export async function searchMetadata(query,{signal}={}){
- if(typeof query!=='string'||query.trim().length<2||query.length>150)throw new Error('Recherche invalide');
- const url=new URL('https://musicbrainz.org/ws/2/recording');
- url.search=new URLSearchParams({query:query.trim(),fmt:'json',limit:'10'});
- const r=await fetch(url,{signal,headers:{Accept:'application/json'}});
- if(!r.ok)throw new Error('Recherche indisponible : '+r.status);
- const data=await r.json();return (data.recordings||[]).map(x=>({id:x.id,title:x.title,artist:(x['artist-credit']||[]).map(a=>a.name).join(' / '),durationMs:x.length??null}));
-}
