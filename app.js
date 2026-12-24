@@ -1441,7 +1441,7 @@ function coverFor(t){
 }
 function paintCover(deck,t){
   const el=document.querySelector('#'+deck+' .disc-center');if(!el)return;
-  const url=coverFor(t);el.style.backgroundImage=url?'url("'+url+'")':'';el.style.backgroundSize='cover';el.style.backgroundPosition='center';el.style.width=url?'76%':'';el.title=!t?'':url?'Pochette disponible':coverCache.get(t)?.pending?'Recherche de pochette…':coverCache.get(t)?.tried?'Pochette indisponible':'Pochette en attente d’identification';
+  const url=coverFor(t);el.style.backgroundImage=url?'url("'+url+'")':'';el.style.backgroundSize='cover';el.style.backgroundPosition='center';el.classList.toggle('has-artwork',!!url);el.style.width=url?'96%':'';el.title=!t?'':url?'Pochette disponible':coverCache.get(t)?.pending?'Recherche de pochette…':coverCache.get(t)?.tried?'Pochette indisponible':'Pochette en attente d’identification';
 }
 function deckInfo(){
   const c=S.tracks[S.cur],n=S.tracks[S.nextIdx];
@@ -1484,7 +1484,7 @@ function frame(){
   }
   if(!a){const live=$('liveMixInfo');if(live)live.textContent='Tempo de lecture : —';for(const id of ['wave','waveB']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
     $('gainA').style.width='0%';$('gainB').style.width='0%';$('mixProgress').value=0;$('elapsed').textContent='0:00';$('duration').textContent='0:00';$('seek').value=0;
-    for(const id of ['deckA','deckB']){$(id).style.setProperty('--level','0');$(id).style.setProperty('--rotation','0deg')}return}
+    for(const id of ['deckA','deckB']){$(id).style.setProperty('--level','0');$(id).style.setProperty('--rotation','0deg');$(id).classList.remove('disc-spinning')}return}
   let pos=S.playing||paused?curPos():P.startPos||0,dt=0,va=S.playing||paused?1:0,vb=0,bPos=0,aTempo=bpmOf(a),bTempo=bpmOf(S.tracks[S.nextIdx]);
   const m=S.mix,pl=m?.res.plan,nxt=S.tracks[S.nextIdx];
   if(inside){
@@ -1517,7 +1517,7 @@ function frame(){
   for(const v of fxViews){const act=inside&&!paused&&dt>=v.e.start&&dt<v.e.end;if(act!==v.active){v.active=act;v.el.classList.toggle('active',act);v.el.setAttribute('aria-current',String(act))}}
   $('gainA').style.width=Math.round(100*clamp(va,0,1))+'%';$('gainB').style.width=Math.round(100*clamp(vb,0,1))+'%';
   $('deckA').style.setProperty('--level',String(clamp(va,0,1)));$('deckB').style.setProperty('--level',String(clamp(vb,0,1)));
-  $('deckA').style.setProperty('--rotation',(pos*33.333*6).toFixed(1)+'deg');$('deckB').style.setProperty('--rotation',(bPos*33.333*6).toFixed(1)+'deg'); // sans modulo : pas de retour en arrière avec la transition CSS
+  $('deckA').classList.toggle('disc-spinning',S.playing&&!paused);$('deckB').classList.toggle('disc-spinning',S.playing&&!paused&&inside&&vb>0.001);
   const d=a.duration||1;if(+$('seek').max!==d)$('seek').max=d;if(document.activeElement!==$('seek')&&!S.seeking)$('seek').value=pos;
   $('elapsed').textContent=time(pos);$('duration').textContent=time(d);
   const ovA=pl&&m.i===S.cur?waveOverlay(pl,'A'):null,ovB=pl&&nxt&&m.j===S.nextIdx?waveOverlay(pl,'B'):null;
