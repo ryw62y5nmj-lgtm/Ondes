@@ -90,7 +90,8 @@ cover_cache=OrderedDict()
 mb_next=0.0
 class CoverQuery(BaseModel):
     artist:str=Field(min_length=1,max_length=200)
-    album:str=Field(min_length=1,max_length=200)
+    album:str=Field(default='',max_length=200)
+    title:str=Field(default='',max_length=200)
 def normalized(s):
     return re.sub(r"[^\w]+","",s.casefold())
 async def mb_request(client,params):
@@ -107,6 +108,16 @@ async def mb_request(client,params):
     return None
 @app.post("/api/v2/cover")
 async def cover_lookup(query:CoverQuery,identity=Depends(user)):
+    if not query.album and query.title:
+        async with httpx.AsyncClient(timeout=10,headers={'User-Agent':'Ondes/2.1 (https://github.com/ryw62y5nmj-lgtm/Ondes)'}) as lookup:
+            try:
+                response=await lookup.get('https://itunes.apple.com/search',params={'term':query.artist+' '+query.title,'entity':'song','limit':20,'country':'US'})
+                response.raise_for_status()
+                matches=[x for x in response.json().get('results',[]) if normalized(x.get('artistName',''))==normalized(query.artist) and normalized(x.get('trackName',''))==normalized(query.title)]
+                albums={normalized(x.get('collectionName','')) for x in matches if x.get('collectionName')}
+                if len(albums)!=1: return {'source':None,'logs':['Titre/artiste : correspondance absente ou album ambigu']}
+                query=CoverQuery(artist=query.artist,album=matches[0]['collectionName'],title=query.title)
+            except (httpx.HTTPError,ValueError): return {'source':None,'logs':['Recherche titre/artiste indisponible']}
     key=(normalized(query.artist),normalized(query.album))
     if not all(key): raise HTTPException(422,"Invalid album")
     async with cover_lock:
@@ -148,6 +159,7 @@ async def cover_lookup(query:CoverQuery,identity=Depends(user)):
                 except (httpx.HTTPError,ValueError):
                     logs.append("iTunes network error")
             if result is None: return {"source":None,"logs":logs}
+            result['album']=query.album
             cover_cache[key]=(time.monotonic()+86400,result)
             while len(cover_cache)>64: cover_cache.popitem(last=False)
             return result
