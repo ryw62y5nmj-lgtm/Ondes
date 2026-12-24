@@ -115,6 +115,19 @@ async function enrichImportedAudio(file){
     return result.analysis?result:null;
   }finally{clearTimeout(timer)}
 }
+let musicEnrichmentTail=Promise.resolve();
+function queueMusicEnrichment(file,hash,key,r){
+  musicEnrichmentTail=musicEnrichmentTail.then(async()=>{
+    if(!S.tracks.some(t=>t.hash===hash)||!accountActive())return;
+    const token=await A.accessToken();
+    if(!token)return;
+    const cloud=await enrichImportedAudio(file);
+    if(!cloud||!S.tracks.some(t=>t.hash===hash)||!accountActive()||await A.accessToken()!==token)return;
+    r.analysis.musicIntelligence=cloud;
+    await cachePut(key,r);
+    await A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration});
+  }).catch(e=>console.warn('Analyse cloud indisponible, analyse locale conservée',e));
+}
 async function addFiles(list){
   ensureCtx();
   const files=[...list].filter(f=>f.type.startsWith('audio/')||/\.(mp3|flac|m4a|wav|ogg|opus|aac|aif|aiff)$/i.test(f.name));
@@ -131,9 +144,8 @@ async function addFiles(list){
       let r=await cacheGet(key),from='analyse';
       if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis?.version==='v9-tempo7'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
-      let enriched=false;
-      if(!r.analysis.musicIntelligence){try{const cloud=await enrichImportedAudio(f);if(cloud){r.analysis.musicIntelligence=cloud;enriched=true;await cachePut(key,r)}}catch(e){console.warn('Analyse cloud indisponible, analyse locale conservée',e)}}
-      if((from==='analyse'||enriched)&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
+      if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
+      if(!r.analysis.musicIntelligence)queueMusicEnrichment(f,hash,key,r);
       t.analysis=r.analysis;t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
     }catch(e){console.error(e);t.status='err';t.err=String(e.message||e);bad.push(f.name);if(!S.tracks.includes(t)){S.tracks.push(t)}}
     renderAll();
