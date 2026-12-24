@@ -19,7 +19,7 @@ const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[
 
 export const GM={
   bars:[8,4],             // huit mesures par défaut, quatre si le temps ou le réglage l’impose
-  maxSec:32,            // durée maximale du passage remixé
+  maxSec:30,            // durée maximale du passage remixé
   endGuardBars:0,       // le passage remixé va jusqu'à la transition : il finit sur le dernier temps fort avant son début
   minStartSec:25,       // jamais dans les 25 premières secondes : on entend d'abord le morceau tel quel
   maxGap:0.18,          // écart de tempo maximal avec un titre donneur (octave comprise)
@@ -595,6 +595,7 @@ async function buildGrandMixAttempt(o){
   if(!next&&o.handoff)return {ok:false,why:'aucun donneur compatible pour le prochain titre'};
   W.handoff=o.handoff;
   if(!W.ok)return {ok:false,why:W.why,late:W.late};
+  if(!Number.isFinite(W.T)||W.T<10||W.T>30)return {ok:false,why:'GrandMix : fenêtre hors limites 10–30 s'};
   // Le préambule de tempo de A peut démarrer avant la fenêtre remixée.
   const scheduleAt=Math.min(W.w0,o.incomingPlan?.clipStart??W.w0)-GM.marginSec;
   const stop=()=>{if(o.cancelled?.())throw new Error('GrandMix remplacé');if(typeof o.position==='function'&&o.position()>=scheduleAt-1)throw Object.assign(new Error('GrandMix trop tard : passage non programmé'),{code:'GM_LATE'})};
