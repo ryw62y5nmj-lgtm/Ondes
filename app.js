@@ -97,13 +97,16 @@ const tagFactor=t=>{const tb=t?.tagBpm,b=bpmOf(t);if(!tb||!Number.isFinite(b))re
 const bpmFactor=t=>{const o=t?.hash?ls('bpmX:'+t.hash):null;if(o==='2'||o==='1'||o==='0.5')return +o;const tf=tagFactor(t);if(tf)return tf;const g=t?.analysis?.grid;return g&&g.pulsesPerBar===8&&g.beatBPM>=55&&g.beatBPM<75.3?2:1}; // 75,3 : « Money in the Bank » (Lil Scrappy) est publié à 76, la trap à 140-150
 const dispBpm=t=>{const b=bpmOf(t);return Number.isFinite(b)?b*bpmFactor(t):NaN};
 const bpmTxt=t=>t?.analysis?.grid?.tempoStatus!=='unknown'&&Number.isFinite(dispBpm(t))?frNum(dispBpm(t),1)+' BPM'+(t?.analysis?.grid?.tempoStatus==='variable'?' (variable)':t?.analysis?.grid?.tempoStatus==='uncertain'||(t?.analysis?.grid?.confidence??0)<0.65?' ?':''):'—';
+let musicCloudConsent=null;
 const MUSIC_API='https://ryw62y5nmj-lgtm--ondes-music-intelligence-api.us-east.modal.run/api/v2/audio';
 async function enrichImportedAudio(file){
   if(!accountActive()||file.size>40*1024*1024)return null;
-  let consent=ls('musicCloudConsent');
+  let consent=musicCloudConsent??ls('musicCloudConsent');
+  if(consent==null){try{consent=localStorage.getItem('musicCloudConsent')}catch{}}
+  if(consent==='yes'||consent==='no'){musicCloudConsent=consent;ls('musicCloudConsent',consent)}
   if(consent!=='yes'&&consent!=='no'){
     consent=window.confirm('Activer l’analyse musicale cloud ? Les fichiers audio seront envoyés à Modal et leur empreinte à AcoustID pour identification. L’analyse locale reste disponible sans cet envoi.')?'yes':'no';
-    try{localStorage.setItem('musicCloudConsent',consent)}catch{}
+    musicCloudConsent=consent;ls('musicCloudConsent',consent);
   }
   if(consent!=='yes')return null;
   const token=await A.accessToken();if(!token)return null;
