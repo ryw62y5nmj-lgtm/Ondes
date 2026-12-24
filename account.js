@@ -37,6 +37,7 @@ export async function pushLearning(events, expectedUid) {
   const user=await currentUser();if(!expectedUid||user?.id!==expectedUid)throw new Error("Compte changé");
   const rows = events.filter((e) => e && UUID.test(String(e.id)) && (e.kind === 'mesure' || e.kind === 'avis' || e.kind === 'auto')).map((e) => ({
     id: e.id, user_id: expectedUid, kind: e.kind, ctx: String(e.ctx || '').slice(0, 40), tech: String(e.tech || '').slice(0, 40),
+    dominance_profile: e.kind==='mesure'&&[0,1,2].includes(e.dominanceProfile)?e.dominanceProfile:null,
     passed: e.kind === 'mesure' ? !!e.passed : null, v: e.kind === 'avis' || e.kind === 'auto' ? (e.v > 0 ? 1 : -1) : null, pair: '',
   }));
   for (let i = 0; i < rows.length; i += 200) fail(await sb.from('learning_events').upsert(rows.slice(i, i + 200), { onConflict: 'id', ignoreDuplicates: true }));
@@ -85,3 +86,5 @@ export function paypalUrl(uid) {
 
 
 export async function learningStatisticsV3(uid) { if(!uid|| (await currentUser())?.id!==uid)return []; return fail(await sb.from('learning_statistics_v3').select('ctx,tech,measured,successes,rating,automatic_rating,observations').eq('user_id',uid).limit(1000))||[]; }
+
+export async function curveStatisticsV31(uid){if(!uid||(await currentUser())?.id!==uid)return [];return fail(await sb.from('curve_statistics_v31').select('ctx,tech,dominance_profile,n,ok').eq('user_id',uid).limit(1000))||[];}
