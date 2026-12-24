@@ -9,7 +9,7 @@ image = (modal.Image.debian_slim(python_version="3.11")
     .add_local_file(root / "main.py", "/root/main.py")
     .add_local_file(root / "music_intelligence.py", "/root/music_intelligence.py"))
 
-@app.function(image=image, secrets=[modal.Secret.from_name("ondes-acoustid"), modal.Secret.from_name("ondes-api-auth")], timeout=180, memory=2048)
+@app.function(image=image, secrets=[modal.Secret.from_name("ondes-acoustid"), modal.Secret.from_name("ondes-api-auth")], timeout=180, memory=2048, cpu=2, max_containers=1, min_containers=0, scaledown_window=30)
 @modal.asgi_app()
 def api():
     from main import app as fastapi_app
