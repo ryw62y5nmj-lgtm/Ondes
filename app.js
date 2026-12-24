@@ -97,6 +97,24 @@ const tagFactor=t=>{const tb=t?.tagBpm,b=bpmOf(t);if(!tb||!Number.isFinite(b))re
 const bpmFactor=t=>{const o=t?.hash?ls('bpmX:'+t.hash):null;if(o==='2'||o==='1'||o==='0.5')return +o;const tf=tagFactor(t);if(tf)return tf;const g=t?.analysis?.grid;return g&&g.pulsesPerBar===8&&g.beatBPM>=55&&g.beatBPM<75.3?2:1}; // 75,3 : « Money in the Bank » (Lil Scrappy) est publié à 76, la trap à 140-150
 const dispBpm=t=>{const b=bpmOf(t);return Number.isFinite(b)?b*bpmFactor(t):NaN};
 const bpmTxt=t=>t?.analysis?.grid?.tempoStatus!=='unknown'&&Number.isFinite(dispBpm(t))?frNum(dispBpm(t),1)+' BPM'+(t?.analysis?.grid?.tempoStatus==='variable'?' (variable)':t?.analysis?.grid?.tempoStatus==='uncertain'||(t?.analysis?.grid?.confidence??0)<0.65?' ?':''):'—';
+const MUSIC_API='https://ryw62y5nmj-lgtm--ondes-music-intelligence-api.us-east.modal.run/api/v2/audio';
+async function enrichImportedAudio(file){
+  if(!accountActive()||file.size>40*1024*1024)return null;
+  let consent=ls('musicCloudConsent');
+  if(consent!=='yes'&&consent!=='no'){
+    consent=window.confirm('Activer l’analyse musicale cloud ? Les fichiers audio seront envoyés à Modal et leur empreinte à AcoustID pour identification. L’analyse locale reste disponible sans cet envoi.')?'yes':'no';
+    try{localStorage.setItem('musicCloudConsent',consent)}catch{}
+  }
+  if(consent!=='yes')return null;
+  const token=await A.accessToken();if(!token)return null;
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
+  try{
+    const response=await fetch(MUSIC_API,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream'},body:file,signal:controller.signal});
+    if(!response.ok)throw new Error('Analyse cloud HTTP '+response.status);
+    const result=await response.json();
+    return result.analysis?result:null;
+  }finally{clearTimeout(timer)}
+}
 async function addFiles(list){
   ensureCtx();
   const files=[...list].filter(f=>f.type.startsWith('audio/')||/\.(mp3|flac|m4a|wav|ogg|opus|aac|aif|aiff)$/i.test(f.name));
@@ -113,7 +131,9 @@ async function addFiles(list){
       let r=await cacheGet(key),from='analyse';
       if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis?.version==='v9-tempo7'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
-      if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
+      let enriched=false;
+      if(!r.analysis.musicIntelligence){try{const cloud=await enrichImportedAudio(f);if(cloud){r.analysis.musicIntelligence=cloud;enriched=true;await cachePut(key,r)}}catch(e){console.warn('Analyse cloud indisponible, analyse locale conservée',e)}}
+      if((from==='analyse'||enriched)&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
       t.analysis=r.analysis;t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
     }catch(e){console.error(e);t.status='err';t.err=String(e.message||e);bad.push(f.name);if(!S.tracks.includes(t)){S.tracks.push(t)}}
     renderAll();
