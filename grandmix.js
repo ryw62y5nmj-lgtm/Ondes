@@ -1,3 +1,4 @@
+import {mathematicalScore} from './mathematical-intelligence.js?v=3';
 /* Ondes — GrandMix.
    Deux titres : la voix reste celle de A et B fournit soit la mélodie,
    soit la batterie et la basse. L'horloge de B est celle du raccord AutoMix.
@@ -614,6 +615,7 @@ async function buildGrandMixAttempt(o){
   const harmonicOk=h.score>=GM.harmMin&&h.per>=0.24;
   const rhythmOnly=W.overlapOnly||!harmonicOk&&!o.incomingMelodyOnly;
   if(!harmonicOk&&!rhythmOnly)return {ok:false,why:'accord insuffisant pour la mélodie anticipée du titre suivant'};
+  const v3=mathematicalScore({harmony:W.overlapOnly?undefined:h.score,rhythm:1-clamp(Math.abs(fit.gap)/GM.maxGap,0,1),learning:(1+preference('melody'))/2});
   const preferGroove=rhythmOnly||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'));
   const incoming={...next,tf:fit,q:anchor.q,start:anchor,best:{s:0,sc:h.score},shift:0,useA:0,useB:W.T};
   const donors=[incoming],entry=o.incomingPlan.exit.time+(o.incomingPlan.bDelay||0)*(o.incomingPlan.aRate?.rA??1);
@@ -623,7 +625,7 @@ async function buildGrandMixAttempt(o){
   if(release<=0)return {ok:false,why:'aucun préambule avant le titre suivant'};
   const {stages,cuts}=incomingStage(W,rhythmOnly?'drums':true,release);
   const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.85,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
-  const gm={v:2,dominanceProfile:o.incomingPlan.dominanceProfile,overlapOnly:W.overlapOnly,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
+  const gm={v:2,mathematicalScore:v3,dominanceProfile:o.incomingPlan.dominanceProfile,overlapOnly:W.overlapOnly,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
     melodyRelease:{donor:0,roles:rhythmOnly?['drums']:['other'],t:release,duration:fadeTime,bar:(o.incomingPlan.barSec??W.bar)*(o.incomingPlan.aRate?.rA??1)},
     donors:donors.map(c=>({key:c.key,idx:c.idx,name:c.name,shift:+c.shift.toFixed(2),gapPct:+(c.tf.gap*100).toFixed(1),harm:W.overlapOnly?null:c.best.sc,startSec:+c.start.t.toFixed(1),note:W.overlapOnly?'relais rythmique dans le fondu':rhythmOnly?'percussions seules (harmonie incompatible)':c.note||''}))};
   const rhythmicRelay=(role='drums')=>{
