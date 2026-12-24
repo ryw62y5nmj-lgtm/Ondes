@@ -7,8 +7,8 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612231600';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612241545';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612241545';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612241630';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612241630';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-8',DB_NAME='onde-v9';
@@ -283,12 +283,20 @@ function localGmRanker(){
   if(!gmRankerMemo||gmRankerMemo.uid!==uid)gmRankerMemo={uid,model:fitRanker(ownEvents(learn.fb).filter(e=>e.tech?.startsWith('gm-')))};
   return gmRankerMemo.model;
 }
+function serverBiasV3(ctx,tech){
+  if(!learn.enabled||!learningUid()||ACC.statsUid!==learningUid())return 0;
+  const r=ACC.statsV3.find(x=>x.ctx===ctx&&x.tech===tech);if(!r)return 0;
+  const n=Math.max(0,Number(r.measured)||0),ok=Math.max(0,Math.min(n,Number(r.successes)||0));
+  const measured=(2*(ok+2)/(n+4)-1)*Math.min(1,n/10);
+  const rating=r.rating==null?0:Math.max(-1,Math.min(1,Number(r.rating)||0));
+  return .5*measured+.25*rating;
+}
 function gmDonorBias(source,donor,role){
   if(!learn.enabled||!source?.analysis||!donor?.analysis)return 0;
   const c=pairContext(source.analysis,donor.analysis),ctxKey=c.mode+'|'+c.harm,tech='gm-'+role;
   const local=scoreRanker(localGmRanker(),ctxKey,tech);
   const shared=ACC.model.find(m=>m.ctx===ctxKey&&m.tech===tech);
-  return Math.max(-1,Math.min(1,local+(shared?Number(shared.score||0)*Math.min(1,Number(shared.users||0)/3):0)));
+  return Math.max(-1,Math.min(1,local+serverBiasV3(ctxKey,tech)+(shared?Number(shared.score||0)*Math.min(1,Number(shared.users||0)/3):0)));
 }
 function renderGmFeedback(){
   const el=$('gmFeedback'),uid=learningUid(),d=lastGmDone;
@@ -320,6 +328,7 @@ function learnBias(ctx){
   if(trained.ready){for(const t of new Set(ownEvents(learn.fb).filter(f=>f.kind==='avis').map(f=>f.tech)))add(t,2*scoreRanker(trained,ctx,t));}
   // modèle commun (tous les comptes, une voix par compte) : pèse pleinement à partir de 3 comptes
   for(const m of ACC.model)if(m.ctx===ctx)add(m.tech,Math.max(-1.5,Math.min(1,Number(m.score)||0))*Math.min(1,(Number(m.users)||0)/3));
+  if(ACC.statsUid===learningUid())for(const r of ACC.statsV3)if(r.ctx===ctx)add(r.tech,serverBiasV3(ctx,r.tech));
   return bias;
 }
 function profileStats(ctx){
@@ -370,7 +379,7 @@ function vote(v){
 }
 /* ---------- Compte Ondes : connexion, essai, abonnement, modèle commun (account.js, Supabase) ---------- */
 let A=null; // module account.js, chargé après coup : sans réseau, la page reste affichée avec un message
-const ACC={user:null,access:null,model:[],modelAt:0,recovery:false,paidPoll:0};
+const ACC={user:null,access:null,statsV3:[],statsUid:null,model:[],modelAt:0,recovery:false,paidPoll:0};
 const accountActive=()=>!!(A&&ACC.user&&ACC.access&&ACC.access.active);
 const fmtDate=d=>d?new Date(d).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):'—';
 function gateMsg(t,bad=false){const el=$('gateMsg');el.textContent=t||'';el.classList.toggle('error',!!bad)}
@@ -552,6 +561,7 @@ async function refreshAccess(){
 }
 async function loadSharedModel(force=false){
   if(!accountActive()||(!force&&Date.now()-ACC.modelAt<5*60e3))return;
+  const statsUid=learningUid();if(statsUid)A.learningStatisticsV3(statsUid).then(rows=>{if(statsUid!==learningUid())return;ACC.statsV3=rows;ACC.statsUid=statsUid;previewMemo.clear()}).catch(e=>console.warn('statistiques V3 indisponibles',e));
   try{const uid=learningUid(),model=(await A.sharedModel())||[];if(uid!==learningUid())return;ACC.model=model;ACC.modelAt=Date.now();previewMemo.clear();renderAccount()}catch(e){console.warn('modèle commun indisponible',e)}
 }
 let flushing=false,flushTimer=0;
@@ -595,7 +605,7 @@ function bindAccount(){
   $('newPwForm').addEventListener('submit',async e=>{e.preventDefault();const v=$('newPw').value;if(v.length<8){gateMsg('8 caractères minimum.',true);return}
     try{await A.setPassword(v);$('newPw').value='';ACC.recovery=false;gateMsg('Mot de passe changé.');await refreshAccess()}catch(err){gateMsg(A.frError(err),true)}});
   $('payCheck').onclick=async()=>{busy(true);gateMsg('Vérification…');const ok=await refreshAccess();if(!ok&&ACC.user)gateMsg('Paiement pas encore reçu. La confirmation de PayPal peut prendre quelques minutes.');busy(false)};
-  const out=async()=>{stemCacheEpoch++;STEM_MEMO.clear();await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];renderAccount();showGate('login');gateMsg('Déconnecté.')};
+  const out=async()=>{stemCacheEpoch++;STEM_MEMO.clear();await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];ACC.statsV3=[];ACC.statsUid=null;renderAccount();showGate('login');gateMsg('Déconnecté.')};
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
   // si un chargement ou une séparation a fait fermer la page (mémoire), l'option est coupée automatiquement au rechargement
@@ -1604,7 +1614,7 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';$('grandMix').checked=ls('grandMix')==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612210600').then(async m=>{A=m;bindAccount();window.ondesAuthReady=true;await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612241630').then(async m=>{A=m;bindAccount();window.ondesAuthReady=true;await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,GMS,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
 
