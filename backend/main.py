@@ -78,7 +78,7 @@ async def audio_analysis(request:Request, identity=Depends(user)):
                 metadata=await identify(tmp.name)
             except Exception:
                 metadata={"status":"unavailable"}
-            return {"analysis":analysis,"metadata":metadata}
+            return {"analysis":analysis,"metadata":metadata,"tags":await run_in_threadpool(probe_tags,tmp.name)}
 
 # Artwork lookup: authenticated, bounded, and shared per warm container.
 import time
@@ -151,3 +151,16 @@ async def cover_lookup(query:CoverQuery,identity=Depends(user)):
             cover_cache[key]=(time.monotonic()+86400,result)
             while len(cover_cache)>64: cover_cache.popitem(last=False)
             return result
+
+def probe_tags(path):
+    import subprocess,json
+    try:
+        p=subprocess.run(["ffprobe","-v","error","-show_format","-show_streams","-of","json",path],capture_output=True,text=True,timeout=15,check=True)
+        data=json.loads(p.stdout)
+        fmt=data.get("format",{})
+        stream=next((x for x in data.get("streams",[]) if x.get("codec_type")=="audio"),{})
+        tags={str(k).lower():str(v)[:1000] for k,v in {**stream.get("tags",{}),**fmt.get("tags",{})}.items()}
+        allowed=("title","artist","album","album_artist","albumartist","genre","date","year","track","disc","composer","producer","isrc","label","publisher")
+        return {**{k:tags[k] for k in allowed if k in tags},"codec":stream.get("codec_name"),"sample_rate":stream.get("sample_rate"),"bit_rate":fmt.get("bit_rate"),"duration":fmt.get("duration")}
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return {}
