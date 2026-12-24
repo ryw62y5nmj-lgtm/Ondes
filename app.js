@@ -144,7 +144,7 @@ async function addFiles(list){
     try{
       const bytes=await f.arrayBuffer(),hash=await sha256(bytes),key=CACHE_VER+':'+hash;
       if(S.tracks.some(x=>x.hash===hash)){dup.push(f.name);continue}
-      t.hash=hash;t.tagBpm=readBpmTag(bytes);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}S.tracks.push(t);fresh.push(t);renderAll();
+      t.hash=hash;t.tagBpm=readBpmTag(bytes);t.coverTags=flacCoverTags(bytes);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}S.tracks.push(t);fresh.push(t);renderAll();
       let r=await cacheGet(key),from='analyse';
       if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis?.version==='v9-tempo7'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
@@ -1370,6 +1370,15 @@ function buttons(){
 }
 const coverCache=new WeakMap();
 let coverNetworkTail=Promise.resolve();
+function flacCoverTags(buf){
+  const u=new Uint8Array(buf),v=new DataView(buf),out={};
+  if(u.length<4||String.fromCharCode(...u.subarray(0,4))!=='fLaC')return out;
+  for(let p=4;p+4<=u.length;){const n=(u[p+1]<<16)|(u[p+2]<<8)|u[p+3],e=p+4+n;if(e>u.length)break;
+    if((u[p]&127)===4){let q=p+4;try{q+=4+v.getUint32(q,true);if(q+4>e)break;const count=v.getUint32(q,true);q+=4;
+      for(let i=0;i<count&&q+4<=e;i++){const len=v.getUint32(q,true);q+=4;if(q+len>e)break;if(len<4096){const str=new TextDecoder().decode(u.subarray(q,q+len)),k=str.indexOf('=');const name=str.slice(0,k).toLowerCase();if(k>0&&['artist','albumartist','album','title'].includes(name))out[name]=str.slice(k+1).trim()}q+=len}
+    }catch{}break}if(u[p]&128)break;p=e;
+  }return out;
+}
 function embeddedCover(buf){
   const u=new Uint8Array(buf),v=new DataView(buf),str=(p,n)=>String.fromCharCode(...u.subarray(p,p+n)),ss=p=>((u[p]&127)<<21)|((u[p+1]&127)<<14)|((u[p+2]&127)<<7)|(u[p+3]&127);
   const image=(p,end)=>{if(end-p>5*1024*1024||end<=p)return null;const mime=u[p]===255&&u[p+1]===216?'image/jpeg':u[p]===137&&str(p+1,3)==='PNG'?'image/png':null;return mime?new Blob([u.subarray(p,end)],{type:mime}):null};
@@ -1385,18 +1394,23 @@ function coverFor(t){
   let c=coverCache.get(t);if(!c){c={};coverCache.set(t,c)}
   if(c.url)return c.url;
   const id=t.analysis?.musicIntelligence?.metadata?.mbid;
-  if(!id||!/^[-a-f0-9]{36}$/i.test(id)||c.pending||c.tried)return null;
+  const tags=t.coverTags||{},artist=tags.albumartist||tags.artist,hasTags=!!(artist&&tags.album),validId=!!(id&&/^[-a-f0-9]{36}$/i.test(id));
+  const attempt=validId?id:hasTags?'tags':null;
+  if(!attempt||c.pending||c.tried===attempt)return null;
   c.pending=true;
   coverNetworkTail=coverNetworkTail.then(async()=>{
-    try{const key='https://coverartarchive.org/recording/'+id;
+    try{const key='https://coverartarchive.org/ondes-cache/'+encodeURIComponent(hasTags?artist.toLowerCase()+'|'+tags.album.toLowerCase():id);
       const cache=typeof caches!=='undefined'?await caches.open('ondes-covers-v1').catch(()=>null):null;
       let res=await cache?.match(key);
-      if(!res){const mb=await fetch('https://musicbrainz.org/ws/2/recording/'+id+'?inc=releases&fmt=json',{signal:AbortSignal.timeout(12000)});if(!mb.ok)return;const data=await mb.json();
+      if(!res){const quote=x=>x.replace(/[\\"]/g,' ');const query='release:"'+quote(tags.album||'')+'" AND artist:"'+quote(artist||'')+'"';
+        const endpoint=hasTags?'https://musicbrainz.org/ws/2/release?fmt=json&limit=5&query='+encodeURIComponent(query):'https://musicbrainz.org/ws/2/recording/'+id+'?inc=releases&fmt=json';
+        const mb=await fetch(endpoint,{signal:AbortSignal.timeout(12000)});if(!mb.ok)return;const data=await mb.json();
+        if(hasTags)data.releases=(data.releases||[]).filter(r=>r.title?.toLowerCase()===tags.album.toLowerCase()&&Number(r.score)>=90);
         for(const rel of (data.releases||[]).slice(0,3)){if(!/^[a-f0-9-]{36}$/i.test(rel.id))continue;const a=await fetch('https://coverartarchive.org/release/'+rel.id+'/front-250',{signal:AbortSignal.timeout(12000)});if(a.ok){res=a;break}}
         if(res&&cache)await cache.put(key,res.clone()).catch(()=>{});
       }
       if(res){const b=await res.blob();if(b.size<=5*1024*1024&&/^image\/(jpeg|png|webp)$/.test(b.type)){c.url=URL.createObjectURL(b);deckInfo()}}
-    }catch(e){console.warn('Pochette indisponible',e)}finally{c.pending=false;c.tried=true;deckInfo()}
+    }catch(e){console.warn('Pochette indisponible',e)}finally{c.pending=false;c.tried=attempt;deckInfo()}
   });return null;
 }
 function paintCover(deck,t){
