@@ -584,6 +584,13 @@ export function spectralCollision(automation,Lo,swap,a,b,c,clash=false){
   }
   return true;
 }
+// Bounded empirical ranking: neutral prior, recent profile penalty, deterministic tie break.
+export function chooseDominanceProfile(tech,seed,stats={},recent=[]){
+  const first=Math.floor(hash(seed+':dominance:'+tech)*3);
+  const score=p=>{const x=stats[tech+'|'+p]||{},n=Math.max(0,Number(x.n)||0),ok=clamp(Number(x.ok)||0,0,n);
+    return (ok+2)/(n+4)-.12*recent.slice(-4).filter(v=>v===tech+'|'+p).length;};
+  return [first,(first+1)%3,(first+2)%3].sort((a,b)=>score(b)-score(a))[0];
+}
 export const CUT_RAMP=0.006;
 export function cutMul(cuts,side,t){let m=1;for(const x of cuts||[]){if(x.side!==side||t<=x.t0||t>=x.t1)continue;const w=Math.min(1,(t-x.t0)/CUT_RAMP,(x.t1-t)/CUT_RAMP);m*=1-x.d*w}return m}
 function applyCuts(automation,cuts,T){
@@ -942,7 +949,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     if(route&&sync&&c.mode!=='echo'&&!forced&&['filter-blend','highpass-release','filter-sweep','bass-down','clean-blend','bass-swap','long-blend','blend-eq'].includes(tech)){
       const bf=effects.find(e=>e.type==='bass');
       const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
-      adaptiveDominance(automation,c.Lo,swap,Math.floor(hash(seed+':dominance:'+tech)*3));
+      extra.dominanceProfile=chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);
+      adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
       if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
     }
     // coupes rythmiques sur les techniques calées (pas sur le passage rythmique, qui a déjà ses coupes)
@@ -1468,7 +1476,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
     check();if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
     if(p.align&&log.length&&performance.now()-t0>budget){log.push({technique:p.technique,skipped:'budget de calcul écoulé'});continue}
     const r=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache}),v=r.plan.verifier;check();
-    log.push({technique:p.technique,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
+    log.push({technique:p.technique,dominanceProfile:p.dominanceProfile,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
     if(v.passed){r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
       // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
       if(p.policy&&!p.policy.separate)return r;
