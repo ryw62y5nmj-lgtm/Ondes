@@ -758,7 +758,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     if(spec.prefSec){const [p0,p1]=spec.prefSec,cen=(p0+p1)/2,d=n=>Math.max(0,p0-n*barA,n*barA-p1); // séparation dans le cloud : 40 s d'extrait au plus
       Ns=CONFIG.barChoices.filter(n=>n>=(spec.minN||1)&&n<=(spec.maxN||64)&&n*barA<=34).sort((x,y)=>d(x)-d(y)||Math.abs(x*barA-cen)-Math.abs(y*barA-cen))}
     if(H.tier==='clash'&&sync&&!spec.drop&&!spec.vocal){const cap=Ns.filter(n=>n<=4);if(cap.length)Ns=cap}
-    if(route)Ns=Ns.filter(n=>n<=route.maxBars);
+    if(route&&route.kind!=='release')Ns=Ns.filter(n=>n<=route.maxBars);
     let cands=[];const byN=[];
     for(const N of Ns){
       cands=[];
