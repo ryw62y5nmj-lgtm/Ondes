@@ -1399,7 +1399,7 @@ async function coverFetch(c,label,url){
 }
 function renderCoverDiagnostics(){
   const panel=document.getElementById('coverDiagnosticsOutput');if(!panel)return;
-  const lines=['Version 2612241120'];
+  const lines=['Version 2612241130'];
   for(const [deck,t] of [['deckA',S.tracks[S.cur]],['deckB',S.tracks[S.nextIdx]]]){
     lines.push('','--- '+deck+' ---');if(!t){lines.push('Aucun morceau');continue}
     const c=coverCache.get(t),tags=t.coverTags||{},el=document.querySelector('#'+deck+' .disc-center');
@@ -1423,6 +1423,9 @@ function coverFor(t){
     try{const key='https://coverartarchive.org/ondes-cache/'+encodeURIComponent(hasTags?artist.toLowerCase()+'|'+tags.album.toLowerCase():id);
       const cache=typeof caches!=='undefined'?await caches.open('ondes-covers-v1').catch(()=>null):null;
       let res=await cache?.match(key);coverLog(c,'Cache : '+(res?'trouvé':cache?'absent':'indisponible'));
+      if(!res&&hasTags&&accountActive()){
+        try{const token=await A.accessToken();const proxy=await fetch(MUSIC_API.replace('/audio','/cover'),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({artist,album:tags.album}),signal:AbortSignal.timeout(90000)});coverLog(c,'Modal HTTP '+proxy.status);if(proxy.ok){const result=await proxy.json();for(const line of result.logs||[])coverLog(c,line);if(result.image&&/^data:image\/(jpeg|png|webp);base64,/.test(result.image)){res=await fetch(result.image);if(cache)await cache.put(key,res.clone()).catch(()=>{})}else if(result.source==='itunes'&&/^https:\/\/[^/]+\.mzstatic\.com\//.test(result.url)){c.url=result.url;coverLog(c,'Source iTunes');return}}}catch(e){coverLog(c,'Modal : '+e.message)}
+      }
       if(!res){const quote=x=>x.replace(/[\\"]/g,' ');const query='release:"'+quote(tags.album||'')+'" AND artist:"'+quote(artist||'')+'"';
         const endpoint=hasTags?'https://musicbrainz.org/ws/2/release?fmt=json&limit=5&query='+encodeURIComponent(query):'https://musicbrainz.org/ws/2/recording/'+id+'?inc=releases&fmt=json';
         const mb=await coverFetch(c,'MusicBrainz',endpoint);if(!mb.ok)return;const data=await mb.json();
