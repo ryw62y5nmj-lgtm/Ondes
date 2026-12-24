@@ -1417,7 +1417,7 @@ async function coverFetch(c,label,url){
 }
 function renderCoverDiagnostics(){
   const panel=document.getElementById('coverDiagnosticsOutput');if(!panel)return;
-  const lines=['Version 2612241150'];
+  const lines=['Version 2612241200'];
   for(const [deck,t] of [['deckA',S.tracks[S.cur]],['deckB',S.tracks[S.nextIdx]]]){
     lines.push('','--- '+deck+' ---');if(!t){lines.push('Aucun morceau');continue}
     const c=coverCache.get(t),tags=t.coverTags||{},el=document.querySelector('#'+deck+' .disc-center');
@@ -1434,16 +1434,17 @@ function coverFor(t){
   if(c.url)return c.url;
   const id=t.analysis?.musicIntelligence?.metadata?.mbid;
   const tags=t.coverTags||{},artist=tags.albumartist||tags.artist,hasTags=!!(artist&&tags.album),validId=!!(id&&/^[-a-f0-9]{36}$/i.test(id));
-  const attempt=validId?id:hasTags?'tags':null;
+  const hasTitle=!!(tags.artist&&tags.title);const attempt=validId?id:hasTags?'tags':hasTitle?'title':null;
   if(!attempt||c.pending||c.tried===attempt)return null;
   c.pending=true;coverLog(c,'Recherche : '+(hasTags?'tags FLAC':'identifiant MusicBrainz'));
   coverNetworkTail=coverNetworkTail.then(async()=>{
-    try{const key='https://coverartarchive.org/ondes-cache/'+encodeURIComponent(hasTags?artist.toLowerCase()+'|'+tags.album.toLowerCase():id);
+    try{const key='https://coverartarchive.org/ondes-cache/'+encodeURIComponent(hasTags?artist.toLowerCase()+'|'+tags.album.toLowerCase():hasTitle?'track|'+tags.artist.toLowerCase()+'|'+tags.title.toLowerCase():id);
       const cache=typeof caches!=='undefined'?await caches.open('ondes-covers-v1').catch(()=>null):null;
       let res=await cache?.match(key);coverLog(c,'Cache : '+(res?'trouvé':cache?'absent':'indisponible'));
-      if(!res&&hasTags&&accountActive()){
-        try{const token=await A.accessToken();const proxy=await fetch(MUSIC_API.replace('/audio','/cover'),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({artist,album:tags.album}),signal:AbortSignal.timeout(90000)});coverLog(c,'Modal HTTP '+proxy.status);if(proxy.ok){const result=await proxy.json();for(const line of result.logs||[])coverLog(c,line);if(result.image&&/^data:image\/(jpeg|png|webp);base64,/.test(result.image)){res=await fetch(result.image);if(cache)await cache.put(key,res.clone()).catch(()=>{})}else if(result.source==='itunes'&&/^https:\/\/[^/]+\.mzstatic\.com\//.test(result.url)){c.url=result.url;coverLog(c,'Source iTunes');return}}}catch(e){coverLog(c,'Modal : '+e.message)}
+      if(!res&&(hasTags||hasTitle)&&accountActive()){
+        try{const token=await A.accessToken();const proxy=await fetch(MUSIC_API.replace('/audio','/cover'),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({artist:hasTags?artist:tags.artist,album:tags.album||'',title:tags.title||''}),signal:AbortSignal.timeout(90000)});coverLog(c,'Modal HTTP '+proxy.status);if(proxy.ok){const result=await proxy.json();for(const line of result.logs||[])coverLog(c,line);if(result.album&&!tags.album)tags.album=result.album;if(result.image&&/^data:image\/(jpeg|png|webp);base64,/.test(result.image)){res=await fetch(result.image);if(cache)await cache.put(key,res.clone()).catch(()=>{})}else if(result.source==='itunes'&&/^https:\/\/[^/]+\.mzstatic\.com\//.test(result.url)){c.url=result.url;coverLog(c,'Source iTunes');return}}}catch(e){coverLog(c,'Modal : '+e.message)}
       }
+      if(!res&&!hasTags&&!validId)return;
       if(!res){const quote=x=>x.replace(/[\\"]/g,' ');const query='release:"'+quote(tags.album||'')+'" AND artist:"'+quote(artist||'')+'"';
         const endpoint=hasTags?'https://musicbrainz.org/ws/2/release?fmt=json&limit=5&query='+encodeURIComponent(query):'https://musicbrainz.org/ws/2/recording/'+id+'?inc=releases&fmt=json';
         const mb=await coverFetch(c,'MusicBrainz',endpoint);if(!mb.ok)return;const data=await mb.json();
