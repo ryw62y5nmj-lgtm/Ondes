@@ -78,13 +78,13 @@ function automationAt(points,t,fallback=1){
   }
   return points.at(-1).v;
 }
-export function drumRelay(plan){
+export function drumRelay(plan,role='drums'){
   const Lo=plan.Lo,delay=plan.bDelay||0;
   if(!Array.isArray(plan.automation)||!Number.isFinite(Lo)||Lo<=delay)return null;
   const curves=new Map(plan.automation.map(x=>[x.target,x.points]));
   const at=(target,t)=>automationAt(curves.get(target),t);
   const energy=t=>{
-    const fader=at('B.gain',t),bands=plan.bands?(.45*at('B.gLow',t)+.30*at('B.gMid',t)+.25*at('B.gHigh',t)):1;
+    const fader=at('B.gain',t),bands=plan.bands?(role==='melody'?(.8*at('B.gMid',t)+.2*at('B.gHigh',t)):(.45*at('B.gLow',t)+.30*at('B.gMid',t)+.25*at('B.gHigh',t))):1;
     return Number.isFinite(fader*bands)?clamp(fader*bands,0,1):0;
   };
   let start=null,end=null,max=0;
@@ -623,11 +623,11 @@ async function buildGrandMixAttempt(o){
   if(release<=0)return {ok:false,why:'aucun préambule avant le titre suivant'};
   const {stages,cuts}=incomingStage(W,rhythmOnly?'drums':true,release);
   const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.85,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
-  const gm={v:2,overlapOnly:W.overlapOnly,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
+  const gm={v:2,dominanceProfile:o.incomingPlan.dominanceProfile,overlapOnly:W.overlapOnly,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
     melodyRelease:{donor:0,roles:rhythmOnly?['drums']:['other'],t:release,duration:fadeTime,bar:(o.incomingPlan.barSec??W.bar)*(o.incomingPlan.aRate?.rA??1)},
     donors:donors.map(c=>({key:c.key,idx:c.idx,name:c.name,shift:+c.shift.toFixed(2),gapPct:+(c.tf.gap*100).toFixed(1),harm:W.overlapOnly?null:c.best.sc,startSec:+c.start.t.toFixed(1),note:W.overlapOnly?'relais rythmique dans le fondu':rhythmOnly?'percussions seules (harmonie incompatible)':c.note||''}))};
-  const rhythmicRelay=()=>{
-    const r=drumRelay(o.incomingPlan);if(!r)return;
+  const rhythmicRelay=(role='drums')=>{
+    const r=drumRelay(o.incomingPlan,role);if(!r)return;
     const factor=o.incomingPlan.aRate?.rA??1,base=o.incomingPlan.exit.time-W.w0;
     const points=r.points.map(([t,v])=>[base+t*factor,v]);
     if(points[0][0]<0||points.at(-1)[0]>W.T+.012)return;
@@ -638,6 +638,7 @@ async function buildGrandMixAttempt(o){
     gm.cuts=gm.cuts.filter(c=>c.t1<entry-W.w0-W.beat*.5);
   };
   if(rhythmOnly)rhythmicRelay();
+  else if(Number.isInteger(o.incomingPlan.dominanceProfile))rhythmicRelay('melody');
   // 5) clip : du début du passage − marge à la fin + traîne, échantillon pour échantillon sur le titre en cours
   const a0=Math.max(0,Math.round((W.w0-m)*sr)),clipT0=a0/sr-W.w0,n=Math.min(A.buffer.length-a0,Math.round((W.T+GM.tailSec-clipT0)*sr));
   if(n<(W.T+0.7-clipT0)*sr)return {ok:false,why:'fin du titre trop proche'};
