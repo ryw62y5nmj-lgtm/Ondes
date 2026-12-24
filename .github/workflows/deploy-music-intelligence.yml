@@ -9,7 +9,6 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: modal-production
     env:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
@@ -18,10 +17,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install modal
+      - run: pip install modal==1.7.1
       - run: python -m compileall backend
-      - name: Check dedicated credentials
+      - name: Validate and normalize repository credentials
         run: |
-          test -n "$MODAL_TOKEN_ID" && test -n "$MODAL_TOKEN_SECRET" || { echo "Repository Modal secrets missing"; exit 1; }
+          python - <<'PY'
+          import os, re
+          for name, prefix in [('MODAL_TOKEN_ID', 'ak-'), ('MODAL_TOKEN_SECRET', 'as-')]:
+              value = os.environ.get(name, '').strip()
+              if not re.fullmatch(prefix + r'[A-Za-z0-9]+', value):
+                  raise SystemExit(name + ': invalid format (expected only the token value)')
+              print(name + ': format OK')
+              with open(os.environ['GITHUB_ENV'], 'a') as f:
+                  f.write(name + '=' + value + '\n')
+          PY
       - run: modal app list
       - run: modal deploy backend/modal_app.py
