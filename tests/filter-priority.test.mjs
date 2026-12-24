@@ -44,14 +44,22 @@ test('tempos éloignés: conserve la sortie filtrée et sans étirement même ap
     assert.equal(p.technique,'echo-out');assert.equal(p.align,false);assert.ok(swept(p));
   }
 });
-test('repli filtré quand le titre est trop avancé pour une rampe de tempo, puis cut si nécessaire',()=>{
+test('repli filtré si la durée le permet, refus si moins de 10 secondes restent',()=>{
   for(const intensity of ['equilibre','discret']){
     const r=planTransition(a,b,intensity,{minStart:153.9});
-    assert.equal(r.ok,true);assert.equal(r.plans[0].technique,'echo-out');
-    assert.equal(r.plans[0].align,false);assert.ok(swept(r.plans[0]));
-    assert.ok(r.plans.some(p=>p.technique==='cut'));
+    assert.equal(r.ok,false);
+    const earlier=planTransition(a,b,intensity,{minStart:140});
+    assert.equal(earlier.ok,true,earlier.reason);
+    assert.ok(earlier.plans.every(p=>p.Lo>=10&&p.Lo<=30&&p.T<=30));
   }
   assert.equal(planTransition(a,b,'equilibre',{minStart:160}).ok,false);
+});
+test('durées bornées pour tous les styles et tempos',()=>{
+  for(const bpm of [75,89,120,160,180])for(const intensity of ['discret','equilibre','dj','long']){
+    const r=planTransition(song('a',bpm),song('b',bpm),intensity,{adaptive:true});
+    assert.equal(r.ok,true,r.reason);
+    assert.ok(r.plans.every(p=>p.Lo>=10&&p.Lo<=30&&p.T<=30));
+  }
 });
 test('le filtre passe-haut du plan atténue effectivement un grave dans le DSP sans IA',()=>{
   const p=first(a,b,'discret',{technique:'filter-sweep'});
