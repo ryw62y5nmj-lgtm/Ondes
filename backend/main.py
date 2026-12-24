@@ -79,3 +79,75 @@ async def audio_analysis(request:Request, identity=Depends(user)):
             except Exception:
                 metadata={"status":"unavailable"}
             return {"analysis":analysis,"metadata":metadata}
+
+# Artwork lookup: authenticated, bounded, and shared per warm container.
+import time
+import base64
+import re
+from collections import OrderedDict
+cover_lock=asyncio.Lock()
+cover_cache=OrderedDict()
+mb_next=0.0
+class CoverQuery(BaseModel):
+    artist:str=Field(min_length=1,max_length=200)
+    album:str=Field(min_length=1,max_length=200)
+def normalized(s):
+    return re.sub(r"[^\w]+","",s.casefold())
+async def mb_request(client,params):
+    global mb_next
+    for attempt in range(3):
+        await asyncio.sleep(max(0,mb_next-time.monotonic()))
+        mb_next=time.monotonic()+1.1
+        try:
+            r=await client.get("https://musicbrainz.org/ws/2/release",params=params)
+            if r.status_code not in (429,503): return r
+        except httpx.HTTPError:
+            pass
+        await asyncio.sleep(2**attempt)
+    return None
+@app.post("/api/v2/cover")
+async def cover_lookup(query:CoverQuery,identity=Depends(user)):
+    key=(normalized(query.artist),normalized(query.album))
+    if not all(key): raise HTTPException(422,"Invalid album")
+    async with cover_lock:
+        cached=cover_cache.get(key)
+        if cached and cached[0]>time.monotonic():
+            return {**cached[1],"cache":True}
+        logs=[]
+        async with httpx.AsyncClient(timeout=10,follow_redirects=True,headers={"User-Agent":"Ondes/2.1 (https://github.com/ryw62y5nmj-lgtm/Ondes)"}) as client:
+            q=lambda s: re.sub(r'[^\w\s-]',' ',s)
+            try:
+                r=await mb_request(client,{"query":'release:"'+q(query.album)+'" AND artist:"'+q(query.artist)+'"',"fmt":"json","limit":8})
+                logs.append("MusicBrainz HTTP "+str(r.status_code if r is not None else "503/timeout"))
+                if r is not None and r.is_success:
+                    for rel in r.json().get("releases",[]):
+                        if normalized(rel.get("title",""))!=key[1] or not any(normalized(a.get("name",""))==key[0] for a in rel.get("artist-credit",[])): continue
+                        rid=rel.get("id","")
+                        if not re.fullmatch(r"[a-f0-9-]{36}",rid): continue
+                        a=await client.get("https://coverartarchive.org/release/"+rid+"/front-250")
+                        logs.append("Cover Art Archive HTTP "+str(a.status_code))
+                        if a.is_success and a.headers.get("content-type","").split(";")[0] in ("image/jpeg","image/png","image/webp") and len(a.content)<=2*1024*1024:
+                            result={"source":"coverartarchive","image":"data:"+a.headers["content-type"].split(";")[0]+";base64,"+base64.b64encode(a.content).decode(),"logs":logs}
+                            break
+                    else: result=None
+                else: result=None
+            except (httpx.HTTPError,ValueError):
+                result=None
+                logs.append("MusicBrainz/CAA network error")
+            if result is None:
+                try:
+                    r=await client.get("https://itunes.apple.com/search",params={"term":query.artist+" "+query.album,"entity":"album","limit":15,"country":"US"})
+                    logs.append("iTunes HTTP "+str(r.status_code))
+                    if r.is_success:
+                        for item in r.json().get("results",[]):
+                            if normalized(item.get("artistName",""))!=key[0] or normalized(item.get("collectionName",""))!=key[1]: continue
+                            url=item.get("artworkUrl100","")
+                            if url.startswith("https://") and ".mzstatic.com/" in url:
+                                result={"source":"itunes","url":url,"album_url":item.get("collectionViewUrl"),"logs":logs}
+                                break
+                except (httpx.HTTPError,ValueError):
+                    logs.append("iTunes network error")
+            if result is None: return {"source":None,"logs":logs}
+            cover_cache[key]=(time.monotonic()+86400,result)
+            while len(cover_cache)>64: cover_cache.popitem(last=False)
+            return result
