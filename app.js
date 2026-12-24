@@ -296,7 +296,7 @@ function gmDonorBias(source,donor,role){
   const c=pairContext(source.analysis,donor.analysis),ctxKey=c.mode+'|'+c.harm,tech='gm-'+role;
   const local=scoreRanker(localGmRanker(),ctxKey,tech);
   const shared=ACC.model.find(m=>m.ctx===ctxKey&&m.tech===tech);
-  return Math.max(-1,Math.min(1,local+serverBiasV3(ctxKey,tech)+(shared?Number(shared.score||0)*Math.min(1,Number(shared.users||0)/3):0)));
+  return Math.max(-1,Math.min(1,(ACC.statsUid===learningUid()&&ACC.statsV3.some(r=>r.ctx===ctxKey&&r.tech===tech)?serverBiasV3(ctxKey,tech):local)+(shared?Number(shared.score||0)*Math.min(1,Number(shared.users||0)/3):0)));
 }
 function renderGmFeedback(){
   const el=$('gmFeedback'),uid=learningUid(),d=lastGmDone;
@@ -328,7 +328,7 @@ function learnBias(ctx){
   if(trained.ready){for(const t of new Set(ownEvents(learn.fb).filter(f=>f.kind==='avis').map(f=>f.tech)))add(t,2*scoreRanker(trained,ctx,t));}
   // modèle commun (tous les comptes, une voix par compte) : pèse pleinement à partir de 3 comptes
   for(const m of ACC.model)if(m.ctx===ctx)add(m.tech,Math.max(-1.5,Math.min(1,Number(m.score)||0))*Math.min(1,(Number(m.users)||0)/3));
-  if(ACC.statsUid===learningUid())for(const r of ACC.statsV3)if(r.ctx===ctx)add(r.tech,serverBiasV3(ctx,r.tech));
+  if(ACC.statsUid===learningUid())for(const r of ACC.statsV3)if(r.ctx===ctx)bias[r.tech]=serverBiasV3(ctx,r.tech)+(ACC.model.find(m=>m.ctx===ctx&&m.tech===r.tech)?.score||0);
   return bias;
 }
 function profileStats(ctx){
@@ -336,6 +336,7 @@ function profileStats(ctx){
   for(const x of ownEvents(learn.obs))if(x.ctx===ctx&&Number.isInteger(x.dominanceProfile)){
     const k=x.tech+'|'+x.dominanceProfile,o=stats[k]||(stats[k]={n:0,ok:0});o.n++;o.ok+=x.passed?1:0;
   }
+  if(ACC.statsUid===learningUid())for(const r of ACC.curvesV31)if(r.ctx===ctx)stats[r.tech+'|'+r.dominance_profile]={n:Number(r.n),ok:Number(r.ok)};
   return stats;
 }
 function recordAttempts(i,j,log){
@@ -379,7 +380,7 @@ function vote(v){
 }
 /* ---------- Compte Ondes : connexion, essai, abonnement, modèle commun (account.js, Supabase) ---------- */
 let A=null; // module account.js, chargé après coup : sans réseau, la page reste affichée avec un message
-const ACC={user:null,access:null,statsV3:[],statsUid:null,model:[],modelAt:0,recovery:false,paidPoll:0};
+const ACC={user:null,access:null,statsV3:[],curvesV31:[],statsUid:null,model:[],modelAt:0,recovery:false,paidPoll:0};
 const accountActive=()=>!!(A&&ACC.user&&ACC.access&&ACC.access.active);
 const fmtDate=d=>d?new Date(d).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):'—';
 function gateMsg(t,bad=false){const el=$('gateMsg');el.textContent=t||'';el.classList.toggle('error',!!bad)}
@@ -561,7 +562,7 @@ async function refreshAccess(){
 }
 async function loadSharedModel(force=false){
   if(!accountActive()||(!force&&Date.now()-ACC.modelAt<5*60e3))return;
-  const statsUid=learningUid();if(statsUid)A.learningStatisticsV3(statsUid).then(rows=>{if(statsUid!==learningUid())return;ACC.statsV3=rows;ACC.statsUid=statsUid;previewMemo.clear()}).catch(e=>console.warn('statistiques V3 indisponibles',e));
+  const statsUid=learningUid();if(statsUid)Promise.all([A.learningStatisticsV3(statsUid),A.curveStatisticsV31(statsUid)]).then(([rows,curves])=>{if(statsUid!==learningUid())return;ACC.statsV3=rows;ACC.curvesV31=curves;ACC.statsUid=statsUid;previewMemo.clear()}).catch(e=>console.warn('statistiques V3 indisponibles',e));
   try{const uid=learningUid(),model=(await A.sharedModel())||[];if(uid!==learningUid())return;ACC.model=model;ACC.modelAt=Date.now();previewMemo.clear();renderAccount()}catch(e){console.warn('modèle commun indisponible',e)}
 }
 let flushing=false,flushTimer=0;
@@ -605,7 +606,7 @@ function bindAccount(){
   $('newPwForm').addEventListener('submit',async e=>{e.preventDefault();const v=$('newPw').value;if(v.length<8){gateMsg('8 caractères minimum.',true);return}
     try{await A.setPassword(v);$('newPw').value='';ACC.recovery=false;gateMsg('Mot de passe changé.');await refreshAccess()}catch(err){gateMsg(A.frError(err),true)}});
   $('payCheck').onclick=async()=>{busy(true);gateMsg('Vérification…');const ok=await refreshAccess();if(!ok&&ACC.user)gateMsg('Paiement pas encore reçu. La confirmation de PayPal peut prendre quelques minutes.');busy(false)};
-  const out=async()=>{stemCacheEpoch++;STEM_MEMO.clear();await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];ACC.statsV3=[];ACC.statsUid=null;renderAccount();showGate('login');gateMsg('Déconnecté.')};
+  const out=async()=>{stemCacheEpoch++;STEM_MEMO.clear();await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];ACC.statsV3=[];ACC.curvesV31=[];ACC.statsUid=null;renderAccount();showGate('login');gateMsg('Déconnecté.')};
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
   // si un chargement ou une séparation a fait fermer la page (mémoire), l'option est coupée automatiquement au rechargement
@@ -1614,7 +1615,7 @@ document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TE
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';$('grandMix').checked=ls('grandMix')==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');
 showGate('wait');
-import('./account.js?v=2612241630').then(async m=>{A=m;bindAccount();window.ondesAuthReady=true;await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
+import('./account.js?v=2612241645').then(async m=>{A=m;bindAccount();window.ondesAuthReady=true;await A.loadPublicConfig();return refreshAccess()}).catch(e=>{console.error(e);showGate('wait');gateMsg('Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.',true)});status('Ajoute au moins deux titres pour tester AutoMix.');
 requestAnimationFrame(frame);
 window.__onde={S,P,GMS,get ctx(){return ctx},get masterIn(){return masterIn},startTrack,tryMix,prepareNext,togglePlay,CONFIG};
 
