@@ -1370,7 +1370,7 @@ function buttons(){
   $('play').textContent=S.playing?'❚❚ Pause':'▶ Lecture';
 }
 const coverCache=new WeakMap();
-let coverNetworkTail=Promise.resolve();
+
 // Read common ID3 text frames locally, without decoding audio.
 function id3CoverTags(buf){
  const u=new Uint8Array(buf),v=new DataView(buf),out={},names={TIT2:'title',TPE1:'artist',TPE2:'albumartist',TALB:'album',TCON:'genre',TRCK:'track',TPOS:'disc',TDRC:'date',TYER:'date',TCOM:'composer',TSRC:'isrc',TT2:'title',TP1:'artist',TP2:'albumartist',TAL:'album'};
@@ -1407,60 +1407,20 @@ function embeddedCover(buf){
   if(str(0,4)==='fLaC'){for(let p=4;p+4<=u.length;){const type=u[p]&127,n=(u[p+1]<<16)|(u[p+2]<<8)|u[p+3],e=p+4+n;if(e>u.length)break;if(type===6){let q=p+8;try{q+=4+v.getUint32(q);q+=4+v.getUint32(q);q+=16;const len=v.getUint32(q);if(q+4+len<=e)return image(q+4,q+4+len)}catch{}}if(u[p]&128)break;p=e}}
   return null;
 }
-function coverLog(c,message){(c.logs||(c.logs=[])).push(message);if(c.logs.length>30)c.logs.shift();renderCoverDiagnostics()}
-async function coverFetch(c,label,url){
-  const start=performance.now(),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
-  coverLog(c,label+' : requête');
-  try{const response=await fetch(url,{signal:controller.signal});coverLog(c,label+' : HTTP '+response.status+' · '+Math.round(performance.now()-start)+' ms');return response}
-  catch(e){coverLog(c,label+' : '+e.name+' — '+(e.name==='TypeError'?'réseau ou CORS (indiscernables dans le navigateur)':e.message));throw e}
-  finally{clearTimeout(timer)}
-}
 function renderCoverDiagnostics(){
   const panel=document.getElementById('coverDiagnosticsOutput');if(!panel)return;
-  const lines=['Version 2612241200'];
+  const lines=['Version 2612241442 · pochettes locales uniquement'];
   for(const [deck,t] of [['deckA',S.tracks[S.cur]],['deckB',S.tracks[S.nextIdx]]]){
     lines.push('','--- '+deck+' ---');if(!t){lines.push('Aucun morceau');continue}
     const c=coverCache.get(t),tags=t.coverTags||{},el=document.querySelector('#'+deck+' .disc-center');
     lines.push(t.name,'Format : '+(t.file?.name?.split('.').pop()||'?'),'Artiste : '+(tags.artist||tags.albumartist||'absent'),'Album : '+(tags.album||'absent'),'Titre : '+(tags.title||'absent'),'MBID : '+(t.analysis?.musicIntelligence?.metadata?.mbid||'absent'),'Image : '+(c?.url?'disponible':c?.pending?'recherche en cours':'absente'),'CSS : '+(el&&getComputedStyle(el).backgroundImage.startsWith('url(')?'image appliquée':'disque par défaut'),...(c?.logs||[]));
   }const value=lines.join('\n');if(panel.textContent!==value)panel.textContent=value;
 }
-function initCoverDiagnostics(){
-  const button=document.getElementById('coverDiagnosticsRetry');if(!button)return;
-  button.addEventListener('click',()=>{for(const t of [S.tracks[S.cur],S.tracks[S.nextIdx]]){if(!t)continue;const c=coverCache.get(t);if(c&&!c.pending&&!c.url){c.tried=null;c.logs=[]}coverFor(t)}renderCoverDiagnostics()});
-}
-function coverFor(t){
-  if(!t)return null;
-  let c=coverCache.get(t);if(!c){c={};coverCache.set(t,c)}
-  if(c.url)return c.url;
-  const id=t.analysis?.musicIntelligence?.metadata?.mbid;
-  const tags=t.coverTags||{},artist=tags.albumartist||tags.artist,hasTags=!!(artist&&tags.album),validId=!!(id&&/^[-a-f0-9]{36}$/i.test(id));
-  const hasTitle=!!(tags.artist&&tags.title);const attempt=validId?id:hasTags?'tags':hasTitle?'title':null;
-  if(!attempt||c.pending||c.tried===attempt)return null;
-  c.pending=true;coverLog(c,'Recherche : '+(hasTags?'tags FLAC':'identifiant MusicBrainz'));
-  coverNetworkTail=coverNetworkTail.then(async()=>{
-    try{const key='https://coverartarchive.org/ondes-cache/'+encodeURIComponent(hasTags?artist.toLowerCase()+'|'+tags.album.toLowerCase():hasTitle?'track|'+tags.artist.toLowerCase()+'|'+tags.title.toLowerCase():id);
-      const cache=typeof caches!=='undefined'?await caches.open('ondes-covers-v1').catch(()=>null):null;
-      let res=await cache?.match(key);coverLog(c,'Cache : '+(res?'trouvé':cache?'absent':'indisponible'));
-      if(!res&&(hasTags||hasTitle)&&accountActive()){
-        try{const token=await A.accessToken();const proxy=await fetch(MUSIC_API.replace('/audio','/cover'),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({artist:hasTags?artist:tags.artist,album:tags.album||'',title:tags.title||''}),signal:AbortSignal.timeout(90000)});coverLog(c,'Modal HTTP '+proxy.status);if(proxy.ok){const result=await proxy.json();for(const line of result.logs||[])coverLog(c,line);if(result.album&&!tags.album)tags.album=result.album;if(result.image&&/^data:image\/(jpeg|png|webp);base64,/.test(result.image)){res=await fetch(result.image);if(cache)await cache.put(key,res.clone()).catch(()=>{})}else if(result.source==='itunes'&&/^https:\/\/[^/]+\.mzstatic\.com\//.test(result.url)){c.url=result.url;coverLog(c,'Source iTunes');return}}}catch(e){coverLog(c,'Modal : '+e.message)}
-      }
-      if(!res&&!hasTags&&!validId)return;
-      if(!res){const quote=x=>x.replace(/[\\"]/g,' ');const query='release:"'+quote(tags.album||'')+'" AND artist:"'+quote(artist||'')+'"';
-        const endpoint=hasTags?'https://musicbrainz.org/ws/2/release?fmt=json&limit=5&query='+encodeURIComponent(query):'https://musicbrainz.org/ws/2/recording/'+id+'?inc=releases&fmt=json';
-        const mb=await coverFetch(c,'MusicBrainz',endpoint);if(!mb.ok)return;const data=await mb.json();
-        coverLog(c,'Albums reçus : '+(data.releases||[]).length);
-        if(hasTags)data.releases=(data.releases||[]).filter(r=>r.title?.toLowerCase()===tags.album.toLowerCase()&&Number(r.score)>=90);
-        coverLog(c,'Albums retenus : '+(data.releases||[]).length);
-        for(const rel of (data.releases||[]).slice(0,3)){if(!/^[a-f0-9-]{36}$/i.test(rel.id))continue;const a=await coverFetch(c,'Cover Art Archive '+rel.id,'https://coverartarchive.org/release/'+rel.id+'/front-250');if(a.ok){res=a;break}}
-        if(res&&cache)await cache.put(key,res.clone()).catch(()=>{});
-      }
-      if(res){const b=await res.blob();coverLog(c,'Image : '+b.type+' · '+b.size+' octets');if(b.size<=5*1024*1024&&/^image\/(jpeg|png|webp)$/.test(b.type)){c.url=URL.createObjectURL(b);deckInfo()}}
-    }catch(e){coverLog(c,'Échec : '+e.message);console.warn('Pochette indisponible',e)}finally{c.pending=false;c.tried=attempt;deckInfo()}
-  });return null;
-}
+function initCoverDiagnostics(){renderCoverDiagnostics()}
+function coverFor(t){return t?coverCache.get(t)?.url||null:null}
 function paintCover(deck,t){
   const el=document.querySelector('#'+deck+' .disc-center');if(!el)return;
-  const url=coverFor(t);el.style.backgroundImage=url?'url("'+url+'")':'';el.style.backgroundSize='cover';el.style.backgroundPosition='center';el.classList.toggle('has-artwork',!!url);el.style.width=url?'96%':'';el.title=!t?'':url?'Pochette disponible':coverCache.get(t)?.pending?'Recherche de pochette…':coverCache.get(t)?.tried?'Pochette indisponible':'Pochette en attente d’identification';
+  const url=coverFor(t);el.style.backgroundImage=url?'url("'+url+'")':'';el.style.backgroundSize='cover';el.style.backgroundPosition='center';el.classList.toggle('has-artwork',!!url);el.style.width=url?'96%':'';el.title=!t?'':url?'Pochette intégrée':'Aucune pochette intégrée';
 }
 function deckInfo(){
   const c=S.tracks[S.cur],n=S.tracks[S.nextIdx];
