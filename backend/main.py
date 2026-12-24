@@ -48,4 +48,34 @@ def grandmix_advice(pair:Pair, identity=Depends(user)):
     return {**plan,"roles":["vocals","drums","bass","other"],"render":"local","separation":"existing-cloud-or-local"}
 @app.get("/api/v2/capabilities")
 def capabilities():
-    return {"analysis":"local","automix":"local-with-server-advice","grandmix":"local-with-server-advice","stems":"existing-modal","learning":"existing-supabase","search":"musicbrainz"}
+    return {"analysis":"local","automix":"local-with-server-advice","grandmix":"local-with-server-advice","stems":"existing-modal","learning":"existing-supabase","identification":"acoustid-chromaprint","metadata":"musicbrainz-automatic"}
+
+from fastapi import Request
+from tempfile import NamedTemporaryFile
+from starlette.concurrency import run_in_threadpool
+import asyncio
+audio_slots=asyncio.Semaphore(2)
+@app.post("/api/v2/audio")
+async def audio_analysis(request:Request, identity=Depends(user)):
+    from music_intelligence import analyze_audio, identify
+    limit=40*1024*1024
+    if not request.headers.get("content-type","").startswith(("audio/","application/octet-stream")):
+        raise HTTPException(415,"Audio required")
+    async with audio_slots:
+        with NamedTemporaryFile(suffix=".audio") as tmp:
+            size=0
+            async for chunk in request.stream():
+                size+=len(chunk)
+                if size>limit: raise HTTPException(413,"Audio too large")
+                tmp.write(chunk)
+            tmp.flush()
+            if not size: raise HTTPException(400,"Empty audio")
+            try:
+                analysis=await run_in_threadpool(analyze_audio,tmp.name)
+            except Exception:
+                raise HTTPException(422,"Audio analysis failed")
+            try:
+                metadata=await identify(tmp.name)
+            except Exception:
+                metadata={"status":"unavailable"}
+            return {"analysis":analysis,"metadata":metadata}

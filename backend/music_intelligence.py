@@ -19,11 +19,12 @@ def fingerprint(path):
 async def identify(path):
     key=os.environ.get("ACOUSTID_API_KEY")
     if not key: return {"status":"not_configured"}
-    fp=fingerprint(path)
+    fp=await __import__("asyncio").to_thread(fingerprint,path)
     async with httpx.AsyncClient(timeout=20) as client:
         response=await client.post("https://api.acoustid.org/v2/lookup",data={"client":key,"duration":int(fp["duration"]),"fingerprint":fp["fingerprint"],"meta":"recordings"})
         response.raise_for_status()
         data=response.json()
+        if data.get("status")!="ok": return {"status":"lookup_failed"}
         candidates=sorted(data.get("results",[]),key=lambda x:x.get("score",0),reverse=True)
         if not candidates or candidates[0].get("score",0)<0.9: return {"status":"unmatched"}
         recordings=candidates[0].get("recordings",[])

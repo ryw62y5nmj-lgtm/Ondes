@@ -1,0 +1,35 @@
+name: Deploy Ondes music intelligence
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/music-intelligence-integration]
+    paths: ['.github/workflows/deploy-music-intelligence.yml']
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install modal==1.7.1
+      - run: python -m compileall backend
+      - name: Validate and normalize repository credentials
+        run: |
+          python - <<'PY'
+          import os
+          for name, prefix in [('MODAL_TOKEN_ID', 'ak-'), ('MODAL_TOKEN_SECRET', 'as-')]:
+              value = os.environ.get(name, '').strip()
+              if not value or '\n' in value or '\r' in value:
+                  raise SystemExit(name + ': missing or multiline value')
+              print(name + ': present')
+              with open(os.environ['GITHUB_ENV'], 'a') as f:
+                  f.write(name + '=' + value + '\n')
+          PY
+      - run: modal app list
+      - run: modal deploy backend/modal_app.py
