@@ -83,3 +83,5 @@ export function paypalUrl(uid) {
   return 'https://www.paypal.com/cgi-bin/webscr?' + q.toString();
 }
 
+
+export async function learningStatisticsV3(uid) { if(!uid|| (await currentUser())?.id!==uid)return []; return fail(await sb.from('learning_statistics_v3').select('ctx,tech,measured,successes,rating,automatic_rating,observations').eq('user_id',uid).limit(1000))||[]; }
