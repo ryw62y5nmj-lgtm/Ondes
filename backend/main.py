@@ -32,3 +32,20 @@ def automix(pair:Pair, identity=Depends(user)):
     factor=min((0.5,1,2),key=lambda k:abs(b.bpm*k/a.bpm-1))
     ratio=a.bpm/(b.bpm*factor)
     return {"tempo_ratio":ratio,"compatible":abs(ratio-1)<=0.08,"suggested_bars":8 if abs(a.energy-b.energy)<0.3 else 4,"advisory_only":True}
+
+from typing import Literal
+class AnalysisSummary(BaseModel):
+    bpm:float=Field(gt=0,le=400)
+    energy:float=Field(ge=0,le=1)
+    duration:float=Field(gt=0,le=86400)
+    camelot:str=Field(pattern=r"^(?:[1-9]|1[0-2])[AB]$")
+@app.post("/api/v2/analyze")
+def analyze_summary(track:AnalysisSummary, identity=Depends(user)):
+    return {"analysis":track.model_dump(),"source":"client-analysis","energy_class":"high" if track.energy>=0.7 else "low" if track.energy<0.3 else "medium"}
+@app.post("/api/v2/grandmix")
+def grandmix_advice(pair:Pair, identity=Depends(user)):
+    plan=automix(pair,identity)
+    return {**plan,"roles":["vocals","drums","bass","other"],"render":"local","separation":"existing-cloud-or-local"}
+@app.get("/api/v2/capabilities")
+def capabilities():
+    return {"analysis":"local","automix":"local-with-server-advice","grandmix":"local-with-server-advice","stems":"existing-modal","learning":"existing-supabase","search":"musicbrainz"}
