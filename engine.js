@@ -542,6 +542,23 @@ function curveAt(points,t){
     return p0.v+(p1.v-p0.v)*q}
   return points[points.length-1].v;
 }
+// Enveloppes de dominance locales : atténuation uniquement, sans modifier la grille ni les stems.
+export function adaptiveDominance(automation,Lo,swap,profile=0){
+  if(!Number.isFinite(Lo)||Lo<10||Lo>30)return;
+  const center=clamp(swap,Lo*.25,Lo*.75), width=Math.min(3,Lo*.18);
+  const shape=[0.85,1.15,1.45][Math.abs(profile)%3]||1;
+  for(const side of ['A','B']){
+    const o=automation.find(x=>x.target===side+'.gain');if(!o)continue;
+    const base=o.points, times=new Set(base.map(p=>p.t));
+    for(let i=0;i<=Math.ceil(Lo*20);i++)times.add(Math.min(Lo,i/20));
+    o.points=[...times].sort((a,b)=>a-b).map(t=>{
+      const q=clamp((t-center+width/2)/width), u=q*q*(3-2*q);
+      const cap=side==='A'?1-.82*Math.pow(u,shape):.18+.82*Math.pow(u,shape);
+      const v=curveAt(base,t);
+      return Pt(t,Math.min(v,cap));
+    });
+  }
+}
 export const CUT_RAMP=0.006;
 export function cutMul(cuts,side,t){let m=1;for(const x of cuts||[]){if(x.side!==side||t<=x.t0||t>=x.t1)continue;const w=Math.min(1,(t-x.t0)/CUT_RAMP,(x.t1-t)/CUT_RAMP);m*=1-x.d*w}return m}
 function applyCuts(automation,cuts,T){
@@ -896,6 +913,11 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       v.tP=v.clash&&v.tC-bsC>=Math.max(0.25*c.Lo,v.tVa+bt)?+(v.tC-bsC).toFixed(4):v.clash&&v.tC-2*bt>=Math.max(0.2*c.Lo,v.tVa+bt)?+(v.tC-2*bt).toFixed(4):null;
       // voix de l'entrant : seulement quand l'entrant a pris la main
       v.tVb=+(v.clash?Math.max(v.tC,v.Tm):Math.min(v.Tm,v.tC)).toFixed(4)} // tonalités compatibles : voix de l'entrant sur l'instrumental du sortant ; sinon après la coupe
+    if(route&&sync&&c.mode!=='echo'&&!forced&&['filter-blend','highpass-release','filter-sweep','bass-down','clean-blend','bass-swap','long-blend','blend-eq'].includes(tech)){
+      const bf=effects.find(e=>e.type==='bass');
+      const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
+      adaptiveDominance(automation,c.Lo,swap,Math.floor(hash(seed+':dominance:'+tech)*3));
+    }
     // coupes rythmiques sur les techniques calées (pas sur le passage rythmique, qui a déjà ses coupes)
     if(forced&&sync&&c.mode!=='echo'&&tech!=='percussion-bridge'&&c.N>=2&&!opts.noCuts){const k=cutsFor(tech,c,extra,effects,seed);if(k.cuts.length){applyCuts(automation,k.cuts,c.T);extra.cuts=k.cuts;effects.push(...k.fx)}}
     let lead=c.aRate&&!route?exitLead(tech,automation,effects,c.aRate.P,extra):null;
