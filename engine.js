@@ -11,18 +11,20 @@ import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
   targetLUFS:-14,            // niveau cible par titre (réglable dans l'interface)
   levelMaxDb:8,              // mise à niveau : gain permis au-delà de la crête (rattrapé par le limiteur à anticipation) pour un titre trop faible
-  minTransitionSec:3,        // aucune transition, repli compris, en dessous
+  minTransitionSec:10,
+  maxTransitionSec:30,
+  targetTransitionSec:20,        // aucune transition, repli compris, en dessous
   minPlayedFrac:0.40,
   preferredOutroSec:30,
   earlyOutroSec:48,        // un titre est joué au moins à cette fraction avant de sortir
   gap:{direct:0.08,ramp:0.25},   // écart de tempo (octave comprise) : calage direct / rampe de tempo / au-delà : sortie par écho sans étirement
   intensities:{
-    discret:  {label:'Discret',   sec:[4,8],   floorHz:2500,hpfStartHz:6000,echo:0,   holdBars:1,rampBars:2},
-    equilibre:{label:'Équilibré', sec:[9,15],  floorHz:500, hpfStartHz:5000,echo:0,   holdBars:1,rampBars:4},
-    dj:       {label:'DJ',        sec:[16,28], floorHz:250, hpfStartHz:5000,echo:0.4, holdBars:1,rampBars:6},
-    long:     {label:'Long',      sec:[30,50], floorHz:160, hpfStartHz:4500,echo:0,   holdBars:2,rampBars:8}
+    discret:  {label:'Discret',   sec:[10,16],   floorHz:2500,hpfStartHz:6000,echo:0,   holdBars:1,rampBars:2},
+    equilibre:{label:'Équilibré', sec:[16,24],  floorHz:500, hpfStartHz:5000,echo:0,   holdBars:1,rampBars:4},
+    dj:       {label:'DJ',        sec:[18,26], floorHz:250, hpfStartHz:5000,echo:0.4, holdBars:1,rampBars:6},
+    long:     {label:'Long',      sec:[22,30], floorHz:160, hpfStartHz:4500,echo:0,   holdBars:2,rampBars:8}
   },
-  barChoices:[2,4,8,16,32],
+  barChoices:[2,4,6,8,12,16,24,32],
   aOutBeats:0.25,            // A est coupé sur le dernier quart de temps avant le premier temps d'échange
   bOpenBeats:0.65,            // les graves de B s'ouvrent en 0,3 temps
   bInRatio:0.85,              // B atteint son plein niveau à cette fraction du recouvrement
@@ -638,7 +640,7 @@ function techniqueOrder(a,b,tm,H,intensity,seed,opts){
 // Le fondu utilise uniquement les bornes audibles. Il passe par le même vérificateur.
 function timedFade(a,b,minStart,intensity,reason){
   const end=Math.min(a.durationSec,a.audible.end),start=Math.max(0,b.audible.start);
-  const Lo=Math.min(4,end-Math.max(minStart,a.audible.start+2),b.audible.end-start-3);
+  const Lo=Math.min(CONFIG.targetTransitionSec,end-Math.max(minStart,a.audible.start+2),b.audible.end-start-3);
   if(!Number.isFinite(Lo)||Lo<CONFIG.minTransitionSec)return null;
   const T=Lo+1,route={kind:'free',reason},technique='crossfade';
   const {automation,effects,extra}=autoTech(technique,CONFIG.intensities.discret,{Lo,T,barSec:0});
@@ -785,6 +787,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const preSrc=sh?preBars*barA:0;
           if(sh&&t0-preSrc<Math.max(minStart,a.audible.start+1))continue;
           const LoReal=(t1-t0)/rA,bs=LoReal/N;
+          if(!Number.isFinite(LoReal)||LoReal<CONFIG.minTransitionSec||LoReal>CONFIG.maxTransitionSec)continue;
           let gridPts=sh?gridRatePoints(a.grid,b.grid,e,f,N,local.k,rA):null;
           if(route&&sh){
             // Des microvariations de grille peuvent produire une modulation audible.
@@ -799,6 +802,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const hold=0,delta=Math.abs(Math.log(rTail));
           const rampN=sync&&localMode!=='echo'?Math.max(.25,Math.min(cfg.rampBars,delta<.003?.25:delta<.015?.5:delta<.045?1:delta<.09?2:3)):0;
           const T=LoReal+(sync?Math.max(.65,CONFIG.bOpenBeats*bs/4+.12,rampN*bs+.12):(spec.tailBars||2)*bs) ;
+          if(!Number.isFinite(T)||T>CONFIG.maxTransitionSec)continue;
           const tail=rateMap(localMode,rTail,LoReal,hold,rampN,bs,T);
           const rm=gridPts?[...gridPts,...tail.slice(1).filter(([t])=>t>LoReal+1e-6)]:tail,span=integrate(rm,T);
           if(tf+span+1.5>Eb)continue;
@@ -996,7 +1000,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const noAlignedPoint=!plans.some(p=>p.align);
   // Même si un cut tient encore, tenter un écho filtré dans ce temps restant si aucun mix calé n'est possible.
   if(route){
-    const p=fade('Fondu court sur la fin audible, sans modification de vitesse');
+    const p=fade('Fondu sur la fin audible (10 à 20 s), sans modification de vitesse');
     if(p){p.fallback=true;plans.push(p)}
   }else if(!noAlignedPoint||!plans.length||(!forced&&!plans.some(p=>FILTERED_TECHNIQUES.has(p.technique)))){
     for(const t of forced||noAlignedPoint?['echo-out','cut']:['crossfade']){if(plans.some(p=>p.technique===t))continue;const g=gen(t)[0];if(g){
