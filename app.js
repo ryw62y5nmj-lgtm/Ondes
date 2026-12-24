@@ -8,7 +8,7 @@ import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612231600';
 import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612241500';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612241510';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612241520';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-8',DB_NAME='onde-v9';
@@ -22,7 +22,7 @@ const seconds=s=>Number.isFinite(s)?s.toLocaleString('fr-FR',{maximumFractionDig
 const techLabel=k=>TECHNIQUES[k]?.label||k||'—';
 
 /* ---------- État ---------- */
-const S={tracks:[],cur:-1,nextIdx:-1,playing:false,played:new Set(),history:[],mix:null,override:null,pairInten:{},pairTech:{},recentTechniques:[],nextId:1,seeking:false,loading:false,importing:false};
+const S={tracks:[],cur:-1,nextIdx:-1,playing:false,played:new Set(),history:[],mix:null,override:null,pairInten:{},pairTech:{},recentTechniques:[],recentProfiles:[],nextId:1,seeking:false,loading:false,importing:false};
 const P={gen:0,srcA:null,gainA:null,startedAt:0,startPos:0,sched:null,baseGain:1};
 let prepController=new AbortController(),prepTail=Promise.resolve(),decodeTail=Promise.resolve();
 function advanceGeneration(reason){
@@ -322,12 +322,19 @@ function learnBias(ctx){
   for(const m of ACC.model)if(m.ctx===ctx)add(m.tech,Math.max(-1.5,Math.min(1,Number(m.score)||0))*Math.min(1,(Number(m.users)||0)/3));
   return bias;
 }
+function profileStats(ctx){
+  const stats={};if(!learn.enabled||!ctx)return stats;
+  for(const x of ownEvents(learn.obs))if(x.ctx===ctx&&Number.isInteger(x.dominanceProfile)){
+    const k=x.tech+'|'+x.dominanceProfile,o=stats[k]||(stats[k]={n:0,ok:0});o.n++;o.ok+=x.passed?1:0;
+  }
+  return stats;
+}
 function recordAttempts(i,j,log){
   if(!learn.enabled||!learningUid()||!log)return;const ctx=ctxOf(i,j);if(!ctx)return;const pair=(S.tracks[i].hash||'?')+':'+(S.tracks[j].hash||'?');
   // Une seule observation par technique et par préparation, même après plusieurs essais.
   const attempts=new Map();
   for(const x of log)if(!x.skipped&&x.technique&&(!attempts.has(x.technique)||x.passed))attempts.set(x.technique,x);
-  for(const x of attempts.values())learn.obs.push({id:uuid(),kind:'mesure',owner:learningUid(),ctx,tech:x.technique,passed:!!x.passed,t:Date.now(),pair});
+  for(const x of attempts.values())learn.obs.push({id:uuid(),kind:'mesure',owner:learningUid(),ctx,tech:x.technique,dominanceProfile:x.dominanceProfile,passed:!!x.passed,t:Date.now(),pair});
   learn.obs=learn.obs.slice(-400);saveLearn();renderLearn();queueFlush();
 }
 function renderLearn(){
@@ -666,7 +673,7 @@ async function buildMix(i,j,planOpts={},buildOpts={}){
   const c=ensureCtx(),{gen,signal,worker}=buildOpts;
   checkGeneration(gen,signal);const bufA=await getBuffer(i);checkGeneration(gen,signal);const bufB=await getBuffer(j);checkGeneration(gen,signal);
   const A={analysis:S.tracks[i].analysis,buffer:bufA,name:S.tracks[i].name},B={analysis:S.tracks[j].analysis,buffer:bufB,name:S.tracks[j].name};
-  const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,adaptive:true,grandMix:gmOn(),djFxMode:ls('djFxMode')||'auto',stemsLikely:stemsEnabled(),recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j))});
+  const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,adaptive:true,grandMix:gmOn(),djFxMode:ls('djFxMode')||'auto',stemsLikely:stemsEnabled(),recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j)),profileStats:profileStats(ctxOf(i,j)),recentProfiles:S.recentProfiles});
   if(!pl.ok)return {none:pl.reason||pl.code};
   return {res:await buildBest(c,worker,A,B,pl.plans,{check:()=>checkGeneration(gen,signal),...(stemsEnabled()?{separate:stemSepFor(gen,signal),deferStems:!!buildOpts.deferStems}:{})})};
 }
@@ -1015,7 +1022,7 @@ function handoff(){
   const sc=P.sched;if(!sc)return;
   if(GMS.sched&&ctx.currentTime>=GMS.sched.tG1)GMS.sched.finish();
   const old=P.srcA,oldGain=P.gainA,oldGate=P.gateA;advanceGeneration('handoff');
-  if(sc.kind==='mix'&&sc.plan){S.recentTechniques.push(sc.plan.technique);S.recentTechniques=S.recentTechniques.slice(-4);
+  if(sc.kind==='mix'&&sc.plan){S.recentTechniques.push(sc.plan.technique);S.recentTechniques=S.recentTechniques.slice(-4);if(Number.isInteger(sc.plan.dominanceProfile)){S.recentProfiles.push(sc.plan.technique+'|'+sc.plan.dominanceProfile);S.recentProfiles=S.recentProfiles.slice(-4);}
     lastDone={owner:learningUid(),ctx:ctxOf(S.cur,sc.j),tech:sc.plan.technique,a:S.tracks[S.cur].name,b:S.tracks[sc.j].name,pair:(S.tracks[S.cur].hash||'?')+':'+(S.tracks[sc.j].hash||'?'),voted:false,at:Date.now()};renderLearn();
     {const d=lastDone;clearTimeout(autoTimer);autoTimer=setTimeout(()=>{if(lastDone===d&&!d.voted&&d.owner===learningUid()&&S.playing){d.autoId=autoFeedback(d.ctx,d.tech,d.pair,1)}},30000)}} // anti-répétition : seules les transitions jouées comptent
   S.history.push(S.cur);if(S.history.length>50)S.history.shift();
@@ -1128,9 +1135,9 @@ const commonBPM=p=>p.aRate&&p.aRate.tempo?p.aRate.tempo:p.tempo.tA;
 const pctTxt=(from,to)=>frNum(Math.abs(to/from-1)*100)+' %';
 const previewMemo=new Map();
 function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calculé : mêmes règles que le rendu
-  const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode(),gmOn(),S.recentTechniques.join(',')].join('|');
+  const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode(),gmOn(),S.recentTechniques.join(','),S.recentProfiles.join(',')].join('|');
   let pl=previewMemo.get(k);
-  if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,adaptive:true,grandMix:gmOn(),djFxMode:ls('djFxMode')||'auto',stemsLikely:stemsEnabled(),technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j))})}catch(e){pl={ok:false,reason:String(e.message||e)}}boundedSet(previewMemo,k,pl,64)}
+  if(!pl){try{pl=planTransition(S.tracks[i].analysis,S.tracks[j].analysis,inten,{minStart:0,allowEarly:true,adaptive:true,grandMix:gmOn(),djFxMode:ls('djFxMode')||'auto',stemsLikely:stemsEnabled(),technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(ctxOf(i,j)),profileStats:profileStats(ctxOf(i,j)),recentProfiles:S.recentProfiles})}catch(e){pl={ok:false,reason:String(e.message||e)}}boundedSet(previewMemo,k,pl,64)}
   if(!pl.ok||!pl.plans?.length){resetPlanView('Original',pl.reason||'Pas de mélange possible pour cette paire');setCycle('Sans mix');return}
   const p=pl.plans[0],tm=p.tempo;
   resetPlanView(techLabel(p.technique)+' (prévu)',frText(p.explanation[0]));
@@ -1588,7 +1595,7 @@ $('incomingMelody').addEventListener('change',()=>{
   GMS.note='';rePrep(on?'mélodie anticipée activée':'mélodie anticipée désactivée');renderGm(true)
 });
 $('pairPick').addEventListener('change',()=>{const v=$('pairPick').value,cur=S.tracks[S.cur];S.override=v&&cur?{from:cur.id,to:+v}:null;rePrep('titre suivant choisi')});
-$('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;S.played.clear();S.history=[];S.recentTechniques=[];S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
+$('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;S.played.clear();S.history=[];S.recentTechniques=[];S.recentProfiles=[];S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName||'')){e.preventDefault();togglePlay()}});
 // préférences mémorisées
 {const o=ls('order')==='shuffle'?'smart':ls('order');if(o&&['sequence','smart'].includes(o))$('playOrder').value=o;
