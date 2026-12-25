@@ -174,7 +174,7 @@ function meterInference(pulseT,kickE,snareE,T,referenceBpm=null,pulseBpm=null){
   const Bs=CFG.meter.candidates,localPick=Bs.reduce((a,b)=>res[b].score>res[a].score?b:a);
   const supported=Number.isFinite(referenceBpm)&&referenceBpm>=35&&referenceBpm<=240&&Number.isFinite(pulseBpm)?Bs.find(b=>Math.abs(pulseBpm*4/b/referenceBpm-1)<.035&&res[b].score>=.35&&res[b].score>=res[localPick].score-.25):null;
   const pick=supported??localPick,r=res[pick],other=Math.max(...Bs.filter(b=>b!==pick).map(b=>res[b].score));
-  const confidence=clamp(0.5*clamp(r.score/0.9)+0.25*clamp(r.margin/0.4)+0.25*clamp((r.score-other)/0.4));
+  const confidence=clamp(0.5*clamp(r.score/0.9)+0.25*clamp(r.margin/0.4)+0.25*clamp(supported!=null?1:(r.score-other)/0.4));
   const kd=r.kRaw[r.start]-r.kRaw[(r.start+pick/2)%pick];
   return {pulsesPerBar:confidence>=CFG.meter.minConfidence?pick:null,start:r.start,halfBarAmbiguous:kd<CFG.meter.minKickDelta,kickDelta:+kd.toFixed(3),confidence:+confidence.toFixed(3),score8:+res[8].score.toFixed(2),score4:+res[4].score.toFixed(2),profileSnare:r.sP.map(v=>+v.toFixed(2)),profileKick:r.kP.map(v=>+v.toFixed(2))};
 }
