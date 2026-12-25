@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant} from '../engine.js';
+import {planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows} from '../engine.js';
 import {incomingSourceAt} from '../mix-clock.js';
 import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor,joinedGrandMixWindow} from '../grandmix.js';
 import {enhancementPolicy,localEvidence} from '../musical-policy.js';
@@ -101,3 +101,5 @@ test('distinct synchronized points precede repeated points and fallback',()=>{co
 test('crossed sweep uses complementary descending filters without changing tempo',()=>{const p=plans(song('a',98),song('b',99)).find(p=>crossedSweepVariant(p));assert.ok(p);const v=crossedSweepVariant(p);assert.equal(v.rate,p.rate);const a=v.automation.find(o=>o.target==='A.lpfHz').points,b=v.automation.find(o=>o.target==='B.hpfHz').points;assert.deepEqual(a,b);assert.equal(a[0].v,20000);assert.equal(a.at(-1).v,25);assert.ok(a.every((x,i)=>!i||x.v<=a[i-1].v&&x.t>=a[i-1].t));assert.equal(crossedSweepVariant({...p,align:false}),null);});
 
 test('90 to 93.3 BPM with weak but usable grid attempts synchronized recovery',()=>{const a=song('a',90,'9A'),b=song('b',93.3,'12A');b.grid.confidence=.45;b.grid.tempoStatus='uncertain';const all=plans(a,b);assert.ok(all.some(p=>p.align&&p.route.recovery));assert.ok(all.at(-1).fallback);});
+
+test('GrandMix preflight prefers feasible aligned alternatives without removing fallback',()=>{const a={align:true},b={align:true},c={align:false},d={align:true,policy:{grandMix:false}};assert.deepEqual(preferGrandMixWindows([a,b,c,d],p=>p!==a),[b,a,c,d]);assert.deepEqual(preferGrandMixWindows([a,b,c,d],()=>false),[a,b,c,d]);});
