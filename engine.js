@@ -555,7 +555,7 @@ function curveAt(points,t){
 // Enveloppes de dominance locales : atténuation uniquement, sans modifier la grille ni les stems.
 export function adaptiveDominance(automation,Lo,swap,profile=0){
   if(!Number.isFinite(Lo)||Lo<10||Lo>30)return;
-  const center=clamp(swap,Lo*.25,Lo*.75), width=Math.min(Lo*.72,Math.max(3,Lo*.55));
+  const center=clamp(swap,Lo*.25,Lo*.75), width=Math.min(Lo*.5,Math.max(3,Lo*.48));
   const shape=[0.85,1.15,1.45][Math.abs(profile)%3]||1;
   for(const side of ['A','B']){
     const o=automation.find(x=>x.target===side+'.gain');if(!o)continue;
