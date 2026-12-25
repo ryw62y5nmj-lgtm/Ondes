@@ -96,7 +96,7 @@
 <option value="spinback">Retour disque</option><option value="brake">Frein</option>
 <option value="double-drop">Double relance si compatible</option>
 </select></label></p>
-<p class="admin-only"><label>Durée maximale de l’annonce GrandMix <select id="gmBars"><option value="8" selected>8 mesures · équilibré</option><option value="4">4 mesures · qualité privilégiée</option></select></label></p>
+<p class="admin-only"><label>Durée minimale de GrandMix <select id="gmBars"><option value="8" selected>8 mesures minimum</option></select></label></p>
 <div class="strategy-grid admin-only" aria-label="Caractéristiques de la transition">
 <div class="strategy-tile strategy-main"><span>Technique</span><strong id="strategyName">—</strong></div>
 <div class="strategy-tile"><span>Zone de mix</span><strong id="overlapDuration">—</strong></div>
@@ -201,7 +201,7 @@ window.addEventListener('error',function(e){
  if(!window.ondesAuthReady && (e.message || e.target?.tagName==='SCRIPT')) document.getElementById('gateMsg').textContent='Erreur de chargement Ondes. Vérifie la connexion réseau et recharge.';
 },true);
 </script>
-<script type="module" src="app.js?v=2612252155"></script>
+<script type="module" src="app.js?v=2612252220"></script>
 </body>
 </html>
 
