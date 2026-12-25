@@ -10,9 +10,9 @@ export function planDjFx({mode='auto',intensity,technique,align,Lo,beatSec,effec
   if(mode==='auto'){
     if(intensity==='discret'||intensity==='long')return null;
     const h=hash(seed+':'+technique);
-    if(intensity==='dj')type=['gater','roll','scratch','filter-down','cut','spinback'][h%6];
+    if(intensity==='dj')type=['gater','roll','scratch','brake','cut','spinback'][h%6];
     else if(intensity==='equilibre'&&h%4!==3){
-      const candidates=['gater','cut','roll','filter-up','filter-down','highpass-up','highpass-down','scratch','spinback','brake'];
+      const candidates=['gater','cut','roll','scratch','spinback','brake'];
       const bass=effects.find(e=>e.type==='bass');
       const anchor=bass&&Number.isFinite(bass.start)&&Number.isFinite(bass.end)?(bass.start+bass.end)/2:Lo*.65;
       const available=Math.floor(Math.min(Lo-.08,anchor-.08)/beatSec)-1;
@@ -64,9 +64,9 @@ export function doubleDropCurves(t,lo,bar){
 export function planDjSequence(options={}){
  const first=planDjFx(options);if(!first)return [];
  if(options.mode!=='auto'||options.Lo<16||!['equilibre','dj'].includes(options.intensity))return [first];
- const candidates=['filter-up','filter-down','highpass-up','highpass-down','gater','roll','cut','scratch','spinback','brake'];
+ const candidates=['gater','roll','cut','scratch','spinback','brake'];
  const filter=t=>/filter|highpass/.test(t);
- const ranked=candidates.filter(t=>filter(t)!==filter(first.type)).map(t=>({t,score:hash(options.seed+':second:'+t)})).sort((a,b)=>b.score-a.score);
+ const ranked=candidates.filter(t=>t!==first.type).map(t=>({t,score:hash(options.seed+':second:'+t)})).sort((a,b)=>b.score-a.score);
  for(const {t} of ranked){const next=planDjFx({...options,mode:t,effects:[{type:'bass',start:first.start-options.beatSec,end:first.start-options.beatSec}]});if(next&&next.start+next.duration<=first.start-options.beatSec+1e-8)return [next,first];}
  return [first];
 }
