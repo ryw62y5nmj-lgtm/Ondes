@@ -878,7 +878,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
           if(sync&&mode!=='echo'&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
-          const progressive=tech==='bass-down'&&route?.kind==='natural'&&!opts.technique&&Math.abs(Math.log(local.rate))<=.13;
+          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&route?.kind==='natural'&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13;
           const baseRates=progressive?{w:1,rA:1/local.rate,rB:1}:adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
           const sh=sync&&localMode!=='echo'?baseRates:null,rA=sh?sh.rA:1;
           const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6),preBars=Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)));
@@ -999,6 +999,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
       extra.dominanceProfile=chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);
       const spectral=['clean-blend','long-blend','blend-eq','bass-down'].includes(tech);
+      if(spectral)progressiveGainEnvelope(automation,c.Lo);
       if(spectral){adaptiveSpectralCrossfade(automation,c.Lo,swap,extra.dominanceProfile);if(a.perBar?.spectrum?.length&&b.perBar?.spectrum?.length)spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash');extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
       else {adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
       if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}}
@@ -1576,4 +1577,16 @@ export function continuousSpectralSweep(Lo,swap,beat){
  return [{target:'A.lpfHz',points:cut.map(p=>({...p}))},{target:'B.hpfHz',points:cut.map(p=>({...p}))},
  {target:'A.gain',points:[Pt(0,1),Pt(Lo*.18,1),Pt(Lo*.65,.78,'smooth'),Pt(Lo,0,'cos')]},
  {target:'B.gain',points:[Pt(0,0),Pt(Lo*.18,.25,'sin'),Pt(Lo*.65,.85,'smooth'),Pt(Lo,1,'sin')]}];
+}
+
+// Smooth master envelopes preserve the spectral handoff without a second abrupt volume swap.
+export function progressiveGainEnvelope(automation,Lo){
+ if(!Number.isFinite(Lo)||Lo<10||Lo>30)return;
+ for(const side of ['A','B']){
+  const o=automation.find(x=>x.target===side+'.gain');if(!o)continue;
+  const tail=o.points.filter(p=>p.t>Lo);
+  const points=[];
+  for(let i=0;i<=100;i++){const q=i/100,u=q*q*(3-2*q);points.push(Pt(Lo*q,side==='A'?Math.cos(Math.PI*u/2):Math.sin(Math.PI*u/2)));}
+  o.points=[...points,...tail];
+ }
 }
