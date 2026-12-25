@@ -1,6 +1,7 @@
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
+import {collectivePrior,personalEvidence} from './collective-learning.js?v=2612251320';
 import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition} from './mix-clock.js?v=2612210600';
 import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612210300';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
@@ -287,7 +288,7 @@ function serverBiasV3(ctx,tech){
   if(!learn.enabled||!learningUid()||ACC.statsUid!==learningUid())return 0;
   const r=ACC.statsV3.find(x=>x.ctx===ctx&&x.tech===tech);if(!r)return 0;
   const n=Math.max(0,Number(r.measured)||0),ok=Math.max(0,Math.min(n,Number(r.successes)||0));
-  const measured=(2*(ok+2)/(n+4)-1)*Math.min(1,n/10);
+  const measured=personalEvidence(r,ownEvents(learn.obs).filter(x=>!x.sent&&x.ctx===ctx&&x.tech===tech)).score;
   const rating=r.rating==null?0:Math.max(-1,Math.min(1,Number(r.rating)||0));
   const pending=ownEvents(learn.fb).filter(f=>!f.sent&&f.ctx===ctx&&f.tech===tech&&f.kind==='avis');
   const recent=pending.length?pending.reduce((a,f)=>a+f.v,0)/pending.length:0;
@@ -298,7 +299,7 @@ function gmDonorBias(source,donor,role){
   const c=pairContext(source.analysis,donor.analysis),ctxKey=c.mode+'|'+c.harm,tech='gm-'+role;
   const local=scoreRanker(localGmRanker(),ctxKey,tech);
   const shared=ACC.model.find(m=>m.ctx===ctxKey&&m.tech===tech);
-  return Math.max(-1,Math.min(1,(ACC.statsUid===learningUid()&&ACC.statsV3.some(r=>r.ctx===ctxKey&&r.tech===tech)?serverBiasV3(ctxKey,tech):local)+(shared?Number(shared.score||0)*Math.min(1,Number(shared.users||0)/3):0)));
+  return Math.max(-1,Math.min(1,(ACC.statsUid===learningUid()&&ACC.statsV3.some(r=>r.ctx===ctxKey&&r.tech===tech)?serverBiasV3(ctxKey,tech):local)+(shared?collectivePrior(shared,ACC.statsV3.find(r=>r.ctx===ctxKey&&r.tech===tech)?.observations||0):0)));
 }
 function renderGmFeedback(){
   const el=$('gmFeedback'),uid=learningUid(),d=lastGmDone;
@@ -329,8 +330,8 @@ function learnBias(ctx){
   const trained=localRanker();
   if(trained.ready){for(const t of new Set(ownEvents(learn.fb).filter(f=>f.kind==='avis').map(f=>f.tech)))add(t,2*scoreRanker(trained,ctx,t));}
   // modèle commun (tous les comptes, une voix par compte) : pèse pleinement à partir de 3 comptes
-  for(const m of ACC.model)if(m.ctx===ctx)add(m.tech,Math.max(-1.5,Math.min(1,Number(m.score)||0))*Math.min(1,(Number(m.users)||0)/3));
-  if(ACC.statsUid===learningUid())for(const r of ACC.statsV3)if(r.ctx===ctx)bias[r.tech]=serverBiasV3(ctx,r.tech)+(ACC.model.find(m=>m.ctx===ctx&&m.tech===r.tech)?.score||0);
+  for(const m of ACC.model)if(m.ctx===ctx)add(m.tech,collectivePrior(m,by[m.tech]?.length||0));
+  if(ACC.statsUid===learningUid())for(const r of ACC.statsV3)if(r.ctx===ctx)bias[r.tech]=serverBiasV3(ctx,r.tech)+collectivePrior(ACC.model.find(m=>m.ctx===ctx&&m.tech===r.tech),r.observations);
   return bias;
 }
 function profileStats(ctx){
