@@ -1546,6 +1546,13 @@ export function prioritizeMixAttempts(plans){
   for(const p of aligned){const key=[p.exit.bar,p.entry.bar,p.overlapBars].join('|');(seen.has(key)?repeat:first).push(p);seen.add(key)}
   return [...first,...repeat,...other,...fallback];
 }
+// Stable priority: only verified rhythmic candidates with a feasible GrandMix window move forward.
+export function preferGrandMixWindows(plans,feasible){
+  if(typeof feasible!=='function')return plans;
+  const preferred=[],rest=[];
+  for(const p of plans)(p.align&&!p.fallback&&p.policy?.grandMix!==false&&feasible(p)?preferred:rest).push(p);
+  return [...preferred,...rest];
+}
 export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const check=opts.check||(()=>{});check();
   const t0=performance.now(),budget=opts.budgetMs??CONFIG.buildBudgetMs,prepCache=new Map(),badPoints=new Set(),log=[];
@@ -1553,7 +1560,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const pointOf=p=>[p.exit.bar,p.entry.bar,p.overlapBars,p.align?1:0,p.aRate?.rA,JSON.stringify(p.rate?.points)].join('|');
   const ordered=prioritizeMixAttempts(plans);
   const variants=ordered.map(crossedSweepVariant).filter(Boolean).slice(0,3);
-  const order=[...variants,...ordered];
+  const order=preferGrandMixWindows([...variants,...ordered],opts.grandMixFeasible);
   for(const p of order){
     check();if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
     if(p.align&&log.length&&performance.now()-t0>budget){log.push({technique:p.technique,skipped:'budget de calcul écoulé'});continue}
