@@ -52,7 +52,7 @@ test('mode mélodie anticipée garde les mélodies malgré une préférence pour
  assert.deepEqual(melodyOnly.gm.melodyRelease.roles,['other']);
  assert.ok(Math.abs(melodyOnly.gm.donors[0].harm-0.598)<0.01);
 });
-test('le cut et le relais rendent les instruments originaux sans trou de gain',()=>{
+test('le relais rythmique reste continu sans trou de gain, les cuts mélodiques restent disponibles',()=>{
  const W={nb:8,beat:.5,bar:2,T:16,beatT:beats.slice(0,33)};
  const gm={v:2,...W,...incomingStage(W,false,14),donors:[{}],melodyRelease:{roles:['drums','bass'],donor:0,t:14,bar:2}};
  for(let t=0;t<16;t+=.01){
@@ -60,7 +60,9 @@ test('le cut et le relais rendent les instruments originaux sans trou de gain',(
   assert.equal(g.A.other,1);assert.equal(g.A.vocals,1);
   for(const k of ['bass','drums'])assert.ok(Math.abs(g.A[k]+g.D[0][k]-1)<1e-8);
  }
- assert.equal(gmGains(gm,7.88).A.drums,1);
+ assert.equal(gm.cuts.length,0);
+ assert.ok(gmGains(gm,7.88).D[0].drums>.9);
+ assert.ok(incomingStage(W,true,14).cuts.length>0);
  assert.equal(gmGains(gm,15).A.drums,1);
  assert.ok(gmGains(gm,14.25).D[0].drums>gmGains(gm,14.5).D[0].drums);
 });

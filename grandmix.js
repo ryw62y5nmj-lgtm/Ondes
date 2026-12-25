@@ -574,7 +574,7 @@ export function incomingStage(W,mode,release){
   const src=mode===true?{other:0,drums:'A',bass:'A'}:mode==='drums'?{other:'A',drums:0,bass:'A'}:{other:'A',drums:0,bass:0};
   const cuts=[];
   // Un demi-temps juste avant une frontière de quatre mesures, hors raccord.
-  for(let k=16;k<4*W.nb&&W.beatT[k]<release-W.beat;k+=16){
+  for(let k=16;mode===true&&k<4*W.nb&&W.beatT[k]<release-W.beat;k+=16){
     const t1=W.beatT[k],t0=(W.beatT[k-1]+t1)/2;
     cuts.push({t0,t1,kind:'chop'});
   }
