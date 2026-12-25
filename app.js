@@ -9,7 +9,7 @@ import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612231600';
 import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612251310';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612251340';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612251400';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-8',DB_NAME='onde-v9';
@@ -38,7 +38,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612251240');
+  const worker=createEngine('engine-worker.js?v=2612251400');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -76,7 +76,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612251240'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612251400'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -127,6 +127,13 @@ function queueMusicEnrichment(file,hash,key,r){
     if(!token)return;
     const cloud=await enrichImportedAudio(file);
     if(!cloud||!S.tracks.some(t=>t.hash===hash)||!accountActive()||await A.accessToken()!==token)return;
+    const ref=cloud.analysis?.bpm,g=r.analysis.grid;
+    if(Number.isFinite(ref)&&cloud.analysis.tempo_confidence>=2&&[.5,2].some(f=>Math.abs(g.beatBPM*f/ref-1)<.035)&&!P.srcA){
+      const corrected=await analyseFile(getEngine(),file,ref);
+      if(Math.abs(corrected.analysis.grid.beatBPM/ref-1)<.035&&!P.srcA&&S.tracks.some(t=>t.hash===hash)&&await A.accessToken()===token){
+        Object.assign(r.analysis,corrected.analysis);previewMemo.clear();autoMemo.clear();
+      }
+    }
     r.analysis.musicIntelligence=cloud;
     const track=S.tracks.find(t=>t.hash===hash);if(track){const tags=cloud.tags||{};track.coverTags={...tags,...Object.fromEntries(Object.entries(track.coverTags||{}).filter(([k,v])=>v))};if(!track.coverTags.artist&&cloud.metadata?.status==='matched')track.coverTags.artist=cloud.metadata.artist;if(!track.coverTags.title&&cloud.metadata?.status==='matched')track.coverTags.title=cloud.metadata.title;}
     renderQueue();updatePairPick();deckInfo();
@@ -149,7 +156,7 @@ async function addFiles(list){
       t.hash=hash;t.tagBpm=readBpmTag(bytes);t.coverTags=localAudioTags(bytes,f.name);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}S.tracks.push(t);fresh.push(t);renderAll();
       let r=await cacheGet(key),from='analyse';
       if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis?.version==='v9-tempo7'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
-      if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f);await cachePut(key,r)}
+      if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f,t.tagBpm);await cachePut(key,r)}
       if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
       if(!r.analysis.musicIntelligence)queueMusicEnrichment(f,hash,key,r);
       t.analysis=r.analysis;t.coverTags={...(r.analysis.musicIntelligence?.tags||{}),...Object.fromEntries(Object.entries(t.coverTags||{}).filter(([k,v])=>v))};t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
