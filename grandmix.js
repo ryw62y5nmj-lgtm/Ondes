@@ -615,8 +615,8 @@ async function buildGrandMixAttempt(o){
   const harmonicOk=h.score>=GM.harmMin&&h.per>=0.24;
   const rhythmOnly=W.overlapOnly||!harmonicOk&&!o.incomingMelodyOnly;
   if(!harmonicOk&&!rhythmOnly)return {ok:false,why:'accord insuffisant pour la mélodie anticipée du titre suivant'};
-  const v3=mathematicalScore({harmony:W.overlapOnly?undefined:h.score,rhythm:1-clamp(Math.abs(fit.gap)/GM.maxGap,0,1),learning:(1+preference('melody'))/2});
-  const preferGroove=rhythmOnly||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'));
+  const v3=mathematicalScore({harmony:W.overlapOnly?undefined:h.score,rhythm:fit?1-clamp(Math.abs(fit.gap)/GM.maxGap,0,1):undefined,learning:(1+preference('melody'))/2});
+  const preferGroove=rhythmOnly||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'))||(!o.incomingMelodyOnly&&v3.coverage>=.45&&v3.score<55);
   const incoming={...next,tf:fit,q:anchor.q,start:anchor,best:{s:0,sc:h.score},shift:0,useA:0,useB:W.T};
   const donors=[incoming],entry=o.incomingPlan.exit.time+(o.incomingPlan.bDelay||0)*(o.incomingPlan.aRate?.rA??1);
   const releaseEnd=Math.min(W.w1,o.handoff)-W.w0;
