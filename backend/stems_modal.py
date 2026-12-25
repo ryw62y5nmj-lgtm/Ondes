@@ -75,7 +75,7 @@ class Stems:
             async with lock:
                 raw = bytearray()
                 async for chunk in request.stream():
-                    if len(raw)+len(chunk)>40*44100*4:
+                    if len(raw)+len(chunk)>30*44100*4:
                         raise HTTPException(413,"Audio too long")
                     raw.extend(chunk)
                 if not raw or len(raw)%4:
