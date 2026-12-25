@@ -22,7 +22,7 @@ test('aucune séparation si les deux familles sont harmoniquement incompatibles'
  const r=await buildGrandMix({...setup(6),incomingMelodyOnly:true,separate:()=>calls++});
  assert.equal(r.ok,false);assert.match(r.why,/accord insuffisant/);assert.equal(calls,0);
 });
-test('quatre mesures suffisent pour annoncer B sur un long recouvrement, préambule intact',async()=>{
+test('huit mesures pour annoncer B sur un long recouvrement, préambule intact',async()=>{
  let calls=0;
  const engine={async call(m){
    if(m.op==='gmStretch')return {L:samples.slice(0,m.n),R:samples.slice(0,m.n),i0:0,align:{ok:true,afterMs:0,clockPreserved:true}};
@@ -30,7 +30,7 @@ test('quatre mesures suffisent pour annoncer B sur un long recouvrement, préamb
  }};
  const separate=async(L,R)=>{calls++;return {other:{L,R}}};
  const r=await buildGrandMix({...setup(1),engine,separate});
- assert.ok(r.ok,r.why);assert.equal(calls,2);assert.equal(r.gm.nb,4);
+ assert.ok(r.ok,r.why);assert.equal(calls,2);assert.equal(r.gm.nb,8);
  assert.ok(r.gm.w1>=handoff&&r.gm.w1<plan.exit.time+plan.Lo);
  assert.ok(r.a0/sr<plan.clipStart);
  assert.ok(Math.abs(r.clipT0+r.gm.w0-r.a0/sr)<1/sr);
