@@ -1526,6 +1526,15 @@ async function buildStems(ctx,engine,A,B,p,opts){
     r3.plan.stemsRetry='sans percussions seules ('+first+')';if(r3.plan.verifier.passed||!r3.plan.stemsUsed)return r3}
   return r2;
 }
+// Try the moving crossover as a separate verified rendering, retaining the original plan as recovery.
+export function crossedSweepVariant(p){
+  if(!p.align||p.fallback||!['natural','guarded'].includes(p.route?.kind)||p.harmony?.tier==='clash'||p.Lo<18||p.Lo>30||p.vox||p.loop||p.doubleDrop||!['bass-down','filter-blend','blend-eq','clean-blend','long-blend','bass-swap'].includes(p.technique))return null;
+  const swap=Math.round(p.Lo*.8/p.beatSec)*p.beatSec;
+  const curves=continuousSpectralSweep(p.Lo,swap,p.beatSec);
+  const automation=p.automation.filter(o=>! /^(A|B)\.(gain|hpfHz|lpfHz|gLow|gMid|gHigh|gMidBase|echoSend)$/.test(o.target)).concat(curves);
+  const effects=p.effects.filter(e=>['tempoBack'].includes(e.type)).concat([{type:'lowpassOut',start:0,end:p.Lo,floorHz:25},{type:'highpassIn',start:0,end:p.Lo},{type:'bass',start:swap-p.beatSec*.25,end:swap+p.beatSec*.25}]);
+  return {...p,crossedSweep:true,automation,effects,bands:false,lead:null,djFx:null,djSequence:[],cuts:[],explanation:['Balayage croisé synchronisé : passe-bas sortant et passe-haut entrant de 20 kHz vers 25 Hz.', 'Les graves entrent en dernier, après le raccord rythmique.']};
+}
 export function prioritizeMixAttempts(plans){
   const normal=plans.filter(p=>!p.fallback),fallback=plans.filter(p=>p.fallback);
   const aligned=normal.filter(p=>p.align),other=normal.filter(p=>!p.align);
@@ -1539,7 +1548,9 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const t0=performance.now(),budget=opts.budgetMs??CONFIG.buildBudgetMs,prepCache=new Map(),badPoints=new Set(),log=[];
   const cacheSet=prepCache.set.bind(prepCache);prepCache.set=(k,v)=>{cacheSet(k,v);while(prepCache.size>2)prepCache.delete(prepCache.keys().next().value);return prepCache};
   const pointOf=p=>[p.exit.bar,p.entry.bar,p.overlapBars,p.align?1:0,p.aRate?.rA,JSON.stringify(p.rate?.points)].join('|');
-  const order=prioritizeMixAttempts(plans);
+  const ordered=prioritizeMixAttempts(plans);
+  const variants=ordered.map(crossedSweepVariant).filter(Boolean).slice(0,3);
+  const order=[...variants,...ordered];
   for(const p of order){
     check();if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
     if(p.align&&log.length&&performance.now()-t0>budget){log.push({technique:p.technique,skipped:'budget de calcul écoulé'});continue}
