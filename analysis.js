@@ -366,7 +366,7 @@ export function keyOf(mono){
   const conf=clamp(0.6*clamp((b0.r-0.45)/0.4)+0.4*clamp((b0.r-rival.r)/0.15));
   return {pc:b0.pc,minor:b0.minor,name:NOTES_FR[b0.pc]+(b0.minor?' min.':' maj.'),camelot:camelotOf(b0.pc,b0.minor),corr:+b0.r.toFixed(3),conf:+conf.toFixed(2),tuningCents:Math.round(tune*100),second:{name:NOTES_FR[b1.pc]+(b1.minor?' min.':' maj.'),corr:+b1.r.toFixed(3)}};
 }
-export function analyseTrack({L,R,sampleRate=SR,id=null}){
+export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   if(sampleRate!==SR)throw new Error('analyseTrack attend 22050 Hz (voir en-tête)');
   const dur=L.length/SR,mono=new Float32Array(L.length);for(let i=0;i<L.length;i++)mono[i]=0.5*(L[i]+R[i]);
   const loud=loudness(L,R,SR),F=features(mono),onset=prepOnset(F.onset);
@@ -423,7 +423,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   };
   const trials0=pulseCands.map(trial).sort((x,y)=>y.score-x.score),trials=[];
   for(const t of trials0)if(!trials.some(u=>Math.abs(u.mi/t.mi-1)<0.01))trials.push(t);
-  const best=trials[0],octRel=(a,b)=>[0.25,0.5,1,2,4].some(m=>Math.abs(a/b/m-1)<0.03),alt=trials.find(t=>!octRel(60/t.mi,60/best.mi));
+  const best=selectTempoConsensus(trials,referenceBpm),octRel=(a,b)=>[0.25,0.5,1,2,4].some(m=>Math.abs(a/b/m-1)<0.03),alt=trials.find(t=>!octRel(60/t.mi,60/best.mi));
   const {pulses,mi,hit,curve,cv,meter,T}=best,pulseBpm=60/mi;
   const ppb=meter.pulsesPerBar,beatEvery=ppb?ppb/4:1;
   const beats=[],downbeats=[];
@@ -486,3 +486,11 @@ export function analyseTrack({L,R,sampleRate=SR,id=null}){
   };
 }
 
+
+// Choose a complete locally measured grid, never multiply displayed BPM alone.
+export function selectTempoConsensus(trials,referenceBpm){
+ const best=trials[0];if(!best||!Number.isFinite(referenceBpm)||referenceBpm<=0)return best;
+ const bpm=t=>60/t.mi*(t.meter.pulsesPerBar?4/t.meter.pulsesPerBar:1);
+ if(![.5,2].some(f=>Math.abs(bpm(best)*f/referenceBpm-1)<.035))return best;
+ return trials.find(t=>t.meter.pulsesPerBar&&Math.abs(bpm(t)/referenceBpm-1)<.035&&t.score>=best.score-.15&&t.hit>=.65)||best;
+}
