@@ -370,9 +370,11 @@ function autoTech(tech,cfg,c){
   };
   switch(tech){
     case 'bass-down':{
-      const sweep=continuousSpectralSweep(Lo,c.bassSwapTime??Lo*.82,beat);
-      out.push(...sweep);
-      fx.push({type:'lowpassOut',start:0,end:f2(Lo),floorHz:25},{type:'highpassIn',start:0,end:f2(Lo)},{type:'bass',start:f2(Lo-beat*.25),end:f2(Lo)});
+      bassDown();
+      if(c.Lo>=18&&!c.clash&&!c.balanced){
+        const sweep=continuousSpectralSweep(Lo,Lo*.82,beat);
+        for(const curve of sweep){const existing=out.find(o=>o.target===curve.target);if(existing)existing.points=curve.points;else out.push(curve)}
+      }
       break;
     }
     case 'loop':{
@@ -785,7 +787,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       release:['echo-out','reverb-out'],
       separate:['filter-sweep','highpass-release','percussion-bridge','echo-out'],
       guarded:['filter-blend','highpass-release','percussion-bridge','clean-blend'],
-      natural:['bass-down','filter-blend','highpass-release','percussion-bridge','filter-sweep','blend-eq','bass-swap','clean-blend']
+      natural:['filter-blend','highpass-release','percussion-bridge','filter-sweep','bass-down','blend-eq','bass-swap','clean-blend']
     };
     ordered.list=choices[route.kind];
     if(route.kind==='natural'&&recent.length){const last=recent.at(-1);const alternatives=ordered.list.filter(t=>t!==last);if(alternatives.length)ordered.list=[...alternatives,last];}
@@ -837,9 +839,6 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   }
   if(dropsA.size&&dropsB.size&&list.includes('blend-eq')){
     list.splice(list.indexOf('blend-eq'),1);list.unshift('blend-eq');
-  }
-  if(route?.kind==='natural'&&!forced&&list.includes('bass-down')&&repeated!=='bass-down'&&!dropsA.size&&!dropsB.size){
-    list.splice(list.indexOf('bass-down'),1);list.unshift('bass-down');
   }
   const note=ordered.note;
   const fFirst=Math.max(0,iB.db.findIndex(t=>t>=b.audible.start-0.1));
@@ -994,11 +993,11 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       v.tP=v.clash&&v.tC-bsC>=Math.max(0.25*c.Lo,v.tVa+bt)?+(v.tC-bsC).toFixed(4):v.clash&&v.tC-2*bt>=Math.max(0.2*c.Lo,v.tVa+bt)?+(v.tC-2*bt).toFixed(4):null;
       // voix de l'entrant : seulement quand l'entrant a pris la main
       v.tVb=+(v.clash?Math.max(v.tC,v.Tm):Math.min(v.Tm,v.tC)).toFixed(4)} // tonalités compatibles : voix de l'entrant sur l'instrumental du sortant ; sinon après la coupe
-    if(route&&sync&&c.mode!=='echo'&&!forced&&['filter-blend','highpass-release','filter-sweep','clean-blend','bass-swap','long-blend','blend-eq'].includes(tech)){
+    if(route&&sync&&c.mode!=='echo'&&!forced&&['filter-blend','highpass-release','filter-sweep','bass-down','clean-blend','bass-swap','long-blend','blend-eq'].includes(tech)){
       const bf=effects.find(e=>e.type==='bass');
       const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
       extra.dominanceProfile=chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);
-      const spectral=['clean-blend','long-blend','blend-eq'].includes(tech);
+      const spectral=['clean-blend','long-blend','blend-eq','bass-down'].includes(tech);
       if(spectral){adaptiveSpectralCrossfade(automation,c.Lo,swap,extra.dominanceProfile);if(a.perBar?.spectrum?.length&&b.perBar?.spectrum?.length)spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash');extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
       else {adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
       if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}}
