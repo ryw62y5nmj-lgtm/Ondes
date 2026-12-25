@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planTransition,autoIntensity} from '../engine.js';
+import {planTransition,autoIntensity,adaptiveDeckRates} from '../engine.js';
 import {incomingSourceAt} from '../mix-clock.js';
 import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor,joinedGrandMixWindow} from '../grandmix.js';
 import {enhancementPolicy,localEvidence} from '../musical-policy.js';
@@ -40,7 +40,7 @@ test('octaves de tempo, écart extrême et mouvement variable',()=>{
     assert.equal(p.tempo.k,120/bpm);assert.equal(p.rate.overlap,1);
   }
   const far=plans(song('a'),song('b',89))[0];
-  assert.equal(far.technique,'echo-out');assert.ok(!far.align&&!far.policy.grandMix);
+  assert.ok(far.align);assert.ok(Math.abs(120*far.aRate.rA-89*far.tempo.k*far.rate.overlap)<.02);assert.equal(far.rate.points.at(-1)[1],1);
   const b=song('b');b.grid.tempoStatus='variable';
   const p=plans(song('a'),b)[0];assert.equal(p.route.kind,'guarded');
   assert.ok(p.overlapBars<=p.route.maxBars&&p.policy.grandMix);
@@ -92,3 +92,5 @@ test('horloge GrandMix et reprise native à l’échantillon près, sans bosse d
   assert.equal(result.resume,start+sr);assert.deepEqual(result.L,L.slice(start,start+sr));
 });
 
+
+ test('large tempo gaps share the stretch symmetrically',()=>{for(const rate of [89/120,120/89]){const p=adaptiveDeckRates({rate,mode:'ramp'});assert.ok(Math.abs(Math.log(p.rA))<=.175);assert.ok(Math.abs(Math.log(p.rB))<=.175);assert.ok(Math.abs(p.rB-rate*p.rA)<1e-9);}});
