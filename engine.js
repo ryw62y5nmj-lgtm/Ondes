@@ -14,16 +14,16 @@ export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hp
   levelMaxDb:8,              // mise à niveau : gain permis au-delà de la crête (rattrapé par le limiteur à anticipation) pour un titre trop faible
   minTransitionSec:10,
   maxTransitionSec:30,
-  targetTransitionSec:20,        // aucune transition, repli compris, en dessous
+  targetTransitionSec:24,        // aucune transition, repli compris, en dessous
   minPlayedFrac:0.40,
   preferredOutroSec:30,
   earlyOutroSec:48,        // un titre est joué au moins à cette fraction avant de sortir
   gap:{direct:0.08,ramp:0.25},   // écart de tempo (octave comprise) : calage direct / rampe de tempo / au-delà : sortie par écho sans étirement
   intensities:{
-    discret:  {label:'Discret',   sec:[10,16],   floorHz:2500,hpfStartHz:6000,echo:0,   holdBars:1,rampBars:2},
-    equilibre:{label:'Équilibré', sec:[16,24],  floorHz:500, hpfStartHz:5000,echo:0,   holdBars:1,rampBars:4},
-    dj:       {label:'DJ',        sec:[18,26], floorHz:250, hpfStartHz:5000,echo:0.4, holdBars:1,rampBars:6},
-    long:     {label:'Long',      sec:[22,30], floorHz:160, hpfStartHz:4500,echo:0,   holdBars:2,rampBars:8}
+    discret:  {label:'Discret',   sec:[16,22],   floorHz:2500,hpfStartHz:6000,echo:0,   holdBars:1,rampBars:2},
+    equilibre:{label:'Équilibré', sec:[20,28],  floorHz:500, hpfStartHz:5000,echo:0,   holdBars:1,rampBars:4},
+    dj:       {label:'DJ',        sec:[22,30], floorHz:250, hpfStartHz:5000,echo:0.4, holdBars:1,rampBars:6},
+    long:     {label:'Long',      sec:[24,30], floorHz:160, hpfStartHz:4500,echo:0,   holdBars:2,rampBars:8}
   },
   barChoices:[2,4,6,8,12,16,24,32],
   aOutBeats:0.25,            // A est coupé sur le dernier quart de temps avant le premier temps d'échange
@@ -99,11 +99,11 @@ export function createEngine(url='engine-worker.js?v=2612251230'){
     terminate(){reset(new Error('Calcul audio interrompu'))}
   };
 }
-export async function analyseFile(engine,file){
+export async function analyseFile(engine,file,referenceBpm=null){
   const bytes=await file.arrayBuffer();
   const ctx=new OfflineAudioContext(2,22050,22050),buf=await ctx.decodeAudioData(bytes);
   const L=buf.getChannelData(0).slice(),R=(buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0)).slice();
-  const r=await engine.call({op:'analyse',L,R,name:file.name},[L.buffer,R.buffer]);
+  const r=await engine.call({op:'analyse',L,R,name:file.name,referenceBpm},[L.buffer,R.buffer]);
   return {analysis:r.analysis,peaks:r.peaks,duration:buf.duration};
 }
 
@@ -569,7 +569,7 @@ export function adaptiveSpectralCrossfade(automation,Lo,swap,profile=0){
   if(!Number.isFinite(Lo)||Lo<10||Lo>30)return false;
   const center=clamp(swap,Lo*.35,Lo*.8);
   const spread=[.22,.28,.34][Math.abs(profile)%3]||.28;
-  for(const [band,at,width] of [['gHigh',center-Lo*spread,Lo*.42],['gMid',center-Lo*.12,Lo*.48],['gLow',center,Math.min(2,Lo*.12)]]){
+  for(const [band,at,width] of [['gHigh',center-Lo*spread,Lo*.32],['gMid',center-Lo*.18,Lo*.48],['gLow',center,Math.min(2,Lo*.12)]]){
     const start=Math.max(0,at-width/2),end=Math.min(Lo,at+width/2);
     for(const side of ['A','B']){
       const target=side+'.'+band,o=automation.find(x=>x.target===target);
@@ -990,7 +990,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       const bf=effects.find(e=>e.type==='bass');
       const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
       extra.dominanceProfile=chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);
-      const spectral=['clean-blend','long-blend','blend-eq'].includes(tech);
+      const spectral=['clean-blend','long-blend','blend-eq','bass-down'].includes(tech);
       if(spectral){adaptiveSpectralCrossfade(automation,c.Lo,swap,extra.dominanceProfile);if(a.perBar?.spectrum?.length&&b.perBar?.spectrum?.length)spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash');extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
       else {adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
       if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}}
