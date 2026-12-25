@@ -117,7 +117,7 @@ async function fromFLAC(u,n){const ctx=new OfflineAudioContext(2,Math.max(1,n),S
 export async function cloudPing(url){let r;try{r=await fetch(url.replace(/\/+$/,'')+'/',{cache:'no-store'})}catch{throw new Error('serveur injoignable')}if(!r.ok)throw new Error('serveur '+r.status);return r.json()}
 /* Le serveur accepte 40 s au plus par envoi (sinon erreur 413). Un passage plus long est envoyé en morceaux de 36 s au plus qui se
    chevauchent de 2 s, puis recollés par un fondu linéaire dans le chevauchement (chaque morceau a ainsi du contexte à ses bords). */
-const CLOUD_MAX_SEC=38,CLOUD_CHUNK_SEC=36,CLOUD_OVERLAP_SEC=2;
+const CLOUD_MAX_SEC=30,CLOUD_CHUNK_SEC=28,CLOUD_OVERLAP_SEC=2;
 export async function cloudSeparate(L,R,sr,onStatus,opts={}){
   if(opts.signal?.aborted)throw new Error('préparation remplacée');const n=L.length;if(n<=CLOUD_MAX_SEC*sr)return cloudSeparateOne(L,R,sr,onStatus,opts);
   const O=Math.round(CLOUD_OVERLAP_SEC*sr),m=Math.ceil((n-O)/(CLOUD_CHUNK_SEC*sr-O)),step=Math.ceil((n-O)/m),out={},agg={up:0,down:0,ms:0,msGpu:0,cold:false};
