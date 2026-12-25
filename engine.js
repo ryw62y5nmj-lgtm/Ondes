@@ -635,8 +635,9 @@ export function spectralCollision(automation,Lo,swap,a,b,c,clash=false){
 // Bounded empirical ranking: neutral prior, recent profile penalty, deterministic tie break.
 export function chooseDominanceProfile(tech,seed,stats={},recent=[]){
   const first=Math.floor(hash(seed+':dominance:'+tech)*3);
-  const score=p=>{const x=stats[tech+'|'+p]||{},n=Math.max(0,Number(x.n)||0),ok=clamp(Number(x.ok)||0,0,n);
-    return (ok+2)/(n+4)-.12*recent.slice(-4).filter(v=>v===tech+'|'+p).length;};
+  const score=p=>{const x=stats[tech+'|'+p]||{},rawN=Number(x.n),rawOk=Number(x.ok),n=Number.isFinite(rawN)?Math.max(0,rawN):0,ok=Number.isFinite(rawOk)?clamp(rawOk,0,n):0;
+    const effective=Math.min(n,80),success=n>0?ok/n*effective:0;
+    return (success+2)/(effective+4)-.12*recent.slice(-4).filter(v=>v===tech+'|'+p).length;};
   return [first,(first+1)%3,(first+2)%3].sort((a,b)=>score(b)-score(a))[0];
 }
 export const CUT_RAMP=0.006;
