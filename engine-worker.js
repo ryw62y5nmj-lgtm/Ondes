@@ -130,8 +130,8 @@ self.onmessage=e=>{
       if(m.A){
         // sortie travaillée : les « lead » échantillons qui précèdent le clip sont traités dans la même passe, puis séparés
         const lead=m.A.lead|0,withLead=(x,y)=>{if(!lead)return y;const o={L:new Float32Array(lead+y.L.length),R:new Float32Array(lead+y.R.length)};o.L.set(x.L.subarray(0,lead));o.R.set(x.R.subarray(0,lead));o.L.set(y.L,lead);o.R.set(y.R,lead);return o};
-        const fx=p.djFx?.side==='A'?{...p.djFx,start:p.djFx.start+lead/sr}:null;
-        const gesture=v=>fx?applyDjEffect(v.L,v.R,sr,fx):v;
+        const fx=(p.djSequence?.length?p.djSequence:[p.djFx]).filter(x=>x?.side==='A').map(x=>({...x,start:x.start+lead/sr}));
+        const gesture=v=>fx.reduce((out,x)=>applyDjEffect(out.L,out.R,sr,x),v);
         const raw=gesture(withLead(m.A,deckARaw(m.A,m.A.off,sr,n,p)));
         const sA=rawStems(m.stemsA,v=>gesture(withLead(v,deckARaw(v,m.A.off,sr,n,p))));
         const d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands||!!lead&&!!(m.cvA.gLow||m.cvA.gMid||m.cvA.gHigh),p.bandsHz,m.wantPre,sA,m.vox&&sA?{...m.vox,side:'A',off:lead}:null);
