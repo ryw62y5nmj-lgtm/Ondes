@@ -6,7 +6,7 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612210600';
 import {stemGains,zpf} from './dsp.js?v=2612231600';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
-import {planDjFx,doubleDropCurves} from './dj-fx-plan.js?v=2612251200';
+import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612251230';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
@@ -64,7 +64,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612231800'){
+export function createEngine(url='engine-worker.js?v=2612251230'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -1060,9 +1060,10 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
         }
       }
     }
-    const djFx=doubleDrop?null:planDjFx({mode:opts.djFxMode||'auto',intensity,technique:tech,align:sync&&c.mode!=='echo',Lo:c.Lo,beatSec:beat,effects,seed:a.id+'|'+b.id,route});
-    if(djFx){effects.push({type:'djGesture',start:djFx.start,end:djFx.start+djFx.duration,gesture:djFx.type,mode:djFx.mode});ex.push('Geste DJ sur le sortant : '+(djFx.mode==='highpass'?'passe-haut, ':'')+djFx.type+'.')}
-    return {ok:true,...(route?{route,policy,evidence:c.evidence}:{}),djFx,doubleDrop,intensity,intensityAuto:!!opts.autoReason,length:opts.length||null,entryMode,technique:tech,tempo:{...tm,tA:tm.tA,tB:tm.tB,gapPct:+(tm.gap*100).toFixed(2)},harmony:H,
+    const djSequence=doubleDrop?[]:planDjSequence({mode:opts.djFxMode||'auto',intensity,technique:tech,align:sync&&c.mode!=='echo',Lo:c.Lo,beatSec:beat,effects,seed:a.id+'|'+b.id,route});
+    const djFx=djSequence.at(-1)||null;
+    for(const djFx of djSequence){effects.push({type:'djGesture',start:djFx.start,end:djFx.start+djFx.duration,gesture:djFx.type,mode:djFx.mode});ex.push('Geste DJ sur le sortant : '+(djFx.mode==='highpass'?'passe-haut, ':'')+djFx.type+'.')}
+    return {ok:true,...(route?{route,policy,evidence:c.evidence}:{}),djFx,djSequence,doubleDrop,intensity,intensityAuto:!!opts.autoReason,length:opts.length||null,entryMode,technique:tech,tempo:{...tm,tA:tm.tA,tB:tm.tB,gapPct:+(tm.gap*100).toFixed(2)},harmony:H,
       exit:{bar:c.e,time:+c.t0.toFixed(3)},clipStart:c.aRate?+(c.t0-c.aRate.preSrc).toFixed(4):null,preSec:c.aRate?+c.aRate.P.toFixed(4):0,
       aRate:c.aRate?{w:+c.aRate.w.toFixed(2),rA:+c.aRate.rA.toFixed(5),preBars:c.aRate.preBars,preSrc:+c.aRate.preSrc.toFixed(4),tempo:+(tm.tA*c.aRate.rA).toFixed(2)}:null,entry:{bar:c.f,time:+iB.db[c.f].toFixed(3)},overlapBars:c.N,Lo:+c.Lo.toFixed(3),barSec:+c.barSec.toFixed(4),beatSec:+beat.toFixed(4),
       holdBars:c.hold,rampBars:sync&&c.mode!=='echo'?c.ramp:0,T:+c.T.toFixed(3),inputSpan:+c.span.toFixed(3),rate:{points:c.rm,overlap:c.rm[0][1],gridAdaptive:c.gridAdaptive},
@@ -1249,7 +1250,7 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
     }
   }
   const r=await engine.call({op:'decks',sr,n,hz,wantPre,A:{L:aL,R:aR,off:Aprep?Aprep.off:a0-s0,lead},B:{L:bL,R:bR},cvA,cvB,
-    stemsA,stemsB,vox,p:{Lo:plan.Lo,djFx:plan.djFx||null,loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
+    stemsA,stemsB,vox,p:{Lo:plan.Lo,djFx:plan.djFx||null,djSequence:plan.djSequence||[],loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
   const buf=x=>{if(!x)return null;const b=ctx.createBuffer(2,x.L.length,sr);b.getChannelData(0).set(x.L);b.getChannelData(1).set(x.R);return b};
   return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),Alead:r.Alead||null,stems:!!stemsA,view,vox};
 }
