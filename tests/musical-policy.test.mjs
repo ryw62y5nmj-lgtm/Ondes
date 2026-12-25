@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts} from '../engine.js';
+import {planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant} from '../engine.js';
 import {incomingSourceAt} from '../mix-clock.js';
 import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor,joinedGrandMixWindow} from '../grandmix.js';
 import {enhancementPolicy,localEvidence} from '../musical-policy.js';
@@ -97,3 +97,5 @@ test('horloge GrandMix et reprise native à l’échantillon près, sans bosse d
 
 test('98 to 99 and 99 to 98 prioritize synchronized native incoming tempo',()=>{for(const [a,b] of [[98,99],[99,98]]){const p=plans(song('a',a),song('b',b))[0];assert.ok(p.align);assert.ok(Math.abs(p.rate.overlap-1)<.002);assert.ok(Math.abs(a*p.aRate.rA-b)<.002);assert.ok((p.aRate.rA-1)*(b-a)>0);}});
 test('distinct synchronized points precede repeated points and fallback',()=>{const p=(e,align=true,fallback=false)=>({exit:{bar:e},entry:{bar:0},overlapBars:4,align,fallback});const a=p(1),b=p(1),c=p(2),d=p(3,false),f=p(4,false,true);assert.deepEqual(prioritizeMixAttempts([a,b,d,c,f]),[a,c,b,d,f]);});
+
+test('crossed sweep uses complementary descending filters without changing tempo',()=>{const p=plans(song('a',98),song('b',99)).find(p=>crossedSweepVariant(p));assert.ok(p);const v=crossedSweepVariant(p);assert.equal(v.rate,p.rate);const a=v.automation.find(o=>o.target==='A.lpfHz').points,b=v.automation.find(o=>o.target==='B.hpfHz').points;assert.deepEqual(a,b);assert.equal(a[0].v,20000);assert.equal(a.at(-1).v,25);assert.ok(a.every((x,i)=>!i||x.v<=a[i-1].v&&x.t>=a[i-1].t));assert.equal(crossedSweepVariant({...p,align:false}),null);});
