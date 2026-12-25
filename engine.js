@@ -878,7 +878,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
           if(sync&&mode!=='echo'&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
-          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&route?.kind==='natural'&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.08;
+          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&route?.kind==='natural'&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.10;
           const baseRates=progressive?{w:1,rA:1/local.rate,rB:1}:adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
           const sh=sync&&localMode!=='echo'?baseRates:null,rA=sh?sh.rA:1;
           const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6),preBars=Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)));
