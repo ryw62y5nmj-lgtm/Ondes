@@ -8,7 +8,7 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612231600';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612251510';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612252220';
 import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612252155';
 
 const $=id=>document.getElementById(id);
@@ -898,7 +898,7 @@ async function prepareGrandMix(why,signal,worker){
   }
   const handoff=grandMixHandoffEnd(sc.plan);
   const limit=Math.min(tr.duration,handoff+4*60/tr.analysis.grid.beatBPM+1.25);
-  const quality=cloudQual(),start=performance.now(),at=curPos(),maxBars=ls('gmBars')==='4'?4:8;
+  const quality=cloudQual(),start=performance.now(),at=curPos(),maxBars=8;
   diagnostic('gm-start',{availableSec:Math.max(0,Math.round(limit-at)),quality});
   GMS.note='Préparation du passage remixé…';renderGm(true);prepLog('GrandMix · préparation ('+(why||'titre en cours')+')');
   const keyOf=gmTrackKey;
@@ -1652,7 +1652,7 @@ $('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName||'')){e.preventDefault();togglePlay()}});
 // préférences mémorisées
 {const o=ls('order')==='shuffle'?'smart':ls('order');if(o&&['sequence','smart'].includes(o))$('playOrder').value=o;
- $('gmBars').value=ls('gmBars')==='4'?'4':'8';
+ $('gmBars').value='8';
  const fx=ls('djFxMode');if([...$('djFxMode').options].some(o=>o.value===fx))$('djFxMode').value=fx;
  const r=ls('repeat');if(r!==null)$('repeatPlaylist').checked=r==='1';$('grandMix').checked=ls('grandMix')==='1';if(ls('mix')==='0')$('mixEnabled').checked=false}
 renderLearn();renderAll();showNone('Aucun titre restant');

@@ -10,17 +10,14 @@ function track(duration=240){
     sections:[{label:'verse',startBar:0,endBar:downbeats.length}],
     perBar:{barLUFS:downbeats.map(()=>-12)}};
 }
-test('GrandMix adapte la durée au coût du passage et conserve sa fin près de la transition',()=>{
+test('GrandMix refuse un passage trop court lorsque la préparation est coûteuse',()=>{
   const a=track();
   const normal=gmWindow(a,50,110);
   assert.equal(normal.ok,true);
   assert.equal(normal.nb,8);
   const adapted=gmWindow(a,50,110,(_,sec)=>sec*5);
-  assert.equal(adapted.ok,true);
-  assert.equal(adapted.nb,4);
-  assert.ok(adapted.w0>=50+adapted.prepSec);
-  assert.ok(adapted.w1<=110);
-  assert.ok(adapted.w1>=106);
+  assert.equal(adapted.ok,false);
+  assert.equal(adapted.late,true);
   assert.equal(gmWindow(a,50,110,()=>100).late,true);
 });
 test('chroma pré-analysé persistant : ni redécodage ni appel worker',async()=>{

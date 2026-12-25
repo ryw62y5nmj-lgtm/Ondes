@@ -5,10 +5,11 @@ const beats=Array.from({length:400},(_,i)=>i*.5);
 const a={grid:{beatBPM:120,beats,pulsesPerBar:4,downbeats:beats.filter((_,i)=>i%4===0),confidence:.9},
   durationSec:200,audible:{start:0,end:200},sections:[{startBar:0,endBar:100,label:'body'}],
   perBar:{barLUFS:Array(100).fill(-14)}};
-test('fenêtre courte quand les passages longs ne tiennent pas',()=>{
- const w=gmWindow(a,1,24,()=>5);
- assert.equal(w.ok,true);assert.equal(w.nb,4);
- assert.ok(w.w0>=8&&w.w1+GM.tailSec<=24);
+test('huit mesures ou refus, avec conservation des gains',()=>{
+ assert.equal(gmWindow(a,1,24,()=>5).ok,false);
+ const w=gmWindow(a,1,60,()=>5);
+ assert.equal(w.ok,true);assert.equal(w.nb,8);
+ assert.ok(w.w0>=25&&w.w1<=60);
  const st=makeStages(w,{mel:0,drums:1,bass:1},()=>.5);
  assert.ok(Math.abs(st.at(-1).t1-w.T)<1e-8);
  const gm={T:w.T,beat:w.beat,bar:w.bar,oT0:-.85,donors:[{},{}],stages:st,cuts:[]};
