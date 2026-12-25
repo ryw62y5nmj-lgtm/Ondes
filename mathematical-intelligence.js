@@ -27,3 +27,14 @@ export function acousticCompatibility(a,b){
  if(xl!==null&&yl!==null)metrics.spectrum=1-xl*yl;
  return metrics;
 }
+
+ // Contextual criteria are omitted when evidence is unavailable.
+export function contextualCompatibility(technique,recent=[],observations=[]){
+ const metrics={};
+ if(typeof technique!=='string'||!technique)return metrics;
+ const history=Array.isArray(recent)?recent.slice(-6):[];
+ if(history.length)metrics.diversity=1-history.filter(t=>t===technique).length/history.length;
+ const measured=(Array.isArray(observations)?observations:[]).filter(o=>o?.tech===technique&&typeof o.passed==='boolean');
+ if(measured.length)metrics.learning=(2+measured.filter(o=>o.passed).length)/(4+measured.length);
+ return metrics;
+}
