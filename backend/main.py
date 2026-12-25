@@ -16,6 +16,13 @@ async def user(auth:HTTPAuthorizationCredentials=Depends(bearer)):
             r=await client.get(url.rstrip("/")+"/auth/v1/user",headers={"apikey":key,"Authorization":"Bearer "+auth.credentials})
     except httpx.HTTPError: raise HTTPException(503,"Auth unavailable")
     if r.status_code!=200: raise HTTPException(401,"Invalid session")
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            access=await client.post(url.rstrip("/")+"/rest/v1/rpc/my_access",headers={"apikey":key,"Authorization":"Bearer "+auth.credentials},json={})
+    except httpx.HTTPError: raise HTTPException(503,"Access unavailable")
+    if access.status_code!=200: raise HTTPException(503,"Access unavailable")
+    rights=access.json()
+    if not isinstance(rights,dict) or rights.get("active") is not True: raise HTTPException(403,"Active account required")
     return r.json()
 class Track(BaseModel):
     bpm:float=Field(gt=0,le=400)
