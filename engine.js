@@ -586,6 +586,13 @@ export function adaptiveSpectralCrossfade(automation,Lo,swap,profile=0){
   }
   return true;
 }
+export function measuredBandRisk(a,b,band){
+  if(!Array.isArray(a)||!Array.isArray(b)||a.length!==24||b.length!==24||![...a,...b].every(v=>Number.isFinite(v)&&v>=0))return null;
+  const lo=band==='gLow'?0:band==='gMid'?7:18,hi=band==='gLow'?7:band==='gMid'?18:24;
+  const x=a.slice(lo,hi),y=b.slice(lo,hi),sx=x.reduce((s,v)=>s+v,0),sy=y.reduce((s,v)=>s+v,0);
+  if(!sx||!sy)return 0;
+  return clamp(x.reduce((s,v,i)=>s+Math.min(v/sx,y[i]/sy),0)*Math.sqrt(sx*sy)*3);
+}
 export function spectralCollision(automation,Lo,swap,a,b,c,clash=false){
   if(!Number.isFinite(Lo)||Lo<10||Lo>30)return false;
   const center=clamp(swap,Lo*.25,Lo*.75), width=Math.min(2,Lo*.12);
@@ -597,7 +604,8 @@ export function spectralCollision(automation,Lo,swap,a,b,c,clash=false){
     const points=[...times].sort((x,y)=>x-y).map(t=>{
       const q=clamp((t-center+width/2)/width),u=q*q*(3-2*q);
       const n=Math.max(0,Math.floor(t/Math.max(.1,c.barSec)));
-      const risk=Math.sqrt(read(a,key,c.e+n)*read(b,key,c.f+Math.floor(n/(c.tempo?.k||1))));
+      const ai=c.e+n,bi=c.f+Math.floor(n/(c.tempo?.k||1));
+      const risk=measuredBandRisk(a.perBar?.spectrum?.[ai],b.perBar?.spectrum?.[bi],band)??Math.sqrt(read(a,key,ai)*read(b,key,bi));
       const secondary=side==='A'?u:1-u;
       const amount=depth*(.35+.65*risk);
       const edge=side==='A'?Math.min(1,Math.max(0,(Lo-t)/.15)):Math.min(1,Math.max(0,t/.15));
@@ -977,7 +985,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
       extra.dominanceProfile=chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);
       const spectral=['clean-blend','long-blend','blend-eq'].includes(tech);
-      if(spectral){adaptiveSpectralCrossfade(automation,c.Lo,swap,extra.dominanceProfile);extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
+      if(spectral){adaptiveSpectralCrossfade(automation,c.Lo,swap,extra.dominanceProfile);if(a.perBar?.spectrum?.length&&b.perBar?.spectrum?.length)spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash');extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
       else {adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
       if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}}
     }
