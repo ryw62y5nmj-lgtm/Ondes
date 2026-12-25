@@ -38,7 +38,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612251440');
+  const worker=createEngine('engine-worker.js?v=2612251450');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -76,7 +76,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612251440'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612251450'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -128,7 +128,7 @@ function queueMusicEnrichment(file,hash,key,r){
     const cloud=await enrichImportedAudio(file);
     if(!cloud||!S.tracks.some(t=>t.hash===hash)||!accountActive()||await A.accessToken()!==token)return;
     const ref=cloud.analysis?.bpm,g=r.analysis.grid;
-    if(Number.isFinite(ref)&&cloud.analysis.tempo_confidence>=2&&[.5,2].some(f=>Math.abs(g.beatBPM*f/ref-1)<.035)&&!P.srcA){
+    if(Number.isFinite(ref)&&cloud.analysis.tempo_confidence>=2&&Math.abs(g.beatBPM/ref-1)>=.035&&!P.srcA){
       const corrected=await analyseFile(getEngine(),file,ref);
       if(Math.abs(corrected.analysis.grid.beatBPM/ref-1)<.035&&!P.srcA&&S.tracks.some(t=>t.hash===hash)&&await A.accessToken()===token){
         Object.assign(r.analysis,corrected.analysis);previewMemo.clear();autoMemo.clear();
@@ -159,7 +159,7 @@ async function addFiles(list){
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f,t.tagBpm);await cachePut(key,r)}
       if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
       const savedCloud=r.analysis.musicIntelligence,ref=savedCloud?.analysis?.bpm;
-      if(!P.srcA&&Number.isFinite(ref)&&savedCloud.analysis.tempo_confidence>=2&&[.5,2].some(m=>Math.abs(r.analysis.grid.beatBPM*m/ref-1)<.035)&&r.analysis.tempoConsensusReference!==ref){
+      if(!P.srcA&&Number.isFinite(ref)&&savedCloud.analysis.tempo_confidence>=2&&Math.abs(r.analysis.grid.beatBPM/ref-1)>=.035&&r.analysis.tempoConsensusReference!==ref){
         const corrected=await analyseFile(getEngine(),f,ref);
         if(Math.abs(corrected.analysis.grid.beatBPM/ref-1)<.035){r.analysis=corrected.analysis;r.analysis.musicIntelligence=savedCloud;}
         r.analysis.tempoConsensusReference=ref;
