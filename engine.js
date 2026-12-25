@@ -555,7 +555,7 @@ function curveAt(points,t){
 // Enveloppes de dominance locales : atténuation uniquement, sans modifier la grille ni les stems.
 export function adaptiveDominance(automation,Lo,swap,profile=0){
   if(!Number.isFinite(Lo)||Lo<10||Lo>30)return;
-  const center=clamp(swap,Lo*.25,Lo*.75), width=Math.min(3,Lo*.18);
+  const center=clamp(swap,Lo*.25,Lo*.75), width=Math.min(Lo*.72,Math.max(3,Lo*.55));
   const shape=[0.85,1.15,1.45][Math.abs(profile)%3]||1;
   for(const side of ['A','B']){
     const o=automation.find(x=>x.target===side+'.gain');if(!o)continue;
@@ -878,7 +878,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
           if(sync&&mode!=='echo'&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
-          const baseRates=adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
+          const progressive=tech==='bass-down'&&route?.kind==='natural'&&!opts.technique&&Math.abs(Math.log(local.rate))<=.13;
+          const baseRates=progressive?{w:1,rA:1/local.rate,rB:1}:adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
           const sh=sync&&localMode!=='echo'?baseRates:null,rA=sh?sh.rA:1;
           const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6),preBars=Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)));
           const preSrc=sh?preBars*barA:0;
@@ -1573,6 +1574,6 @@ export function continuousSpectralSweep(Lo,swap,beat){
  const pivot=clamp(swap,Lo*.55,Lo*.88),half=Math.min(beat*.25,Lo*.025);
  const cut=[Pt(0,20000,'exp'),Pt(Lo*.22,5000,'exp'),Pt(Lo*.5,900,'exp'),Pt(pivot-half,250,'exp'),Pt(pivot+half,100,'exp'),Pt(Lo,25,'exp')];
  return [{target:'A.lpfHz',points:cut.map(p=>({...p}))},{target:'B.hpfHz',points:cut.map(p=>({...p}))},
- {target:'A.gain',points:[Pt(0,1),Pt(pivot,1),Pt(Lo,0,'cos')]},
- {target:'B.gain',points:[Pt(0,0),Pt(Lo*.12,.85,'sin'),Pt(Lo*.3,1),Pt(Lo,1)]}];
+ {target:'A.gain',points:[Pt(0,1),Pt(Lo*.18,1),Pt(Lo*.65,.78,'smooth'),Pt(Lo,0,'cos')]},
+ {target:'B.gain',points:[Pt(0,0),Pt(Lo*.18,.25,'sin'),Pt(Lo*.65,.85,'smooth'),Pt(Lo,1,'sin')]}];
 }
