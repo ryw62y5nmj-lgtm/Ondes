@@ -11,7 +11,7 @@ export function planDjFx({mode='auto',intensity,technique,align,Lo,beatSec,effec
     if(intensity==='discret'||intensity==='long')return null;
     const h=hash(seed+':'+technique);
     if(intensity==='dj')type=['gater','roll','scratch','filter-down','cut','spinback'][h%6];
-    else if(intensity==='equilibre'&&h%4===0)type='gater';
+    else if(intensity==='equilibre'&&h%4!==3)type=['gater','filter-down','filter-up'][h%3];
     else return null;
   }
   if(!FX_MODES.includes(type)||type==='auto'||type==='off')return null;
