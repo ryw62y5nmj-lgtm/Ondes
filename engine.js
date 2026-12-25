@@ -999,7 +999,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
       extra.dominanceProfile=chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);
       const spectral=['clean-blend','long-blend','blend-eq','bass-down'].includes(tech);
-      if(spectral&&tech==='bass-down'&&c.Lo>=18&&!c.clash&&!c.balanced)progressiveGainEnvelope(automation,c.Lo);
+      if(spectral&&tech==='bass-down'&&c.Lo>=18&&H.tier!=='clash'&&!(!!route&&sync&&c.mode!=='echo'))progressiveGainEnvelope(automation,c.Lo);
       if(spectral){adaptiveSpectralCrossfade(automation,c.Lo,swap,extra.dominanceProfile);if(a.perBar?.spectrum?.length&&b.perBar?.spectrum?.length)spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash');extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
       else {adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
       if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}}
