@@ -385,6 +385,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   // Cap the number of costly dynamic-programming trials, keeping the strongest evidence.
   const acfAt=bpm=>evidence[Math.max(0,Math.min(evidence.length-1,Math.round((bpm-CFG.acfBpmRange[0])*10)))];
   pulseCands.sort((a,b)=>acfAt(b)-acfAt(a));pulseCands.splice(12);
+  if(Number.isFinite(referenceBpm)&&referenceBpm>=35&&referenceBpm<=240)for(const m of [1,2,.5]){const v=referenceBpm*m;if(v>=55&&v<230&&!pulseCands.some(x=>Math.abs(x/v-1)<.01))pulseCands.push(v)}
   const maxEnh=Math.max(1e-9,...evidence);
   const onsetRef=quantile(onset,0.98);
   const events=[];let last=-Infinity;
@@ -422,7 +423,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
     return {bpm,pulses,mi,hit,curve,cv,meter,T,score,support,observed};
   };
   const trials0=pulseCands.map(trial).sort((x,y)=>y.score-x.score),trials=[];
-  for(const t of trials0)if(!trials.some(u=>Math.abs(u.mi/t.mi-1)<0.01))trials.push(t);
+  for(const t of trials0)if(!trials.some(u=>Math.abs(u.mi/t.mi-1)<0.01&&u.meter.pulsesPerBar===t.meter.pulsesPerBar))trials.push(t);
   const best=selectTempoConsensus(trials,referenceBpm),octRel=(a,b)=>[0.25,0.5,1,2,4].some(m=>Math.abs(a/b/m-1)<0.03),alt=trials.find(t=>!octRel(60/t.mi,60/best.mi));
   const {pulses,mi,hit,curve,cv,meter,T}=best,pulseBpm=60/mi;
   const ppb=meter.pulsesPerBar,beatEvery=ppb?ppb/4:1;
