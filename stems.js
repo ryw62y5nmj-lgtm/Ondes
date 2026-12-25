@@ -105,7 +105,7 @@ export async function separate(L,R,sr,onStatus,opts={}){
 // ---------- Séparation dans le cloud (serveur Ondes sur Modal, carte graphique Nvidia T4) ----------
 // Le téléphone envoie l'extrait à 44,1 kHz en entiers 16 bits ; il reçoit voix, batterie et basse en FLAC (sans perte)
 // et recalcule la 4e piste : son d'origine moins les trois autres. Aucun calcul lourd sur le téléphone, donc pas de chauffe.
-let cloudFmt='flac';
+const cloudFmt='pcm';
 const toPCM=(L,R)=>{const n=L.length,v=new DataView(new ArrayBuffer(n*4));
   for(let i=0;i<n;i++){v.setInt16(4*i,Math.max(-32768,Math.min(32767,Math.round(L[i]*32768))),true);v.setInt16(4*i+2,Math.max(-32768,Math.min(32767,Math.round(R[i]*32768))),true)}
   return new Uint8Array(v.buffer)};
@@ -117,7 +117,7 @@ async function fromFLAC(u,n){const ctx=new OfflineAudioContext(2,Math.max(1,n),S
 export async function cloudPing(url){let r;try{r=await fetch(url.replace(/\/+$/,'')+'/',{cache:'no-store'})}catch{throw new Error('serveur injoignable')}if(!r.ok)throw new Error('serveur '+r.status);return r.json()}
 /* Le serveur accepte 40 s au plus par envoi (sinon erreur 413). Un passage plus long est envoyé en morceaux de 36 s au plus qui se
    chevauchent de 2 s, puis recollés par un fondu linéaire dans le chevauchement (chaque morceau a ainsi du contexte à ses bords). */
-const CLOUD_MAX_SEC=30,CLOUD_CHUNK_SEC=28,CLOUD_OVERLAP_SEC=2;
+
 export function cloudRequestBudget(samples,sr,timeoutMs=120000){
   if(!Number.isFinite(samples)||!Number.isFinite(sr)||sr<=0||samples<=0||samples>30*sr)throw new Error('Séparation limitée à 30 secondes');
   return Math.max(1000,Math.min(120000,Number.isFinite(timeoutMs)?timeoutMs:120000));
@@ -156,11 +156,7 @@ async function cloudSeparateOne(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=
     if(off!==buf.length)throw Error('Taille de réponse audio incorrecte');
     if(head.n!==n||!st.vocals||!st.drums||!st.bass)throw new Error('réponse incomplète du serveur');
     return {head,st}};
-  let buf=await ask(cloudFmt),got;
-  try{got=await parse(buf)}
-  catch(e){check(); // FLAC non lu par ce navigateur : on redemande le son brut, puis on garde ce format
-    if(cloudFmt!=='flac'||!/FLAC|EncodingError|decode/i.test(String(e&&e.message)+' '+String(e&&e.name)))throw e;
-    cloudFmt='pcm';buf=await ask('pcm');got=await parse(buf)}
+  const buf=await ask(cloudFmt),got=await parse(buf);
   const {head,st}=got,o={L:new Float32Array(n),R:new Float32Array(n)};
   for(let i=0;i<n;i++){o.L[i]=l[i]-st.vocals.L[i]-st.drums.L[i]-st.bass.L[i];o.R[i]=r[i]-st.vocals.R[i]-st.drums.R[i]-st.bass.R[i]}
   st.other=o;const res={};
