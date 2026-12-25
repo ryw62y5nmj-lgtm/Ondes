@@ -593,8 +593,9 @@ export function compensationDb(previous,error,taper,protectedZone=false){
 }
 export function measuredBandRisk(a,b,band){
   if(!Array.isArray(a)||!Array.isArray(b)||a.length!==24||b.length!==24||![...a,...b].every(v=>Number.isFinite(v)&&v>=0))return null;
-  const lo=band==='gLow'?0:band==='gMid'?7:18,hi=band==='gLow'?7:band==='gMid'?18:24;
-  const x=a.slice(lo,hi),y=b.slice(lo,hi),sx=x.reduce((s,v)=>s+v,0),sy=y.reduce((s,v)=>s+v,0);
+  const [lo,hi]=band==='gLow'?[30,BANDS_HZ[0]]:band==='gMid'?[BANDS_HZ[0],BANDS_HZ[1]]:[BANDS_HZ[1],9000];
+  const weights=a.map((_,i)=>{const l=30*300**(i/24),h=30*300**((i+1)/24);return Math.max(0,Math.log(Math.min(h,hi)/Math.max(l,lo)))/Math.log(h/l);});
+  const x=a.map((v,i)=>v*weights[i]),y=b.map((v,i)=>v*weights[i]),sx=x.reduce((s,v)=>s+v,0),sy=y.reduce((s,v)=>s+v,0);
   if(!sx||!sy)return 0;
   return clamp(x.reduce((s,v,i)=>s+Math.min(v/sx,y[i]/sy),0)*Math.sqrt(sx*sy)*3);
 }
