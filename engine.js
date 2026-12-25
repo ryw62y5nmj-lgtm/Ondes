@@ -1,5 +1,5 @@
 import {mathematicalScore,acousticCompatibility,contextualCompatibility} from './mathematical-intelligence.js?v=34';
-import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220510';
+import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612261000';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
@@ -884,7 +884,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
           if(sync&&mode!=='echo'&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
-          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&['natural','guarded'].includes(route?.kind)&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13&&Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.65&&!opts.masterTempo;
+          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&['natural','guarded'].includes(route?.kind)&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13&&(Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.65||route?.recovery)&&!opts.masterTempo;
           const baseRates=progressive?{w:1,rA:1/local.rate,rB:1}:adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
           const sh=sync&&localMode!=='echo'?baseRates:null,rA=sh?sh.rA:1;
           const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6),preBars=Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)));

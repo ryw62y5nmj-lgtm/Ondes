@@ -20,6 +20,10 @@ export function musicalRoute(a,b,tm,H){
   const unknown=grids.some(g=>g.tempoStatus==='unknown'||!(g.beatBPM>0));
   const variable=grids.some(g=>g.tempoStatus==='variable'||g.stabilityCV>.02);
   const uncertain=grids.some(g=>g.tempoStatus==='uncertain');
+  const usableLocal=grids.every(g=>{const d=g.downbeats||[];if(d.length<5)return false;const spans=d.slice(1).map((t,i)=>t-d[i]);return spans.every(v=>Number.isFinite(v)&&v>0);});
+  const recover=usableLocal&&!unknown&&Number.isFinite(conf)&&conf>=.35&&tm.mode!=='echo';
+  if(recover&&(conf<.55||variable&&conf<.68))
+    return {kind:'guarded',reason:'Pulsation fragile : tentative de raccord local vérifiée',maxBars:16,recovery:true};
   if(unknown||!Number.isFinite(conf)||conf<.55||variable&&conf<.68)
     return {kind:'free',reason:'Pulsation fragile, fondu court aux vitesses originales',maxBars:2};
   if(tm.mode==='echo')
