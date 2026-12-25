@@ -586,6 +586,11 @@ export function adaptiveSpectralCrossfade(automation,Lo,swap,profile=0){
   }
   return true;
 }
+export function compensationDb(previous,error,taper,protectedZone=false){
+  if(![previous,error,taper].every(Number.isFinite))return 0;
+  const w=clamp(taper),boost=protectedZone?0:Math.min(3,1.5+Math.max(0,-error-2)*.5);
+  return clamp(previous-error*w,-CONFIG.loudnessComp.maxDb*w,boost*w);
+}
 export function measuredBandRisk(a,b,band){
   if(!Array.isArray(a)||!Array.isArray(b)||a.length!==24||b.length!==24||![...a,...b].every(v=>Number.isFinite(v)&&v>=0))return null;
   const lo=band==='gLow'?0:band==='gMid'?7:18,hi=band==='gLow'?7:band==='gMid'?18:24;
@@ -1404,7 +1409,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
         const t=i/50,j=clamp(t/hop,0,nn-1),k=Math.floor(j),q=j-k;
         const d=dev[k]*(1-q)+dev[Math.min(k+1,nn-1)]*q;
         const taper=clamp(Math.min(t/1,(T-t)/1.5));
-        const total=clamp(20*Math.log10(curve[i])-d*taper,-CONFIG.loudnessComp.maxDb*taper,CONFIG.loudnessComp.maxBoostDb*taper);
+        const total=compensationDb(20*Math.log10(curve[i]),d,taper,inZ(k)||inZ(Math.min(k+1,nn-1)));
         candidate[i]=10**(total/20);
       }
       const trial=await rend({curve:candidate,dur:T});
