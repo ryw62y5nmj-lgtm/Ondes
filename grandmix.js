@@ -19,7 +19,7 @@ const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
 const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
 
 export const GM={
-  bars:[8],             // huit mesures par défaut, quatre si le temps ou le réglage l’impose
+  bars:[8],             // huit mesures minimum
   maxSec:30,            // durée maximale du passage remixé
   endGuardBars:0,       // le passage remixé va jusqu'à la transition : il finit sur le dernier temps fort avant son début
   minStartSec:25,       // jamais dans les 25 premières secondes : on entend d'abord le morceau tel quel
@@ -136,7 +136,7 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,m
     for(let e=db.length-1;e>=nb&&rank<16;e--){
       if(db[e]>endMax)continue;if(handoff&&db[e]<handoff-0.01)break;const s=e-nb;if(db[s]<startMin){if(db[s]>=bodyStart)timeLimited=true;break}rank++;
       const i0=nearestIdx(beats,db[s]);if(i0<0||Math.abs(beats[i0]-db[s])>0.25*beat||i0+4*nb>beats.length-1)continue;
-      const sec=sectionOf(a,s);if(nb>4&&sec&&/intro|outro/.test(sec.label))continue;
+      const sec=sectionOf(a,s);if(nb>4&&sec&&/intro|outro/.test(sec.label)&&!shortWindows)continue;
       const lu=barLU.slice(s,e);if(lu.length&&mean(lu)<body-4)continue;
       const score=0.7*ph.has(s)-0.4*(rank-1);
       const w0=beats[i0],beatT=Array.from({length:4*nb+1},(_,k)=>beats[i0+k]-w0);

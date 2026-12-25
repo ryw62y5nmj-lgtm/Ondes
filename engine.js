@@ -953,7 +953,20 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const distinct=first.cands.find(c=>Math.abs(c.e-sel[0].e)>=2||Math.abs(c.f-sel[0].f)>=2);if(distinct)sel.push(distinct);else if(first.cands[1])sel.push(first.cands[1]);
     for(const group of byN.slice(1,3))if(group.cands[0])sel.push(group.cands[0]);
     if(short&&!sel.some(c=>c===short.cands[0]))sel.push(short.cands[0]);
-    return sel.map(c=>mk(tech,c));
+    const normal=sel.map(c=>mk(tech,c));
+    if(typeof opts.grandMixFeasible!=='function'||forced||!sync)return normal;
+    // Search distinct musical anchors before the normal candidate shortlist discards them.
+    const seen=new Set(sel.map(c=>[c.e,c.f,c.N].join('|'))),joint=[];
+    for(const group of byN){
+      let checked=0;
+      for(const c of group.cands){
+        const key=[c.e,c.f,c.N].join('|');if(seen.has(key))continue;seen.add(key);
+        if(++checked>24)break;
+        const p=mk(tech,c);
+        if(p.align&&p.policy?.grandMix!==false&&opts.grandMixFeasible(p)){joint.push(p);break}
+      }
+    }
+    return preferGrandMixWindows([...normal,...joint],opts.grandMixFeasible).slice(0,5);
   };
   const globalTempo=tm;
   const mk=(tech,c)=>{
