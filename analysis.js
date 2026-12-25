@@ -154,7 +154,7 @@ function fitCurve(times,win=32){ // débit local par régression linéaire (seco
 /* ---------- Structure métrique « backbeat » ---------- */
 function z(a){const m=mean(a),s=std(a)||1;return a.map(v=>(v-m)/s)}
 function pearson(x,y){const n=x.length,mx=mean(x),my=mean(y);let a=0,b=0,c=0;for(let i=0;i<n;i++){a+=(x[i]-mx)*(y[i]-my);b+=(x[i]-mx)**2;c+=(y[i]-my)**2}return b>1e-9&&c>1e-9?a/Math.sqrt(b*c):0}
-function meterInference(pulseT,kickE,snareE,T){
+function meterInference(pulseT,kickE,snareE,T,referenceBpm=null,pulseBpm=null){
   const n=pulseT.length,rad=Math.max(2,Math.round(CFG.hitWindowFrac*T)),K=[],S=[];
   const near=(env,t)=>{const c=Math.round(t*SR/HOP);let m=0;for(let i=Math.max(0,c-rad);i<=Math.min(env.length-1,c+rad);i++)if(env[i]>m)m=env[i];return m};
   for(const t of pulseT){K.push(near(kickE,t));S.push(near(snareE,t))}
@@ -171,7 +171,9 @@ function meterInference(pulseT,kickE,snareE,T){
     const order=scores.map((v,i)=>[v,i]).sort((a,b)=>b[0]-a[0]);
     res[B]={start:order[0][1],score:order[0][0],margin:order[0][0]-order[1][0],sP:z(sP),kP,kRaw:pk.map((v,i)=>v/Math.max(1,cn[i]))};
   }
-  const Bs=CFG.meter.candidates,pick=Bs.reduce((a,b)=>res[b].score>res[a].score?b:a),r=res[pick],other=Math.max(...Bs.filter(b=>b!==pick).map(b=>res[b].score));
+  const Bs=CFG.meter.candidates,localPick=Bs.reduce((a,b)=>res[b].score>res[a].score?b:a);
+  const supported=Number.isFinite(referenceBpm)&&referenceBpm>=35&&referenceBpm<=240&&Number.isFinite(pulseBpm)?Bs.find(b=>Math.abs(pulseBpm*4/b/referenceBpm-1)<.035&&res[b].score>=.35&&res[b].score>=res[localPick].score-.25):null;
+  const pick=supported??localPick,r=res[pick],other=Math.max(...Bs.filter(b=>b!==pick).map(b=>res[b].score));
   const confidence=clamp(0.5*clamp(r.score/0.9)+0.25*clamp(r.margin/0.4)+0.25*clamp((r.score-other)/0.4));
   const kd=r.kRaw[r.start]-r.kRaw[(r.start+pick/2)%pick];
   return {pulsesPerBar:confidence>=CFG.meter.minConfidence?pick:null,start:r.start,halfBarAmbiguous:kd<CFG.meter.minKickDelta,kickDelta:+kd.toFixed(3),confidence:+confidence.toFixed(3),score8:+res[8].score.toFixed(2),score4:+res[4].score.toFixed(2),profileSnare:r.sP.map(v=>+v.toFixed(2)),profileKick:r.kP.map(v=>+v.toFixed(2))};
@@ -416,7 +418,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
       }
       if(periods.length>=(pulses.length-span)*0.75)mi=0.75*mi+0.25*median(periods);
     }
-    const meter=meterInference(pulses,F.kick,F.snare,T);
+    const meter=meterInference(pulses,F.kick,F.snare,T,referenceBpm,60/mi);
     const support=clamp(acfAt(60/mi)/maxEnh);
     const observed=pulseEvidence(pulses,T);
     const score=0.10*hit+0.10*clamp(1-cv*20)+0.18*meter.confidence+0.32*support+0.30*observed;
@@ -472,7 +474,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   const conf=clamp(Math.min(clamp(maxEnh/0.55),0.20*hit+0.15*clamp(1-cv*20)+0.20*meter.confidence+0.25*best.observed+0.20*clamp(margin/0.2)));
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   return {
-    version:'v9-tempo8',id,durationSec:+dur.toFixed(3),
+    version:'v9-tempo9',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
