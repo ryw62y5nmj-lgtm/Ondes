@@ -808,7 +808,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   // apprentissage local (avis et mesures sur cet appareil) : ne fait que réordonner les techniques déjà admises pour cette paire
   if(!forced&&(opts.learnBias||recent.length)){
     const lb=t=>clamp(Number(opts.learnBias?.[t])||0,-2,2),base=new Map(list.map((t,i)=>[t,i]));
-    const rank=t=>{const metrics=contextualCompatibility(t,recent,opts.learningObservations);if(metrics.learning===undefined&&Number.isFinite(opts.learnBias?.[t]))metrics.learning=(lb(t)+2)/4;const v=mathematicalScore(metrics);return (v.score??50)/100*v.coverage;};
+    const rank=t=>{const metrics=contextualCompatibility(t,recent,opts.learningObservations);if(metrics.learning===undefined&&Number.isFinite(opts.learnBias?.[t]))metrics.learning=(lb(t)+2)/4;const match=tempoMatch(a,b),level=1-clamp(Math.abs(a.loudness.integratedLUFS-b.loudness.integratedLUFS)/8);const v=mathematicalScore({rhythm:1-clamp(Math.abs(match.gap)/CONFIG.gap.ramp),harmony:harmony(a,b).score,energy:level,...acousticCompatibility(a,b),...metrics});return (v.score??50)/100*v.coverage;};
     // Les préférences ajustent l'ordre des techniques admissibles avec une influence bornée.
     const tier=t=>lb(t)>=1?-1:lb(t)<=-1?1:0;
     list.sort((x,y)=>tier(x)-tier(y)||(tier(x)!==0?lb(y)-lb(x):0)||
