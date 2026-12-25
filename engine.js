@@ -6,7 +6,7 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612210600';
 import {stemGains,zpf} from './dsp.js?v=2612231600';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
-import {planDjFx,doubleDropCurves} from './dj-fx-plan.js?v=2612231800';
+import {planDjFx,doubleDropCurves} from './dj-fx-plan.js?v=2612251200';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
