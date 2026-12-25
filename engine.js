@@ -884,7 +884,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
           if(sync&&mode!=='echo'&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
-          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&route?.kind==='natural'&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13&&Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.65&&!opts.masterTempo;
+          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&['natural','guarded'].includes(route?.kind)&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13&&Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.65&&!opts.masterTempo;
           const baseRates=progressive?{w:1,rA:1/local.rate,rB:1}:adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
           const sh=sync&&localMode!=='echo'?baseRates:null,rA=sh?sh.rA:1;
           const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6),preBars=Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)));
@@ -949,7 +949,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     }
     if(spec.drop||spec.vocal)byN.sort((x,y)=>y.cands[0].score-x.cands[0].score); // relance : la meilleure mesure de départ de l'entrant décide de la durée
     const first=byN[0],short=byN.slice(1).filter(x=>x.N<first.N).sort((x,y)=>y.N-x.N)[0];
-    const sel=[...first.cands.slice(0,2)];
+    const sel=[first.cands[0]];
+    const distinct=first.cands.find(c=>Math.abs(c.e-sel[0].e)>=2||Math.abs(c.f-sel[0].f)>=2);if(distinct)sel.push(distinct);else if(first.cands[1])sel.push(first.cands[1]);
     for(const group of byN.slice(1,3))if(group.cands[0])sel.push(group.cands[0]);
     if(short&&!sel.some(c=>c===short.cands[0]))sel.push(short.cands[0]);
     return sel.map(c=>mk(tech,c));
@@ -1525,18 +1526,26 @@ async function buildStems(ctx,engine,A,B,p,opts){
     r3.plan.stemsRetry='sans percussions seules ('+first+')';if(r3.plan.verifier.passed||!r3.plan.stemsUsed)return r3}
   return r2;
 }
+export function prioritizeMixAttempts(plans){
+  const normal=plans.filter(p=>!p.fallback),fallback=plans.filter(p=>p.fallback);
+  const aligned=normal.filter(p=>p.align),other=normal.filter(p=>!p.align);
+  // Preserve the preferred technique first, then explore distinct rhythmic anchors before duplicates.
+  const seen=new Set(),first=[],repeat=[];
+  for(const p of aligned){const key=[p.exit.bar,p.entry.bar,p.overlapBars].join('|');(seen.has(key)?repeat:first).push(p);seen.add(key)}
+  return [...first,...repeat,...other,...fallback];
+}
 export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const check=opts.check||(()=>{});check();
   const t0=performance.now(),budget=opts.budgetMs??CONFIG.buildBudgetMs,prepCache=new Map(),badPoints=new Set(),log=[];
   const cacheSet=prepCache.set.bind(prepCache);prepCache.set=(k,v)=>{cacheSet(k,v);while(prepCache.size>2)prepCache.delete(prepCache.keys().next().value);return prepCache};
-  const pointOf=p=>[p.exit.bar,p.entry.bar,p.overlapBars,p.align?1:0].join('|');
-  const order=[...plans.filter(p=>!p.fallback),...plans.filter(p=>p.fallback)];
+  const pointOf=p=>[p.exit.bar,p.entry.bar,p.overlapBars,p.align?1:0,p.aRate?.rA,JSON.stringify(p.rate?.points)].join('|');
+  const order=prioritizeMixAttempts(plans);
   for(const p of order){
     check();if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
     if(p.align&&log.length&&performance.now()-t0>budget){log.push({technique:p.technique,skipped:'budget de calcul écoulé'});continue}
     const r=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache}),v=r.plan.verifier;check();
     log.push({technique:p.technique,dominanceProfile:p.dominanceProfile,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
-    if(v.passed){r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
+    if(v.passed){if(p.fallback)r.plan.explanation=[...(r.plan.explanation||[]),'Repli après essais : '+log.slice(0,-1).map(x=>x.skipped||x.violations?.join(', ')).filter(Boolean).slice(0,4).join(' ; ')];r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
       // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
       if(p.policy&&!p.policy.separate)return r;
       if(opts.separate&&opts.deferStems){
