@@ -1,0 +1,6 @@
+create or replace function public.shared_model() returns table(ctx text,tech text,users integer,score real) language sql stable security definer set search_path to '' as $$
+with per_user as (select e.user_id,e.ctx,e.tech,private.is_admin(e.user_id) adm,avg(e.v::numeric) filter(where e.kind='avis') a,avg(e.v::numeric) filter(where e.kind='auto') au,case when count(*) filter(where e.kind='mesure')>=3 then 2*(avg(case when e.passed then 1.0 else 0.0 end) filter(where e.kind='mesure')-.5) end m from public.learning_events e where e.created_at>now()-interval '180 days' and e.user_id<>(select auth.uid()) group by e.user_id,e.ctx,e.tech), grouped as (select p.ctx,p.tech,count(*) filter(where not adm) n,avg(coalesce(a,0)+.5*coalesce(au,0)+.5*coalesce(m,0)) filter(where not adm) community,avg(a) filter(where adm) reference from per_user p group by p.ctx,p.tech)
+select g.ctx,g.tech,(case when g.n>=3 then g.n else 0 end + case when g.reference is not null then 3 else 0 end)::int, greatest(-1,least(1,coalesce(g.reference,0)*.6+case when g.n>=3 then coalesce(g.community,0)*.4 else 0 end))::real from grouped g where private.has_access((select auth.uid())) and (g.n>=3 or g.reference is not null)
+$$;
+revoke execute on function public.shared_model() from public,anon;
+grant execute on function public.shared_model() to authenticated;
