@@ -66,3 +66,19 @@ test('le relais rythmique reste continu sans trou de gain, les cuts mélodiques 
  assert.equal(gmGains(gm,15).A.drums,1);
  assert.ok(gmGains(gm,14.25).D[0].drums>gmGains(gm,14.5).D[0].drums);
 });
+
+test('signal synthétique identique : relais rythmique sans perte de niveau ni saut',()=>{
+ const W={nb:8,beat:.5,bar:2,T:16,beatT:beats.slice(0,33)};
+ const gm={v:2,...W,...incomingStage(W,false,14),donors:[{}],melodyRelease:{roles:['drums','bass'],donor:0,t:14,bar:2}};
+ let energy=0,reference=0,peakError=0;
+ for(let i=0;i<16*4000;i++){
+  const t=i/4000,g=gmGains(gm,t);
+  const bass=.2*Math.sin(2*Math.PI*80*t),drums=.15*Math.sin(2*Math.PI*180*t);
+  const original=bass+drums;
+  const mixed=bass*(g.A.bass+g.D[0].bass)+drums*(g.A.drums+g.D[0].drums);
+  energy+=mixed*mixed;reference+=original*original;
+  peakError=Math.max(peakError,Math.abs(mixed-original));
+ }
+ assert.ok(peakError<1e-8);
+ assert.ok(Math.abs(10*Math.log10(energy/reference))<.001);
+});
