@@ -618,7 +618,9 @@ export function spectralCollision(automation,Lo,swap,a,b,c,clash=false){
       const q=clamp((t-center+width/2)/width),u=q*q*(3-2*q);
       const n=Math.max(0,Math.floor(t/Math.max(.1,c.barSec)));
       const ai=c.e+n,bi=c.f+Math.floor(n/(c.tempo?.k||1));
-      const risk=measuredBandRisk(a.perBar?.spectrum?.[ai],b.perBar?.spectrum?.[bi],band)??Math.sqrt(read(a,key,ai)*read(b,key,bi));
+      const riskAt=(i,j)=>measuredBandRisk(a.perBar?.spectrum?.[i],b.perBar?.spectrum?.[j],band)??Math.sqrt(read(a,key,i)*read(b,key,j));
+      const pos=Math.max(0,t/Math.max(.1,c.barSec)),frac=pos-n,blend=frac*frac*(3-2*frac);
+      const risk=riskAt(ai,bi)*(1-blend)+riskAt(ai+1,c.f+Math.floor((n+1)/(c.tempo?.k||1)))*blend;
       const secondary=side==='A'?u:1-u;
       const amount=depth*(.35+.65*risk);
       const edge=side==='A'?Math.min(1,Math.max(0,(Lo-t)/.15)):Math.min(1,Math.max(0,t/.15));
