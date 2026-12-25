@@ -60,3 +60,13 @@ export function doubleDropCurves(t,lo,bar){
     ])
   ];
 }
+
+export function planDjSequence(options={}){
+ const first=planDjFx(options);if(!first)return [];
+ if(options.mode!=='auto'||options.Lo<16||!['equilibre','dj'].includes(options.intensity))return [first];
+ const candidates=['filter-up','filter-down','highpass-up','highpass-down','gater','roll','cut','scratch','spinback','brake'];
+ const filter=t=>/filter|highpass/.test(t);
+ const ranked=candidates.filter(t=>filter(t)!==filter(first.type)).map(t=>({t,score:hash(options.seed+':second:'+t)})).sort((a,b)=>b.score-a.score);
+ for(const {t} of ranked){const next=planDjFx({...options,mode:t,effects:[{type:'bass',start:first.start-options.beatSec,end:first.start-options.beatSec}]});if(next&&next.start+next.duration<=first.start-options.beatSec+1e-8)return [next,first];}
+ return [first];
+}
