@@ -20,14 +20,11 @@ function plan() {
     aRate: { rA: 1 }, align: true };
 }
 
-test('le repli peut commencer après la première fraction de mesure de B', () => {
+test('le repli refuse un chevauchement inférieur à huit mesures', () => {
   const result = joinedGrandMixWindow(track(), track(), plan(), {
     earliest: 20, limit: 106.8, handoff: 105.5, estimateSec: () => 0
   });
-  assert.equal(result.ok, true);
-  assert.equal(result.overlapOnly, true);
-  assert.ok(result.w0 > 99 + 0.25 * 2);
-  assert.ok(105.5 - result.w0 >= 0.7 * 2);
+  assert.equal(result.ok, false);
 });
 
 test('le repli refuse un début trop proche du relais', () => {
