@@ -17,3 +17,13 @@ export function signatureCompatibility(a,b){
  if(x.bpm>0&&y.bpm>0){const ratio=x.bpm/y.bpm;metrics.rhythm=unit(1-Math.min(...[.5,1,2].map(k=>Math.abs(Math.log2(ratio/k))))*4);}
  return mathematicalScore(metrics);
 }
+
+// Local acoustic proxies, not source-separated vocal measurements.
+export function acousticCompatibility(a,b){
+ const mean=(xs)=>{const v=(xs||[]).filter(finite);return v.length?v.reduce((s,x)=>s+unit(x),0)/v.length:null;};
+ const x=musicalSignature(a),y=musicalSignature(b),metrics={};
+ const xa=mean(x.activity.slice(-8)),ya=mean(y.activity.slice(0,8)),xl=mean(x.lowActivity.slice(-8)),yl=mean(y.lowActivity.slice(0,8));
+ if(xa!==null&&ya!==null)metrics.collision=1-xa*ya;
+ if(xl!==null&&yl!==null)metrics.spectrum=1-xl*yl;
+ return metrics;
+}
