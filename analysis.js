@@ -278,21 +278,22 @@ export function classifyEdgeSections(sections,barLU,{fadeIn,fadeOut}={}){
 // Repères locaux relatifs au titre. Le grave spectral ne permet pas de distinguer
 // une basse d’une grosse caisse. Aucune séparation de pistes dans cette analyse.
 function measureActivity(bars,F,onset,sec){
-  const n=sec.barLU.length,attacks=[],lows=[],round=x=>+clamp(x).toFixed(3);
+  const n=sec.barLU.length,attacks=[],lows=[],spectrum=[],round=x=>+clamp(x).toFixed(3);
   if(!n)return {activity:[],lowActivity:[],phraseStrength:[]};
   const reference=quantile(onset,0.98),level=quantile(sec.barLU,0.85);
   const lowBands=Math.max(1,Math.floor(F.nb*Math.log(150/CFG.fMin)/Math.log(CFG.fMax/CFG.fMin)));
   for(let b=0;b<n;b++){
     const start=Math.max(0,Math.round(bars[b]*FPS)),end=Math.min(F.N,Math.round(bars[b+1]*FPS));
-    let power=0,count=0,last=-Infinity;
+    let power=0,count=0,last=-Infinity;const bands=new Float64Array(F.nb);
     for(let i=start;i<end;i++){
       if(reference>0&&i>0&&i+1<F.N&&i-last>=0.06*FPS&&onset[i]>0.5*reference&&
           onset[i]>onset[i-1]&&onset[i]>=onset[i+1]){
         count+=clamp(onset[i]/reference);last=i;
       }
-      for(let k=0;k<lowBands;k++)power+=Math.expm1(F.logB[i*F.nb+k])**2;
+      for(let k=0;k<F.nb;k++){const p=Math.expm1(F.logB[i*F.nb+k])**2;bands[k]+=p;if(k<lowBands)power+=p;}
     }
     const frames=Math.max(1,end-start);
+    const total=bands.reduce((a,b)=>a+b,0);spectrum.push(total>0?Array.from(bands,v=>+(v/total).toFixed(5)):null);
     attacks.push(count*FPS/frames);
     lows.push(Math.sqrt(power/frames));
   }
@@ -301,7 +302,7 @@ function measureActivity(bars,F,onset,sec){
   const activity=attacks.map((v,b)=>round(energy[b]*(0.35+0.65*clamp(v/paceRef))));
   const lowActivity=lows.map((v,b)=>round(clamp((sec.barLU[b]+70)/20)*v/lowRef));
   const phraseStrength=phraseBoundaries(sec,activity,lowActivity);
-  return {activity,lowActivity,phraseStrength};
+  return {activity,lowActivity,phraseStrength,spectrum};
 }
 
 // Compare deux mesures de part et d’autre de la frontière et retient les
