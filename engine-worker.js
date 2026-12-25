@@ -1,5 +1,5 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
-import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612251240';
+import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612251400';
 import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612231600';
 import {gmOps} from './grandmix.js?v=2612231400';
 import {applyDjEffect} from './effects.js?v=2612231800';
@@ -84,7 +84,7 @@ self.onmessage=e=>{
   const m=e.data;
   try{
     if(m.op==='analyse'){
-      const a=analyseTrack({L:m.L,R:m.R,id:m.name||null});
+      const a=analyseTrack({L:m.L,R:m.R,id:m.name||null,referenceBpm:m.referenceBpm});
       self.postMessage({id:m.id,ok:true,analysis:a,peaks:peaksOf(m.L,m.R)});
     }else if(m.op==='prepare'){
       const sr=m.sr,n=m.outLen,pad=Math.round(0.08*sr),pts=m.rate;
