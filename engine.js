@@ -564,6 +564,28 @@ export function adaptiveDominance(automation,Lo,swap,profile=0){
 }
 // Contrôle local du masquage : activité et grave par mesure, harmonie globale.
 // Les médiums sont un proxy vocal/mélodique, pas une détection de voix.
+// Complementary equal-power band handoffs: highs first, bass on the beat-aligned swap.
+export function adaptiveSpectralCrossfade(automation,Lo,swap,profile=0){
+  if(!Number.isFinite(Lo)||Lo<10||Lo>30)return false;
+  const center=clamp(swap,Lo*.35,Lo*.8);
+  const spread=[.22,.28,.34][Math.abs(profile)%3]||.28;
+  for(const [band,at,width] of [['gHigh',center-Lo*spread,Lo*.42],['gMid',center-Lo*.12,Lo*.48],['gLow',center,Math.min(2,Lo*.12)]]){
+    const start=Math.max(0,at-width/2),end=Math.min(Lo,at+width/2);
+    for(const side of ['A','B']){
+      const target=side+'.'+band,o=automation.find(x=>x.target===target);
+      const base=o?.points||[Pt(0,1),Pt(Lo,1)],times=new Set([0,Lo,start,end,at,...base.map(p=>p.t)]);
+      for(let i=0;i<=Math.ceil(Lo*20);i++)times.add(Math.min(Lo,i/20));
+      const points=[...times].sort((a,b)=>a-b).map(t=>{
+        if(t>Lo)return Pt(t,side==='A'?0:curveAt(base,t));
+        const q=clamp((t-start)/Math.max(.01,end-start)),u=q*q*(3-2*q);
+        const cap=side==='A'?Math.cos(Math.PI*u/2):Math.sin(Math.PI*u/2);
+        return Pt(t,Math.min(curveAt(base,t),cap));
+      });
+      if(o)o.points=points;else automation.push({target,points});
+    }
+  }
+  return true;
+}
 export function spectralCollision(automation,Lo,swap,a,b,c,clash=false){
   if(!Number.isFinite(Lo)||Lo<10||Lo>30)return false;
   const center=clamp(swap,Lo*.25,Lo*.75), width=Math.min(2,Lo*.12);
@@ -953,8 +975,10 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       const bf=effects.find(e=>e.type==='bass');
       const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
       extra.dominanceProfile=chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);
-      adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
-      if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
+      const spectral=['filter-blend','clean-blend','long-blend','blend-eq'].includes(tech);
+      if(spectral){adaptiveSpectralCrossfade(automation,c.Lo,swap,extra.dominanceProfile);extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
+      else {adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
+      if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}}
     }
     // coupes rythmiques sur les techniques calées (pas sur le passage rythmique, qui a déjà ses coupes)
     if(forced&&sync&&c.mode!=='echo'&&tech!=='percussion-bridge'&&c.N>=2&&!opts.noCuts){const k=cutsFor(tech,c,extra,effects,seed);if(k.cuts.length){applyCuts(automation,k.cuts,c.T);extra.cuts=k.cuts;effects.push(...k.fx)}}
