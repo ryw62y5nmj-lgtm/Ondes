@@ -10,3 +10,10 @@ test('consensus selects measured octave grid only with adequate evidence',()=>{
  assert.equal(selectTempoConsensus([x,y],null),x);
  }
 });
+
+test('non-octave disagreement requires stronger measured evidence',()=>{
+ const x=t(110,.9),y=t(124,.88);
+ assert.equal(selectTempoConsensus([x,y],124),y);
+ assert.equal(selectTempoConsensus([x,t(124,.82)],124),x);
+ assert.equal(selectTempoConsensus([x,{...y,hit:.7}],124),x);
+});
