@@ -154,15 +154,14 @@ async function addFiles(list){
       const bytes=await f.arrayBuffer(),hash=await sha256(bytes),key=CACHE_VER+':'+hash;
       if(S.tracks.some(x=>x.hash===hash)){dup.push(f.name);continue}
       t.hash=hash;t.tagBpm=readBpmTag(bytes);t.coverTags=localAudioTags(bytes,f.name);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}S.tracks.push(t);fresh.push(t);renderAll();
-      let r=await cacheGet(key),from='analyse';
-      if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);if(c&&c.analysis?.version==='v9-tempo9'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
-      if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f,t.tagBpm);await cachePut(key,r)}
+      let r=await cacheGet(key),from='analyse',previousCloud=null;
+      if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);previousCloud=c?.analysis?.musicIntelligence||null;if(c&&c.analysis?.version==='v9-tempo9'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
+      if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f,previousCloud?.analysis?.tempo_confidence>=2?previousCloud.analysis.bpm:t.tagBpm);if(previousCloud)r.analysis.musicIntelligence=previousCloud;await cachePut(key,r)}
       if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
       const savedCloud=r.analysis.musicIntelligence,ref=savedCloud?.analysis?.bpm;
       if(!P.srcA&&Number.isFinite(ref)&&savedCloud.analysis.tempo_confidence>=2&&Math.abs(r.analysis.grid.beatBPM/ref-1)>=.035&&r.analysis.tempoConsensusReference!==ref){
         const corrected=await analyseFile(getEngine(),f,ref);
-        if(Math.abs(corrected.analysis.grid.beatBPM/ref-1)<.035){r.analysis=corrected.analysis;r.analysis.musicIntelligence=savedCloud;}
-        r.analysis.tempoConsensusReference=ref;
+        if(Math.abs(corrected.analysis.grid.beatBPM/ref-1)<.035){r.analysis=corrected.analysis;r.analysis.musicIntelligence=savedCloud;r.analysis.tempoConsensusReference=ref;}
         await cachePut(key,r);
         if(accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(console.warn);
       }
