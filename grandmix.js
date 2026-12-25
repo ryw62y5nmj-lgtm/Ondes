@@ -95,7 +95,9 @@ export function drumRelay(plan,role='drums'){
     if(start===null&&max>=.30)start=t;
     if(end===null&&max>=.84)end=t;
   }
-  if(start===null||end===null)return null;
+  if(start===null)return null;
+  if(end===null&&max>=.65)end=Lo;
+  if(end===null)return null;
   // Au moins un temps de fondu, même si les basses basculent d'un coup.
   end=Math.min(Lo,Math.max(end,start+Math.min(plan.beatSec||.5,(Lo-delay)*.25)));
   // L'entrant prend progressivement la main ; une coupe ultérieure ne fait
