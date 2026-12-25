@@ -38,7 +38,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612251630');
+  const worker=createEngine('engine-worker.js?v=2612251640');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -76,7 +76,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612251630'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612251640'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -119,6 +119,28 @@ async function enrichImportedAudio(file){
     return result.analysis?result:null;
   }finally{clearTimeout(timer)}
 }
+const pendingTempo=new Map();
+function deferTempo(file,hash,key,r,ref,token){
+  pendingTempo.set(hash,{file,hash,key,r,ref,token});
+}
+async function flushTempo(){
+  if(P.srcA||S.loading||S.importing)return;
+  for(const [hash,j] of pendingTempo){
+    if(P.srcA||S.loading||S.importing)return;
+    pendingTempo.delete(hash);
+    try{
+      if(!S.tracks.some(t=>t.hash===hash)||!accountActive()||await A.accessToken()!==j.token)continue;
+      const corrected=await analyseFile(getEngine(),j.file,j.ref);
+      if(P.srcA||S.loading||S.importing){pendingTempo.set(hash,j);return}
+      if(!S.tracks.some(t=>t.hash===hash)||await A.accessToken()!==j.token)continue;
+      if(Math.abs(corrected.analysis.grid.beatBPM/j.ref-1)>=.035)continue;
+      Object.assign(j.r.analysis,corrected.analysis,{tempoConsensusReference:j.ref});
+      previewMemo.clear();autoMemo.clear();renderQueue();updatePairPick();deckInfo();
+      await cachePut(j.key,j.r);
+      await A.writeAnalysis(hash,{analysis:j.r.analysis,peaks:Array.from(j.r.peaks),duration:j.r.duration});
+    }catch(e){console.warn('Correction tempo différée indisponible',e)}
+  }
+}
 let musicEnrichmentTail=Promise.resolve();
 function queueMusicEnrichment(file,hash,key,r){
   musicEnrichmentTail=musicEnrichmentTail.then(async()=>{
@@ -134,6 +156,7 @@ function queueMusicEnrichment(file,hash,key,r){
         Object.assign(r.analysis,corrected.analysis);previewMemo.clear();autoMemo.clear();
       }
     }
+    if(Number.isFinite(ref)&&cloud.analysis.tempo_confidence>=2&&Math.abs(r.analysis.grid.beatBPM/ref-1)>=.035&&(P.srcA||S.loading))deferTempo(file,hash,key,r,ref,token);
     r.analysis.musicIntelligence=cloud;
     const track=S.tracks.find(t=>t.hash===hash);if(track){const tags=cloud.tags||{};track.coverTags={...tags,...Object.fromEntries(Object.entries(track.coverTags||{}).filter(([k,v])=>v))};if(!track.coverTags.artist&&cloud.metadata?.status==='matched')track.coverTags.artist=cloud.metadata.artist;if(!track.coverTags.title&&cloud.metadata?.status==='matched')track.coverTags.title=cloud.metadata.title;}
     renderQueue();updatePairPick();deckInfo();
@@ -165,6 +188,7 @@ async function addFiles(list){
         await cachePut(key,r);
         if(accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(console.warn);
       }
+      if((P.srcA||S.loading)&&Number.isFinite(ref)&&savedCloud.analysis.tempo_confidence>=2&&Math.abs(r.analysis.grid.beatBPM/ref-1)>=.035&&accountActive())deferTempo(f,hash,key,r,ref,await A.accessToken());
       if(!r.analysis.musicIntelligence)queueMusicEnrichment(f,hash,key,r);
       t.analysis=r.analysis;t.coverTags={...(r.analysis.musicIntelligence?.tags||{}),...Object.fromEntries(Object.entries(t.coverTags||{}).filter(([k,v])=>v))};t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
     }catch(e){console.error(e);t.status='err';t.err=String(e.message||e);bad.push(f.name);if(!S.tracks.includes(t)){S.tracks.push(t)}}
@@ -1391,6 +1415,7 @@ function updatePairPick(){
   if(ts)ts.value=want;
 }
 function showIdle(){
+  setTimeout(()=>{void flushTempo()},250);
   const first=S.tracks.findIndex((t,i)=>ready(i));if(first<0)return;
   S.cur=first;P.startPos=0;S.nextIdx=chooseNext();status('Ajoute au moins deux titres pour tester AutoMix.');renderAll();
   if(S.tracks.filter(t=>t.status==='ok').length>=2)status('Sélectionne « Écouter la transition ».');
