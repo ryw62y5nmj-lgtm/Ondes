@@ -28,9 +28,9 @@ test('mêmes tempos, passage filtré équilibré, une famille GrandMix possible 
   const w=joinedGrandMixWindow(a,b,p,{earliest:1,limit:Math.min(a.durationSec,end+2+1.25),estimateSec:()=>0,handoff:end,maxBars:4});
   assert.ok(w.ok,w.why);assert.ok(w.w0<p.exit.time&&w.w1>=end);
 });
-test('86 → 75,6 BPM, calage partagé et retour à vitesse normale',()=>{
+test('86 → 75,6 BPM, calage sur le tempo natif entrant',()=>{
   const p=plans(song('a',86),song('b',75.6))[0];
-  assert.ok(p.align);assert.ok(p.aRate.rA<1&&p.rate.overlap>1);
+  assert.ok(p.align);assert.ok(p.aRate.rA<1);assert.ok(Math.abs(p.rate.overlap-1)<.002);
   assert.ok(Math.abs(86*p.aRate.rA-75.6*p.rate.overlap)<.002);
   assert.ok(p.policy.grandMix);assert.equal(p.rate.points.at(-1)[1],1);
 });
