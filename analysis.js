@@ -474,7 +474,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   const conf=clamp(Math.min(clamp(maxEnh/0.55),0.20*hit+0.15*clamp(1-cv*20)+0.20*meter.confidence+0.25*best.observed+0.20*clamp(margin/0.2)));
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   return {
-    version:'v9-tempo9',id,durationSec:+dur.toFixed(3),
+    version:'v9-tempo10',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
@@ -499,8 +499,8 @@ export function selectTempoConsensus(trials,referenceBpm){
  const gap=Math.abs(bpm(best)/referenceBpm-1);
  if(gap<.035)return best;
  const octave=[.5,2].some(f=>Math.abs(bpm(best)*f/referenceBpm-1)<.035);
- const margin=octave?.15:.04;
- return valid.filter(t=>t.meter.pulsesPerBar&&(!Number.isFinite(t.observed)||!Number.isFinite(best.observed)||t.observed>=Math.max(0,best.observed-.08))&&Math.abs(bpm(t)/referenceBpm-1)<.035&&t.score>=best.score-margin&&t.hit>=(octave?.65:.85)&&(!Number.isFinite(t.cv)||!Number.isFinite(best.cv)||t.cv<=Math.max(.06,best.cv*1.5))).sort((a,b)=>b.score-a.score)[0]||best;
+ const margin=octave?.22:.04;
+ return valid.filter(t=>t.meter.pulsesPerBar&&(!Number.isFinite(t.observed)||!Number.isFinite(best.observed)||t.observed>=Math.max(0,best.observed-(octave?.12:.08)))&&Math.abs(bpm(t)/referenceBpm-1)<.035&&t.score>=best.score-margin&&t.hit>=(octave?.65:.85)&&(!Number.isFinite(t.cv)||!Number.isFinite(best.cv)||t.cv<=Math.max(.06,best.cv*1.5))).sort((a,b)=>b.score-a.score)[0]||best;
 }
 
 // Resolve extreme octave ambiguity only using an independently measured complete grid.
