@@ -1,4 +1,4 @@
-import {mathematicalScore} from './mathematical-intelligence.js?v=3';
+import {mathematicalScore,acousticCompatibility} from './mathematical-intelligence.js?v=32';
 import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220510';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
@@ -218,7 +218,7 @@ export function pairScore(a,b){
   const m=tempoMatch(a,b),tempoTerm=1-clamp(Math.abs(m.gap)/CONFIG.gap.ramp),conf=Math.min(a.grid.confidence,b.grid.confidence);
   const lvl=1-clamp(Math.abs(a.loudness.integratedLUFS-b.loudness.integratedLUFS)/8),h=harmony(a,b).score;
   const legacy=100*(0.45*tempoTerm+0.2*conf+0.15*lvl+0.2*h);
-  const v3=mathematicalScore({rhythm:tempoTerm,harmony:h,energy:lvl});
+  const v3=mathematicalScore({rhythm:tempoTerm,harmony:h,energy:lvl,...acousticCompatibility(a,b)});
   return Math.round(v3.score==null?legacy:legacy*.85+v3.score*.15);
 }
 
