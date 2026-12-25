@@ -19,7 +19,7 @@ const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0;
 const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
 
 export const GM={
-  bars:[8,4],             // huit mesures par défaut, quatre si le temps ou le réglage l’impose
+  bars:[8],             // huit mesures par défaut, quatre si le temps ou le réglage l’impose
   maxSec:30,            // durée maximale du passage remixé
   endGuardBars:0,       // le passage remixé va jusqu'à la transition : il finit sur le dernier temps fort avant son début
   minStartSec:25,       // jamais dans les 25 premières secondes : on entend d'abord le morceau tel quel
@@ -122,8 +122,8 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,m
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
   const endMax=limitSec-GM.endGuardBars*bar-0.75;
   let timeLimited=false;
-  const budget=maxBars===4?4:8,extra=Math.max(0,Math.min(12,Math.ceil(relayBars)||0));
-  const candidates=shortWindows?[...GM.bars.filter(n=>n<=budget),3,2,...Array.from({length:extra},(_,i)=>budget+i+1)]:GM.bars;
+  const budget=8,extra=Math.max(0,Math.min(12,Math.ceil(relayBars)||0));
+  const candidates=shortWindows?[...GM.bars.filter(n=>n<=budget),...Array.from({length:extra},(_,i)=>budget+i+1)]:GM.bars;
   for(const nb of [...new Set(candidates)]){
     if(nb>budget+extra)continue;
     if(nb*bar>GM.maxSec+0.01)continue;
@@ -557,7 +557,7 @@ export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handof
   const bar=(plan.barSec??2)*(plan.aRate?.rA??1);
   const anchor=w=>incomingMelodyAnchor(a,b,w,plan);
   const relayBars=drumRelay(plan)?Math.ceil(Math.max(0,handoff-entry)/bar):0;
-  const preludeBudget=(maxBars===4?4:8)*bar;
+  const preludeBudget=8*bar;
   const timely=w=>Math.min(w.w0,plan.clipStart??w.w0)>=earliest+w.prepSec+GM.marginSec+1;
   const normal=gmWindow(a,earliest,limit,estimateSec,handoff,w=>timely(w)&&w.w0>=entry-preludeBudget-.025&&w.w0<entry-.25*bar&&!!anchor(w),maxBars,true,relayBars);
   if(normal.ok)return {...normal,overlapOnly:false};
