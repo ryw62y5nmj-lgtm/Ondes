@@ -6,7 +6,7 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612210600';
 import {stemGains,zpf} from './dsp.js?v=2612231600';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
-import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612251230';
+import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612260900';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
@@ -1533,7 +1533,10 @@ export function crossedSweepVariant(p){
   const curves=continuousSpectralSweep(p.Lo,swap,p.beatSec);
   const automation=p.automation.filter(o=>! /^(A|B)\.(gain|hpfHz|lpfHz|gLow|gMid|gHigh|gMidBase|echoSend)$/.test(o.target)).concat(curves);
   const effects=p.effects.filter(e=>['tempoBack'].includes(e.type)).concat([{type:'lowpassOut',start:0,end:p.Lo,floorHz:25},{type:'highpassIn',start:0,end:p.Lo},{type:'bass',start:swap-p.beatSec*.25,end:swap+p.beatSec*.25}]);
-  return {...p,crossedSweep:true,automation,effects,bands:false,lead:null,djFx:null,djSequence:[],cuts:[],explanation:['Balayage croisé synchronisé : passe-bas sortant et passe-haut entrant de 20 kHz vers 25 Hz.', 'Les graves entrent en dernier, après le raccord rythmique.']};
+  const allowed=new Set(['gater','cut','roll','scratch','spinback','brake']);
+  const djSequence=(p.djSequence||[]).filter(g=>allowed.has(g.type)&&g.start>=0&&g.start+g.duration<=swap-p.beatSec*.25);
+  for(const g of djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type});
+  return {...p,crossedSweep:true,automation,effects,bands:false,lead:null,djFx:djSequence.at(-1)||null,djSequence,cuts:[],explanation:['Balayage croisé synchronisé : passe-bas sortant et passe-haut entrant de 20 kHz vers 25 Hz.', 'Les graves entrent en dernier, après le raccord rythmique.']};
 }
 export function prioritizeMixAttempts(plans){
   const normal=plans.filter(p=>!p.fallback),fallback=plans.filter(p=>p.fallback);
