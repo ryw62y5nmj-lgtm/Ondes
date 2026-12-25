@@ -1,4 +1,4 @@
-import {mathematicalScore,acousticCompatibility} from './mathematical-intelligence.js?v=32';
+import {mathematicalScore,acousticCompatibility,contextualCompatibility} from './mathematical-intelligence.js?v=33';
 import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612220510';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
@@ -785,12 +785,13 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   if(!forced&&!list.some(t=>FILTERED_TECHNIQUES.has(t))&&ordered.list.some(t=>FILTERED_TECHNIQUES.has(t)))
     list.unshift(...ordered.list.filter(t=>FILTERED_TECHNIQUES.has(t)&&!list.includes(t)));
   // apprentissage local (avis et mesures sur cet appareil) : ne fait que réordonner les techniques déjà admises pour cette paire
-  if(!forced&&opts.learnBias){
-    const lb=t=>clamp(Number(opts.learnBias[t])||0,-2,2),base=new Map(list.map((t,i)=>[t,i]));
+  if(!forced&&(opts.learnBias||recent.length)){
+    const lb=t=>clamp(Number(opts.learnBias?.[t])||0,-2,2),base=new Map(list.map((t,i)=>[t,i]));
+    const rank=t=>{const metrics=contextualCompatibility(t,recent,opts.learningObservations);if(metrics.learning===undefined&&Number.isFinite(opts.learnBias?.[t]))metrics.learning=(lb(t)+2)/4;const v=mathematicalScore(metrics);return (v.score??50)/100*v.coverage;};
     // Les préférences ajustent l'ordre des techniques admissibles avec une influence bornée.
     const tier=t=>lb(t)>=1?-1:lb(t)<=-1?1:0;
     list.sort((x,y)=>tier(x)-tier(y)||(tier(x)!==0?lb(y)-lb(x):0)||
-      (base.get(x)-1.5*lb(x))-(base.get(y)-1.5*lb(y)));
+      (base.get(x)-1.5*lb(x)-rank(x))-(base.get(y)-1.5*lb(y)-rank(y)));
   }
   // Préférence automatique : garder l'ordre musical/appris dans chaque famille, mais essayer les balayages
   // avant les mixes épurés. Ceux-ci restent disponibles si les filtres ne passent pas le vérificateur.
