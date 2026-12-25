@@ -492,6 +492,9 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
 export function selectTempoConsensus(trials,referenceBpm){
  const best=trials[0];if(!best||!Number.isFinite(referenceBpm)||referenceBpm<=0)return best;
  const bpm=t=>60/t.mi*(t.meter.pulsesPerBar?4/t.meter.pulsesPerBar:1);
- if(![.5,2].some(f=>Math.abs(bpm(best)*f/referenceBpm-1)<.035))return best;
- return trials.find(t=>t.meter.pulsesPerBar&&Math.abs(bpm(t)/referenceBpm-1)<.035&&t.score>=best.score-.15&&t.hit>=.65)||best;
+ const gap=Math.abs(bpm(best)/referenceBpm-1);
+ if(gap<.035)return best;
+ const octave=[.5,2].some(f=>Math.abs(bpm(best)*f/referenceBpm-1)<.035);
+ const margin=octave?.15:.04;
+ return trials.filter(t=>t.meter.pulsesPerBar&&Math.abs(bpm(t)/referenceBpm-1)<.035&&t.score>=best.score-margin&&t.hit>=(octave?.65:.85)).sort((a,b)=>b.score-a.score)[0]||best;
 }
