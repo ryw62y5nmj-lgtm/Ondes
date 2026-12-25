@@ -881,7 +881,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
           if(sync&&mode!=='echo'&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
-          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&route?.kind==='natural'&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.10;
+          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&route?.kind==='natural'&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13&&Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.65&&!opts.masterTempo;
           const baseRates=progressive?{w:1,rA:1/local.rate,rB:1}:adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
           const sh=sync&&localMode!=='echo'?baseRates:null,rA=sh?sh.rA:1;
           const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6),preBars=Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)));
@@ -1002,7 +1002,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       const swap=bassSwapTime??(bf?(bf.start+bf.end)/2:c.Lo*.55);
       extra.dominanceProfile=chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);
       const spectral=['clean-blend','long-blend','blend-eq','bass-down'].includes(tech);
-      if(spectral&&tech==='bass-down'&&c.Lo>=18&&H.tier!=='clash'&&route.kind==='natural'&&!midSwap&&!extra.vox&&Math.abs(Math.log(c.tempo.rate))<=.04)progressiveGainEnvelope(automation,c.Lo);
+      if(spectral&&c.Lo>=14&&H.tier!=='clash'&&route.kind==='natural'&&!midSwap&&!extra.vox&&Math.abs(Math.log(c.tempo.rate))<=.08)progressiveGainEnvelope(automation,c.Lo);
       if(spectral){adaptiveSpectralCrossfade(automation,c.Lo,swap,extra.dominanceProfile);if(a.perBar?.spectrum?.length&&b.perBar?.spectrum?.length)spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash');extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}
       else {adaptiveDominance(automation,c.Lo,swap,extra.dominanceProfile);
       if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}}
