@@ -121,7 +121,8 @@ export const normGain=(a,target=CONFIG.targetLUFS)=>{if(a&&a.preGain)return 1;co
 function tempoMatch(a,b,localA,localB){
   const tA=localA??a.grid.beatBPM,tB=localB??b.grid.beatBPM;let best=null;
   for(const k of [1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}
-  const g=Math.abs(best.gap),mode=g<=CONFIG.gap.direct?'direct':g<=CONFIG.gap.ramp?'ramp':'echo';
+  const g=Math.abs(best.gap),wide=Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.8&&[a.grid,b.grid].every(g=>g.tempoStatus==='stable')&&Math.abs(Math.log(1+best.gap))<=.35;
+  const mode=g<=CONFIG.gap.direct?'direct':g<=CONFIG.gap.ramp||wide?'ramp':'echo';
   return {tA,tB,k:best.k,gap:best.gap,mode,rate:mode==='echo'?1:tA/(best.k*tB)};
 }
 // Mesure dans la fenêtre réellement entendue, et non le BPM médian du fichier.
@@ -235,7 +236,9 @@ export function adaptiveDeckRates(match,{masterTempo=false,keyA=0.5,keyB=0.5}={}
   if(match.mode==='echo'||!Number.isFinite(R)||R<=0)return {w:0,rA:1,rB:1};
   const gap=Math.abs(Math.log(R));
   let w=masterTempo||gap<0.003?0:clamp((gap<0.03?0.25:0.5)+0.15*(keyB-keyA),0.15,0.65);
-  let rA=clamp(Math.pow(R,-w),0.94,1.06);
+  const wide=!masterTempo&&gap>.13&&gap<=.35;
+  if(wide)w=.5;
+  let rA=clamp(Math.pow(R,-w),wide?Math.exp(-.175):.94,wide?Math.exp(.175):1.06);
   w=gap>1e-9?-Math.log(rA)/Math.log(R):0;
   return {w,rA,rB:R*rA};
 }
@@ -895,7 +898,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
             // Revenir aux ancrages de mesure si les vitesses oscillent trop.
             if(gridPts?.some(([,v],i,l)=>i&&Math.abs(v-l[i-1][1])>.045))
               gridPts=gridRatePoints({...a.grid,beats:null},{...b.grid,beats:null},e,f,N,local.k,rA);
-            if(Math.abs(Math.log(baseRates.rB))>.13||gridPts?.some(([,v])=>Math.abs(Math.log(v))>.13))continue;
+            const wideLimit=!opts.masterTempo&&Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.8&&[a.grid,b.grid].every(g=>g.tempoStatus==='stable')&&Math.abs(Math.log(local.rate))<=.35?.175:.13;
+            if(Math.abs(Math.log(baseRates.rB))>wideLimit+1e-8||gridPts?.some(([,v])=>Math.abs(Math.log(v))>wideLimit+1e-8))continue;
           }
           const rTail=gridPts?gridPts.at(-1)[1]:local.rate*rA;
           // Pas de longue attente au tempo commun : une courte stabilisation suffit
