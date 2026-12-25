@@ -7,7 +7,7 @@ test('une seule famille du prochain titre est annoncée',()=>{
   const {stages,cuts}=incomingStage(W,melody,20);
   assert.deepEqual(stages[0].src,melody?{other:0,drums:'A',bass:'A'}:{other:'A',drums:0,bass:0});
   assert.equal(stages.length,1);
-  assert.ok(cuts.length>0);
+  if(melody)assert.ok(cuts.length>0);else assert.equal(cuts.length,0);
   for(const cut of cuts){assert.equal(cut.t1%W.bar,0);assert.ok(cut.t1<20);assert.equal(cut.t1-cut.t0,.25)}
  }
 });
