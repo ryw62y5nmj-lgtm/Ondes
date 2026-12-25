@@ -11,7 +11,21 @@ export function planDjFx({mode='auto',intensity,technique,align,Lo,beatSec,effec
     if(intensity==='discret'||intensity==='long')return null;
     const h=hash(seed+':'+technique);
     if(intensity==='dj')type=['gater','roll','scratch','filter-down','cut','spinback'][h%6];
-    else if(intensity==='equilibre'&&h%4!==3)type=['gater','filter-down','filter-up'][h%3];
+    else if(intensity==='equilibre'&&h%4!==3){
+      const candidates=['gater','cut','roll','filter-up','filter-down','highpass-up','highpass-down','scratch','spinback','brake'];
+      const bass=effects.find(e=>e.type==='bass');
+      const anchor=bass&&Number.isFinite(bass.start)&&Number.isFinite(bass.end)?(bass.start+bass.end)/2:Lo*.65;
+      const available=Math.floor(Math.min(Lo-.08,anchor-.08)/beatSec)-1;
+      const ranked=candidates.filter(t=>available>= (['scratch','spinback','brake'].includes(t)?1:2)).map(t=>{
+        const variation=hash(seed+':'+technique+':'+t)/4294967295;
+        const filter=/filter|highpass/.test(t);
+        const existingFilter=effects.some(e=>/filter|pass/i.test(e.type));
+        const fit=filter&&existingFilter?.85:1;
+        return {t,score:variation*fit};
+      }).sort((a,b)=>b.score-a.score);
+      if(!ranked.length)return null;
+      type=ranked[0].t;
+    }
     else return null;
   }
   if(!FX_MODES.includes(type)||type==='auto'||type==='off')return null;
