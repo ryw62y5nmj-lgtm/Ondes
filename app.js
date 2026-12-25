@@ -7,8 +7,8 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612231600';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612241630';
-import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612241630';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd} from './grandmix.js?v=2612251030';
+import {createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612251030';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-8',DB_NAME='onde-v9';
@@ -289,7 +289,9 @@ function serverBiasV3(ctx,tech){
   const n=Math.max(0,Number(r.measured)||0),ok=Math.max(0,Math.min(n,Number(r.successes)||0));
   const measured=(2*(ok+2)/(n+4)-1)*Math.min(1,n/10);
   const rating=r.rating==null?0:Math.max(-1,Math.min(1,Number(r.rating)||0));
-  return .5*measured+.25*rating;
+  const pending=ownEvents(learn.fb).filter(f=>!f.sent&&f.ctx===ctx&&f.tech===tech&&f.kind==='avis');
+  const recent=pending.length?pending.reduce((a,f)=>a+f.v,0)/pending.length:0;
+  return .5*measured+.25*rating+.25*recent;
 }
 function gmDonorBias(source,donor,role){
   if(!learn.enabled||!source?.analysis||!donor?.analysis)return 0;
@@ -336,7 +338,7 @@ function profileStats(ctx){
   for(const x of ownEvents(learn.obs))if(x.ctx===ctx&&Number.isInteger(x.dominanceProfile)){
     const k=x.tech+'|'+x.dominanceProfile,o=stats[k]||(stats[k]={n:0,ok:0});o.n++;o.ok+=x.passed?1:0;
   }
-  if(ACC.statsUid===learningUid())for(const r of ACC.curvesV31)if(r.ctx===ctx)stats[r.tech+'|'+r.dominance_profile]={n:Number(r.n),ok:Number(r.ok)};
+  if(ACC.statsUid===learningUid())for(const r of ACC.curvesV31)if(r.ctx===ctx){const pending=ownEvents(learn.obs).filter(x=>!x.sent&&x.ctx===ctx&&x.tech===r.tech&&x.dominanceProfile===r.dominance_profile);stats[r.tech+'|'+r.dominance_profile]={n:Number(r.n)+pending.length,ok:Number(r.ok)+pending.filter(x=>x.passed).length};}
   return stats;
 }
 function recordAttempts(i,j,log){
@@ -404,7 +406,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA en 4 pistes (expérimental, administrateur) : module chargé seulement si la case est cochée
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612201900'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612251030'));
 // Clients (essai en cours ou abonnement) : séparation dans le cloud, sans réglage ni mention de l'IA ; seules les ondes A et B
 // montrent les pistes et les coupes. Qualité « haute » (Demucs, licence MIT) ; si le serveur ne répond pas, transition normale.
 const clientAI=()=>!!(ACC.access?.active&&SITE.aiForClients!==false);
@@ -571,7 +573,7 @@ async function flushLearning(){
   const uid=learningUid();if(!accountActive()||flushing||!learn.enabled||!shareLearning(uid))return;
   const evs=ownEvents([...learn.obs,...learn.fb]).filter(e=>!e.sent&&(e.kind==='mesure'||e.kind==='avis'));if(!evs.length)return;
   flushing=true;
-  try{await A.pushLearning(evs,uid);for(const e of evs)e.sent=true;saveLearn()}catch(e){console.warn('apprentissage non envoyé',e)}
+  try{await A.pushLearning(evs,uid);for(const e of evs)e.sent=true;saveLearn();if(uid===learningUid())loadSharedModel(true)}catch(e){console.warn('apprentissage non envoyé',e)}
   flushing=false;
 }
 async function loadAdmin(){
