@@ -173,6 +173,7 @@ export function deckARaw(seg,off,sr,n,p){
    tVb : la voix de l'entrant arrive (fondu d'un temps) ; sans pause, les mélodies se croisent autour de Tm. */
 export function stemGains(v,side,t){
   const dn=(t,a,b)=>t<=a?1:t>=b?0:0.5+0.5*Math.cos(Math.PI*(t-a)/(b-a)),up=(t,a,b)=>1-dn(t,a,b),A=side==='A',bt=v.beat||0.5,cut=0.015,xc=0.03;
+  if(v.smoothMix)return {vocals:A?dn(t,v.Tm-v.r,v.Tm):up(t,v.Tm,v.Tm+v.r),other:1,drums:1,bass:1};
   if(v.script==='drop'){
     // Dépouillement et relance : le sortant perd ses mélodies (fondu d'une mesure) puis sa basse (sur un temps fort) et ne garde que
     // sa batterie et sa voix jusqu'au cut ; l'entrant ne fait entendre qu'une piste d'appel (mélodies, ou batterie si les tonalités
@@ -291,7 +292,7 @@ function deckProcessBands(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null,vox
     // Une seule voix à la fois (pistes séparées) : les instruments gardent les médiums « de base » de la technique (sans le passage des voix) ;
     // la voix suit les mêmes bandes, multipliées par son propre fondu : celle du sortant s'éteint juste avant le passage, celle de l'entrant
     // n'apparaît qu'après. Sans information de passage, ancien réglage : voix = courbe complète, instruments = moitié de la baisse.
-    const baseMid=gmBase?i=>gmBase(i,sr):vox?()=>1:null;
+    const baseMid=vox?.smoothMix&&gm?i=>gm(i,sr):gmBase?i=>gmBase(i,sr):vox?()=>1:null;
     parts.forEach((P,pi)=>{
       const mid=useStems&&vox?(pi===0?baseMid:(i=>(baseMid?baseMid(i):1)*voxG(i))):pi===0&&useStems?(gm?i=>Math.sqrt(gm(i,sr)):null):(gm?i=>gm(i,sr):null);
       const lowG=useStems&&vox&&pi===1?(i=>(gl?gl(i,sr):1)*voxG(i)):(gl?i=>gl(i,sr):null),highG=useStems&&vox&&pi===1?(i=>(gh?gh(i,sr):1)*voxG(i)):(gh?i=>gh(i,sr):null);

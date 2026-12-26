@@ -7,9 +7,9 @@ import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612270100';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
-import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612262500';
-import {buildGrandMix,buildGrandMixRecovery,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270100';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270100';
+import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270200';
+import {buildGrandMix,buildGrandMixRecovery,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270200';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270200';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-12',DB_NAME='onde-v9';
@@ -38,7 +38,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612270100');
+  const worker=createEngine('engine-worker.js?v=2612270200');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -76,7 +76,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612270100'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612270200'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -1207,7 +1207,7 @@ function showNone(reason,cycle='—'){
   if(n<2){$('tempoRoute').textContent='Importe deux titres pour afficher le tempo commun';$('stemStatus').textContent='Séparation IA non disponible'}
   setCycle(cycle);
 }
-const FX_LABEL={voxOut:()=>'Sortant en instrumental : sa voix part (IA)',voxIn:()=>'Voix de l\'entrant (IA)',percBreak:()=>'Percussions seules : mélodies et basses coupées (IA)',melX:()=>'Mélodies croisées (IA)',melCut:()=>'Mélodies échangées net, sans superposition (IA)',stemCut:()=>'Coupe : batterie et basse du sortant (IA)',exitPrep:(p,e)=>'Sortie travaillée, sortant seul ('+({hpf:'passe-haut qui monte',lpf:'passe-bas qui se referme',bands:'graves et aigus adoucis'}[e&&e.fam]||'effets')+')',midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>'Filtre passe-bas du sortant 20 kHz → '+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:()=>'Ouverture du filtre entrant',bassEQ:()=>'EQ graves progressif (basses alternées)',bass:()=>'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
+const FX_LABEL={voxOut:()=>'Sortant en instrumental : sa voix part (IA)',voxIn:()=>'Voix de l\'entrant (IA)',percBreak:()=>'Percussions seules : mélodies et basses coupées (IA)',melX:()=>'Mélodies croisées (IA)',melCut:()=>'Mélodies échangées net, sans superposition (IA)',stemCut:()=>'Coupe : batterie et basse du sortant (IA)',exitPrep:(p,e)=>'Sortie travaillée, sortant seul ('+({hpf:'passe-haut qui monte',lpf:'passe-bas qui se referme',bands:'graves et aigus adoucis'}[e&&e.fam]||'effets')+')',midSwap:()=>'Passage des voix (médiums)',lowpassOut:(p,e)=>(p.fixedAutoMix?'Balayage sortant 20 kHz → ':'Filtre passe-bas du sortant 20 kHz → ')+((e&&e.floorHz)||p.floorHz||CONFIG.intensities[p.intensity].floorHz)+' Hz',highpassIn:(p,e)=>p.fixedAutoMix?'Balayage entrant 20 kHz → 25 Hz':'Ouverture du filtre entrant',bassEQ:()=>'EQ graves progressif (basses alternées)',bass:p=>p.fixedAutoMix?'Transfert progressif des graves':'Échange des basses',echo:()=>'Écho sur le tempo',tempoBack:()=>'Retour au tempo d\'origine',
   eqHighOut:()=>'Aigus du sortant retirés',eqMidOut:()=>'Médiums du sortant retirés',eqHighIn:()=>'Aigus de l\'entrant ajoutés',eqMidIn:()=>'Médiums de l\'entrant ajoutés',
   highpassOut:()=>'Passe-haut du sortant qui monte',lowpassIn:()=>'Ouverture du filtre entrant (passe-bas)',loop:()=>'Boucle sur la dernière mesure',brake:()=>'Frein du sortant',teaser:()=>'Aperçu filtré de l\'entrant',cut:()=>'Bascule nette',reverb:()=>'Réverbération du sortant',crossfade:()=>'Fondu à puissance constante',
   runIn:p=>'Annonce filtrée de l\'entrant'+(p.stemsUsed&&p.vox?(p.vox.bRun==='drums'?' (sa batterie)':' (ses mélodies)'):''),stripOut:p=>'Mélodies du sortant retirées'+(p.stemsUsed?' (IA)':''),bassOut:p=>'Basse du sortant coupée'+(p.stemsUsed?' (IA)':''),
@@ -1270,7 +1270,7 @@ function renderMix(){
   $('loopCount').textContent=p.loop?.repeats>0?'+'+p.loop.repeats+' répét.':'Aucune';
   const keyPart=harmonyPart(p,a,b);
   $('mixReason').textContent=tempoSummary(p)+keyPart+(p.route?' · '+p.route.reason:'');
-  $('graphLabel').textContent='Gains du plan · coupures en pointillés';
+  $('graphLabel').textContent=p.fixedAutoMix?'Gains du plan · balayages':'Gains du plan · coupures en pointillés';
   if(!p.align)$('tempoRoute').textContent='A · '+bpmTxt(a)+'   B · '+bpmTxt(b)+'   Vitesses originales';
   else{const bNat=tm.tB*tm.k;$('tempoRoute').textContent=Math.abs(tm.gapPct)<0.3?'A : '+frNum(tm.tA)+' BPM · B : '+frNum(bNat)+' BPM · tempos identiques, calage des temps seulement':(()=>{const C=commonBPM(p),aMoves=Math.abs(C/tm.tA-1)>0.0005,bMoves=Math.abs(C/bNat-1)>0.0005;return 'A : '+frNum(tm.tA)+(aMoves?' → '+frNum(C)+' BPM ('+pctTxt(tm.tA,C)+', avant le mélange)':' BPM')+' · B : '+(bMoves?frNum(C)+' → '+frNum(bNat)+' BPM ('+pctTxt(bNat,C)+' pendant le mélange, retour après '+p.holdBars+' + '+p.rampBars+' mesures)':frNum(bNat)+' BPM, tempo d\'origine')})()}
   const parts=[];
@@ -1287,6 +1287,7 @@ function renderMix(){
   setCycle(P.sched?'Programmée':'Prête');drawGraph(p,0);
 }
 function phaseLabel(p,dt){
+  if(p.fixedAutoMix)return dt<p.Lo?'Balayages progressifs des aigus vers les graves':'Retour au tempo natif';
   const bx=(p.effects||[]).find(e=>e.type==='bass'),sw=bx?bx.start:p.Lo-CONFIG.aOutBeats*p.beatSec,hold=p.Lo+p.holdBars*p.barSec,ramp=hold+p.rampBars*p.barSec,t=p.technique,swap=bx?bx.end:p.Lo+CONFIG.bOpenBeats*p.beatSec;
   if(t==='cut'){if(dt<p.Lo-0.02)return 'Sortant avant la bascule';if(dt<p.Lo+p.beatSec*0.75)return 'Bascule nette · queue d\'écho';return 'Entrant à son tempo'}
   if(t==='brake'){if(p.brake&&dt<p.brake.start)return 'Sortant avant le frein';if(dt<p.Lo)return 'Frein du sortant';return 'Entrant à son tempo'}
@@ -1405,6 +1406,20 @@ function drawGraph(plan,dt){
 }
 function paintGraph(g,plan,w,h,d){
   if(!plan)return;
+  if(plan.fixedAutoMix){
+    const T=plan.T,hz=100,x0=10*d,x1=w-10*d,X=t=>x0+(x1-x0)*clamp(t/T,0,1);
+    const top=18*d,mid=h*.51,ft=mid+19*d,bottom=h-8*d;
+    const pane=(a,b)=>{g.fillStyle='#1a202d';g.fillRect(x0,a,x1-x0,b-a);g.fillStyle='#2c3850';g.fillRect(x0,a,X(plan.Lo)-x0,b-a)};
+    pane(0,mid-3*d);pane(mid,h);
+    g.font=10*d+'px sans-serif';g.fillStyle='#d9e3ed';g.fillText('Volumes du plan',x0+4*d,12*d);g.fillText('Balayages · 20 kHz → 25 Hz',x0+4*d,mid+13*d);
+    const line=(arr,col,Y,dash)=>{g.strokeStyle=col;g.lineWidth=2*d;g.lineJoin='round';g.setLineDash(dash);g.beginPath();for(let i=0;i<arr.length;i++){const x=X(i/hz),y=Y(arr[i]);i?g.lineTo(x,y):g.moveTo(x,y)}g.stroke();g.setLineDash([])};
+    const Yg=v=>mid-8*d-clamp(v,0,1)*(mid-8*d-top),Yf=f=>bottom-clamp(Math.log(Math.max(25,f)/25)/Math.log(20000/25),0,1)*(bottom-ft);
+    line(viewCurve(plan,'A',T,hz),'#76ddf8',Yg,[]);line(viewCurve(plan,'B',T,hz),'#ad95fd',Yg,[]);
+    for(const [target,col,dash] of [['A.lpfHz','#76ddf8',[6*d,3*d]],['B.hpfHz','#ad95fd',[2*d,3*d]]]){
+      const pts=autoOf(plan,target);if(pts)line(sampleCurve(pts,T,hz),col,Yf,dash);
+    }
+    return;
+  }
   const x0=10*d,x1=w-10*d,T=plan.T,X=t=>x0+(x1-x0)*clamp(t/T,0,1),Yg=v=>h-8*d-clamp(v,0,1)*(h-16*d);
   const Yf=f=>h-8*d-clamp((Math.log(f)-Math.log(20))/(Math.log(20000)-Math.log(20)),0,1)*(h-16*d),hz=100;
   g.fillStyle='#1a202d';g.fillRect(x0,0,x1-x0,h);

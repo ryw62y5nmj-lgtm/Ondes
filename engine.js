@@ -4,7 +4,7 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612262500';
-import {stemGains,zpf,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612262500';
+import {stemGains,zpf,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270200';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
 import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612270100';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
@@ -62,7 +62,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612270100'){
+export function createEngine(url='engine-worker.js?v=2612270200'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -772,28 +772,52 @@ export function fixedAutoMixTiming(span,bars,ratio,baseRate){
   }
   return best;
 }
-// Balayage obligatoire : sortant des aigus vers les graves, entrant
-// des aigus vers son spectre complet. Les bandes EQ et l'échange de graves
-// du plan restent actifs ; aucune seconde couche de filtres opposés.
-export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,beat=.5){
+// Une seule famille d'enveloppes pilote les deux platines. Les anciens
+// gains à paliers et la bascule des graves de 0,2 s sont remplacés, y
+// compris dans les variantes de secours et les rendus avec pistes IA.
+export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,beat=.5,{clash=false,dropTime=null,preferredSwap=null}={}){
   const n=Math.abs(profile)%3,variant=['bass-down','blend-eq','filter-blend','highpass-release','filter-sweep','percussion-bridge','long-blend'].indexOf(tech);
-  const offset=(variant<0?0:variant%3)*.035;
-  const onset=[.20,.28,.35][n]+offset;
-  const bass=effects.find(e=>e.type==='bass');
-  const rawSwap=bass?(bass.start+bass.end)/2:L*.65;
-  const swap=clamp(Math.round(rawSwap/beat)*beat,Math.max(beat,L*.35),L-beat*.35);
-  const half=Math.min(.11,beat*.22);
-  const lp=soft?2400:850,hp=soft?950:[1600,2200,2800][n];
+  const smooth=q=>{q=clamp(q,0,1);return q*q*(3-2*q)};
+  const ramp=(t,a,b)=>smooth((t-a)/Math.max(.001,b-a));
+  // A garde ses graves plus longtemps, B commence par les aigus puis
+  // ouvre progressivement les médiums et les graves. Un recouvrement
+  // spectral suffisant empêche un trou au milieu du passage.
+  const skew=[-.04,0,.04][n]+(variant<0?0:((variant%3)-1)*.025);
+  const center=clamp((preferredSwap??dropTime??L*(.68+skew))/L,.50,.76);
+  const pivot=clamp(Math.round(L*center/beat)*beat,L*.50,L*.76);
+  // Les deux graves sont progressivement transférés et ne coexistent
+  // qu'à niveau fortement atténué. Les temps sont à la grille, les
+  // pentes ne sont pas un cut.
+  const widthA=Math.max(2.5,L*.205),widthB=Math.max(2.5,L*.205);
+  const a0=Math.max(0,pivot-widthA),a1=pivot+.10;
+  const b0=pivot-Math.min(1.7,widthB*.46),b1=Math.min(L,pivot+.10+widthB);
+  const m=L*(.48+skew),mw=Math.max(1.7,L*.16);
+  const samples=160,pts=fn=>Array.from({length:samples+1},(_,i)=>{const t=L*i/samples;return Pt(t,fn(t,t/L))});
+  const aExp=(soft?2.45:2.12)+skew*1.6,bExp=(soft?.40:.53)+skew;
+  const hz=(q,p)=>20000*Math.pow(25/20000,Math.pow(smooth(q),p));
+  const inc=q=>Math.sin(Math.PI/2*Math.pow(smooth(q),.68+skew));
+  const dec=q=>Math.cos(Math.PI/2*Math.pow(smooth(q),1.65+skew));
   const curves=[
-    {target:'A.lpfHz',points:[Pt(0,20000),Pt(L*onset,20000,'exp'),Pt(L*.7,soft?8000:5000,'exp'),Pt(L,lp,'exp')]},
-    {target:'B.hpfHz',points:[Pt(0,hp,'exp'),Pt(Math.max(.05,swap*.45),Math.max(250,hp*.35),'exp'),Pt(swap+half,25,'exp'),Pt(L,25)]},
-    {target:'A.gLow',points:[Pt(0,1),Pt(swap-half,1),Pt(swap+half,0,'cos'),Pt(L,0)]},
-    {target:'B.gLow',points:[Pt(0,0),Pt(swap-half,0),Pt(swap+half,1,'sin'),Pt(L,1)]}
+    {target:'A.gain',points:pts((t,q)=>dec(q))},
+    {target:'B.gain',points:pts((t,q)=>inc(q))},
+    {target:'A.lpfHz',points:pts((t,q)=>hz(q,aExp))},
+    {target:'B.hpfHz',points:pts((t,q)=>hz(q,bExp))},
+    {target:'A.gLow',points:pts(t=>1-ramp(t,a0,a1))},
+    {target:'B.gLow',points:pts(t=>ramp(t,b0,b1))},
+    {target:'A.gMid',points:pts((t,q)=>clash?1-ramp(t,m-mw,m):1-.28*smooth(q))},
+    {target:'B.gMid',points:pts((t,q)=>clash?ramp(t,m,m+mw):.72+.28*smooth(q))},
+    {target:'A.gHigh',points:pts(()=>1)},
+    {target:'B.gHigh',points:pts(()=>1)}
   ];
-  const replaced=/^(A|B)\.(hpfHz|lpfHz|gLow)$/;
+  const replaced=/^(A|B)\.(gain|hpfHz|lpfHz|gLow|gMid|gHigh|gMidBase|echoSend|reverbSend)$/;
   automation.splice(0,automation.length,...automation.filter(o=>!replaced.test(o.target)),...curves);
-  const old=new Set(['lowpassOut','lowpassIn','highpassOut','highpassIn','filter','bass','bassEQ']);
-  effects.splice(0,effects.length,...effects.filter(e=>!old.has(e.type)),{type:'lowpassOut',start:L*onset,end:L,floorHz:lp},{type:'highpassIn',start:0,end:swap+half},{type:'bass',start:swap-half,end:swap+half});
+  const old=new Set(['lowpassOut','lowpassIn','highpassOut','highpassIn','filter','bass','bassEQ','eqHighOut','eqHighIn','eqMidOut','eqMidIn','midSwap','echo','reverb','cutsA','chop','exitPrep','cut']);
+  effects.splice(0,effects.length,...effects.filter(e=>!old.has(e.type)),
+    {type:'lowpassOut',start:0,end:L,floorHz:25,startHz:20000},
+    {type:'highpassIn',start:0,end:L,floorHz:25,startHz:20000},
+    {type:'bass',start:a0,end:b1},
+    ...(clash?[{type:'midSwap',start:m-mw,end:m+mw}]:[]));
+  return {pivot,mid:m,midWidth:mw};
 }
 
 export function autoMixContractViolations(p){
@@ -801,9 +825,22 @@ export function autoMixContractViolations(p){
   if(!p?.align||!Number.isFinite(p.T)||p.T<19||p.T>20)errors.push('AutoMix : durée de 19 à 20 s et calage requis');
   if(['clean-blend','bass-swap'].includes(p.technique))errors.push('AutoMix : technique supprimée');
   const curve=t=>p.automation?.find(o=>o.target===t)?.points;
-  for(const t of ['A.lpfHz','B.hpfHz']){
-    const q=curve(t);
-    if(!q||q.length<2||q[0].v/q.at(-1).v<3)errors.push('AutoMix : balayage manquant '+t);
+  for(const name of ['A.lpfHz','B.hpfHz']){
+    const q=curve(name);
+    if(!q||q.length<8||q[0].v<18000||q.at(-1).v>35||Math.abs(q.at(-1).t-p.Lo)>.02||
+       q.some((v,i)=>!Number.isFinite(v.v)||i&&v.v>q[i-1].v+.01)||
+       q.filter((v,i)=>i&&v.v<q[i-1].v*.999).length<q.length*.65)
+      errors.push('AutoMix : balayage complet continu manquant '+name);
+  }
+  for(const side of ['A','B']){
+    const g=curve(side+'.gain'),low=curve(side+'.gLow');
+    if(!g||!low){errors.push('AutoMix : courbe de volume manquante '+side);continue}
+    const vol=viewCurve(p,side,p.T,20),dir=side==='A'?-1:1;
+    const maxDelta=Math.max(...vol.slice(1).map((v,i)=>Math.abs(v-vol[i])));
+    if(vol.some((v,i)=>!Number.isFinite(v)||i&&dir*(v-vol[i-1])<-.002)||
+       Math.abs(vol[0]-(side==='A'?1:0))>.002||Math.abs(vol.at(-1)-(side==='A'?0:1))>.002||
+       maxDelta>.025)errors.push('AutoMix : enveloppe de volume trop brutale '+side);
+    const lows=sampleCurve(low,p.T,20);if(lows.some((v,i)=>i&&Math.abs(v-lows[i-1])>.04))errors.push('AutoMix : transfert des graves trop brutal '+side);
   }
   const seq=p.djSequence||[];
   if(seq.length!==2||seq[0].type===seq[1].type||seq.some(g=>!['gater','cut','roll','scratch','spinback','brake','double-drop'].includes(g.type)||g.type==='double-drop'&&(!p.doubleDrop||g.side!=='AB')||g.type!=='double-drop'&&g.side!=='A'||!Number.isFinite(g.start)||!Number.isFinite(g.duration)||g.start<0||g.duration<=0||g.start+g.duration>p.Lo+.001)||seq.length===2&&seq[0].start+seq[0].duration>seq[1].start+.001)
@@ -1228,7 +1265,10 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const beatTimes=[0,...(a.grid.beats||[]).filter(t=>t>c.t0+1e-4&&t<=c.t1+1e-4).map(t=>(t-c.t0)/sourceRate)];
     if(fixed){
       extra.sweepProfile=extra.dominanceProfile??chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);extra.dominanceProfile=extra.sweepProfile;
-      applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat);extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;
+      const sweep=applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat,{clash:H.tier==='clash',dropTime:doubleDrop?.time});extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;
+      if(extra.vox)extra.vox={smoothMix:true,Tm:sweep.mid,r:sweep.midWidth,beat,clash:H.tier==='clash'};
+      delete extra.dynZone;delete extra.refSwitch;delete extra.allowBassOverlap;delete extra.cuts;lead=null;
+      ex.splice(0,ex.length,'Volumes progressifs et balayages croisés pendant tout le mélange : passe-bas A et passe-haut B, de 20 kHz vers 25 Hz. Les graves se transmettent sans cut.',H.text);
       ex.push('AutoMix : balayage croisé des fréquences, durée 19 à 20 secondes.');
     }
     const dropGesture=doubleDrop?{start:doubleDrop.time,duration:c.barSec}:null;
@@ -1388,7 +1428,7 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
     stemsA=await sepWin(aL,aR,wA);stemsB=await sepWin(bL,bR,wB);
     // Coupe de voix calée sur les phrases : la voix du sortant s'efface sur un silence de sa piste voix (fin de phrase),
     // celle de l'entrant monte dans un silence, juste avant le début d'une phrase. Candidats sur les temps autour du moment prévu.
-    if(vx&&wA&&wB)vox=vx.script==='drop'?dropVox(vx,stemsA,stemsB,offA,sr):vx.script==='vocal'?vocalVox(vx,stemsA,stemsB,offA,wA,wB,sr):phraseVox(vx,stemsA,stemsB,offA,wA,wB,sr,T);
+    if(vx&&!vx.smoothMix&&wA&&wB)vox=vx.script==='drop'?dropVox(vx,stemsA,stemsB,offA,sr):vx.script==='vocal'?vocalVox(vx,stemsA,stemsB,offA,wA,wB,sr):phraseVox(vx,stemsA,stemsB,offA,wA,wB,sr,T);
     // aperçu des 4 pistes pour l'affichage dans les ondes A et B (calculé avant l'envoi au module de rendu)
     const bins=240,peaksOf=(st,w)=>Object.fromEntries(['vocals','other','drums','bass'].map(k=>{const L=st[k].L,R=st[k].R,len=L.length,o=new Array(bins);
       for(let b=0;b<bins;b++){const c=(b+0.5)*len/bins;if(!w||c<w[0]||c>=w[1]){o[b]=-1;continue} // hors du passage séparé : le titre joue tel quel
@@ -1751,7 +1791,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   if(![maxDevAfter,holeDb,holeSec,stemBreakLU].every(Number.isFinite))viol.push('Mesures audio non finies');
   v.passed=!viol.length;
   const vx=plan.vox,f2=x=>+x.toFixed(2);
-  const effects=decks.stems&&vx&&vx.script?plan.effects:decks.stems&&vx?[...(plan.effects||[]).filter(e=>e.type!=='midSwap'),
+  const effects=decks.stems&&vx&&(vx.script||vx.smoothMix)?plan.effects:decks.stems&&vx?[...(plan.effects||[]).filter(e=>e.type!=='midSwap'),
     {type:'voxOut',start:f2((vx.tVa??vx.Tm)-(vx.beat||0.5)),end:f2(vx.tVa??vx.Tm)},
     ...(vx.tP!=null?[{type:'percBreak',start:f2(vx.tP),end:f2(vx.tC)}]:vx.clash?[{type:'melCut',start:f2(vx.Tm),end:f2(vx.Tm+0.03)}]:[{type:'melX',start:f2(vx.Tm-vx.r),end:f2(vx.Tm+vx.r)}]),
     {type:'stemCut',start:f2(vx.tC),end:f2(vx.tC+0.02)},
@@ -1764,6 +1804,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
    - si aucun rendu ne passe, conserver le meilleur raccord mesuré avec seules réserves de niveau ; sinon aucune transition n'est jouée (l'appelant enchaîne sans mélange). */
 function stemNote(P){
   const v=P.vox,f=x=>(x/1000).toFixed(1).replace('.',','),head='Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+f(P.stemsMs)+' s ; ';
+  if(v?.smoothMix)return head+'fondu des voix et balayage progressif, sans couper net les graves.';
   if(v&&v.script==='vocal')return head+'voix de l\'entrant en avance : le sortant passe en instrumental (sa voix s\'éteint en fin de phrase), puis '+(v.bLead==='vocals'?'la voix de l\'entrant arrive seule sur l\'attaque réelle de sa phrase, ':'faute de voix à cet endroit, '+(v.bLead==='drums'?'sa batterie':'ses mélodies')+' s\'annoncent seules, ')+(v.clash?'par-dessus la seule batterie du sortant (mélodies et basse coupées, tonalités éloignées)':'par-dessus l\'instrumental du sortant')+' ; tout l\'entrant tombe sur le temps fort. Voix résiduelle atténuée par un égaliseur dynamique.';
   if(v&&v.script==='drop')return head+'dépouillement par pistes : les mélodies du sortant partent, puis sa basse ; '+(v.keepVox===false?'il garde sa batterie et une partie de ses mélodies (presque pas de voix à cet endroit)':v.keepOther>0.05?'il garde sa batterie, sa voix et un peu de ses mélodies pour ne pas creuser l\'énergie':'il ne garde que sa batterie et sa voix')+
     ' ; l\'entrant s\'annonce par '+(v.bRun==='drums'?'sa batterie seule':'ses mélodies seules')+' (filtrées), sans voix ni basse ; cut, puis ses 4 pistes repartent ensemble sur le temps fort. Voix résiduelle de l\'entrant atténuée par un égaliseur dynamique.';
@@ -1807,13 +1848,13 @@ export function energyRecoveryVariant(p){
   }
   const effects=[...p.effects.filter(e=>e.type==='tempoBack'),{type:'bass',start:swap-half,end:swap+half}];
   if(p.fixedAutoMix){
-    applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat);
+    applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{clash:p.harmony?.tier==='clash'});
     for(const g of p.djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type});
   }
   return {...p,energyRecovery:true,crossedSweep:false,technique:p.technique||'filter-blend',automation,bands:true,bandsHz:BANDS_HZ,
     effects,
     lead:null,djFx:p.fixedAutoMix?p.djFx:null,djSequence:p.fixedAutoMix?p.djSequence:[],cuts:[],dynZone:null,refSwitch:null,allowBassOverlap:false,
-    explanation:['Raccord BPM conservé : échange des graves sur un temps et fondu des autres fréquences à puissance constante, sans filtres cumulés.']};
+    explanation:[p.fixedAutoMix?'Raccord BPM conservé : balayage complet et transfert progressif du volume et des graves.':'Raccord BPM conservé : échange des graves sur un temps et fondu des autres fréquences à puissance constante, sans filtres cumulés.']};
 }
 // L'énergie est mesurée sur les extraits effectivement calés, avant les filtres.
 export function adaptRecoveryEnergy(p,aL,aR,offset,bL,bR,sr){
@@ -1839,7 +1880,7 @@ export function adaptRecoveryEnergy(p,aL,aR,offset,bL,bR,sr){
     return {...o,points:weights.map((q,i)=>Pt(L*i/n,Math.sqrt(a?1-q:q)))};
   });
   const effects=p.effects.map(e=>e.type==='bass'?{...e,start:swap-half,end:swap+half}:e);
-  if(p.fixedAutoMix)applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat);
+  if(p.fixedAutoMix)applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{clash:p.harmony?.tier==='clash',preferredSwap:clamp(swap+L*.12,L*.57,L*.75)});
   return {...p,automation,effects,
     explanation:[...p.explanation,'Le transfert des fréquences suit le niveau mesuré sur les deux titres calés.']};
 }
