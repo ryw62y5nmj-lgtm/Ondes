@@ -1,4 +1,4 @@
-import {mathematicalScore,acousticCompatibility} from './mathematical-intelligence.js?v=34';
+import {mathematicalScore,acousticCompatibility} from './mathematical-intelligence.js?v=2612262500';
 /* Ondes — GrandMix.
    Deux titres : la voix reste celle de A et B fournit soit la mélodie,
    soit la batterie et la basse. L'horloge de B est celle du raccord AutoMix.
@@ -9,9 +9,9 @@ import {mathematicalScore,acousticCompatibility} from './mathematical-intelligen
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {incomingSourceAt} from './mix-clock.js?v=2612262315';
-import {stretch,strongOnsets,limit,zpf,clickRate} from './dsp.js?v=2612201806';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612231400';
+import {incomingSourceAt} from './mix-clock.js?v=2612262500';
+import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612262500';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612262500';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
@@ -262,12 +262,24 @@ const roll=(v,s)=>{const o=new Float64Array(12);for(let p=0;p<12;p++)o[(((p+s)%1
    Mesuré sur les 7 titres d'essai : même tonalité 0,57 à 0,76 ; tonalités éloignées 0,12 à 0,35 ; la transposition trouvée remonte
    les paires à un ton d'écart (Fa mineur → Sol mineur : 0,17 → 0,65 avec +2). Seuil retenu : 0,5. */
 export function harmScore(barsA,barsD,s){
-  const gA=new Float64Array(12),gD=new Float64Array(12);let m=0,c=0;
-  const eA=barsA.map(v=>v.reduce((x,y)=>x+y,0)),eD=barsD.map(v=>v.reduce((x,y)=>x+y,0)),thA=0.05*median(eA),thD=0.05*median(eD);
-  for(let b=0;b<barsA.length;b++){for(let p=0;p<12;p++){gA[p]+=barsA[b][p];gD[p]+=barsD[b][p]}
-    if(eA[b]>thA&&eD[b]>thD){m+=pear(barsA[b],roll(barsD[b],s));c++}}
+  const gA=new Float64Array(12),gD=new Float64Array(12);let m=0,c=0,compatible=0;
+  const valid=v=>v?.length===12&&Array.from(v).every(x=>Number.isFinite(x)&&x>=0);
+  const energy=v=>valid(v)?v.reduce((x,y)=>x+y,0):0;
+  const eA=barsA.map(energy),eD=barsD.map(energy),thA=0.05*median(eA.filter(x=>x>0)),thD=0.05*median(eD.filter(x=>x>0));
+  const n=Math.max(barsA.length,barsD.length);
+  for(let b=0;b<n;b++){
+    // Comparer uniquement les mesures où les deux profils sont réellement
+    // observés. Un seul accord commun ne valide pas toute une phrase.
+    if(!(eA[b]>thA&&eD[b]>thD))continue;
+    for(let p=0;p<12;p++){gA[p]+=barsA[b][p];gD[p]+=barsD[b][p]}
+    const r=pear(barsA[b],roll(barsD[b],s));m+=r;c++;if(r>=.24)compatible++;
+  }
   const per=c?m/c:0,glob=pear(gA,roll(gD,s));
-  return {per:+per.toFixed(3),glob:+glob.toFixed(3),score:+(0.5*per+0.5*glob).toFixed(3)};
+  return {per:+per.toFixed(3),glob:+glob.toFixed(3),score:+(0.5*per+0.5*glob).toFixed(3),
+    coverage:n?c/n:0,compatibleFraction:c?compatible/c:0,measuredBars:c};
+}
+export function grandMixHarmonyOk(h,overlapOnly=false){
+  return Number.isFinite(h?.score)&&h.score>=(overlapOnly?.65:GM.harmMin)&&h.per>=.24&&h.coverage>=.5&&h.compatibleFraction>=.60;
 }
 
 /* ---------- Calage (attaques de grosse caisse et de caisse claire) : même mesure que les transitions ---------- */
@@ -515,7 +527,7 @@ export const gmOps={
   },
   /* clip complet : limiteur, puis vérification contre le son d'origine (niveau lissé sur 3 s, craquements) */
   gmFinish(m){
-    const sr=m.sr,ceil=clamp(m.ceil,0.5,0.98),gm=m.gm,diag={},n=m.IL.length,L=new Float32Array(n),R=new Float32Array(n);
+    const sr=m.sr,playbackGain=Number.isFinite(m.playbackGain)&&m.playbackGain>0?m.playbackGain:1,ceil=Math.min(Number.isFinite(m.ceil)&&m.ceil>0?m.ceil:PEAK_CEILING/playbackGain,PEAK_CEILING/playbackGain),gm=m.gm,diag={},n=m.IL.length,L=new Float32Array(n),R=new Float32Array(n);
     // Étape par étape (hors cuts), le niveau des instruments est réglé pour que voix + instruments aient la même énergie que le passage
     // d'origine (puissances pondérées K, voix et instruments supposés indépendants) : ±4 dB au plus, fondu lissé de 500 ms centré sur chaque temps fort.
     const pV=loudness(m.VL,m.VR,sr).blockPower,pI=loudness(m.IL,m.IR,sr).blockPower,pO=loudness(m.oL,m.oR,sr).blockPower,bt=k=>m.clipT0+(k+0.5)*0.1,trims=[];
@@ -536,6 +548,11 @@ export const gmOps={
     const red=limit(L,R,sr,ceil,0.3);
     // bords : exactement le son d'origine (raccord échantillon pour échantillon avec la lecture du titre), quel que soit le limiteur
     {for(let i=0;i<n;i++){const t=m.clipT0+i/sr,o=originalWeight(gm,t);if(o>0&&(gm.v!==2||o===1)){L[i]=o*m.oL[i]+(1-o)*L[i];R[i]=o*m.oR[i]+(1-o)*R[i]}}}
+    // Contrôler le signal réellement livré, après réinjection des bords
+    // natifs. Préserver leur continuité uniquement si le gain de lecture
+    // commun maintient le clip sous le plafond de crête inter-échantillons.
+    const finalPeak=estimatedTruePeak(L,R)*playbackGain;
+    if(!Number.isFinite(finalPeak))throw Error('Signal GrandMix non fini');
     if(m.diag){const cl=[];for(let b=0;b+sr<=L.length;b+=sr){const c=clickRate(L,R,sr,b,b+sr),c0=clickRate(m.oL,m.oR,sr,b,b+sr);if(c-c0>=2)cl.push([+(m.clipT0+b/sr).toFixed(1),c,c0])}diag.clicks=cl}
     const so=smoothLevel(loudness(L,R,sr).momentary),sr2=reference,W=LEVEL_W,hop=LEVEL_HOP,tOf=i=>levelTime(m.clipT0,i);
     let bump=-99,hole=0,run=0,holeDb=0,devs=[];
@@ -545,7 +562,7 @@ export const gmOps={
       if(d<-GM.holeDb){run++;hole=Math.max(hole,run*hop);holeDb=Math.min(holeDb,d)}else run=0}
     const w0=clamp(Math.round((0-m.clipT0)*sr),0,L.length),w1=clamp(Math.round((gm.T-m.clipT0)*sr),0,L.length);
     const cO=clickRate(L,R,sr,w0,w1),cR=clickRate(m.oL,m.oR,sr,w0,w1);
-    return {L,R,metrics:{...comp,bumpDb:+bump.toFixed(1),holeSec:+hole.toFixed(1),holeDb:+holeDb.toFixed(1),medianDevDb:+median(devs).toFixed(1),clicks:+cO.toFixed(2),clicksOrig:+cR.toFixed(2),limitDb:+DB(red).toFixed(1),trimsDb:diag.trimsDb},diag,transfer:[L.buffer,R.buffer]};
+    return {L,R,metrics:{...comp,bumpDb:+bump.toFixed(1),holeSec:+hole.toFixed(1),holeDb:+holeDb.toFixed(1),medianDevDb:+median(devs).toFixed(1),clicks:+cO.toFixed(2),clicksOrig:+cR.toFixed(2),limitDb:+DB(red).toFixed(1),truePeak:finalPeak,truePeakDb:+DB(finalPeak).toFixed(2),peakValid:finalPeak<=PEAK_CEILING*10**(.05/20),trimsDb:diag.trimsDb},diag,transfer:[L.buffer,R.buffer]};
   }
 };
 
@@ -581,12 +598,24 @@ export function incomingMelodyAnchor(master,incoming,W,plan){
   // The whole window, not only its start, must follow the same beat phase.
   // Local grid evidence may be uncertain; measured attacks take priority for
   // rhythmic variants. This is the conservative gate for melody-only previews.
-  let phaseError=null;
-  if(W.beatT?.length>1){
-    const deviations=W.beatT.map((dt,k)=>Math.abs(beatIndex(beats,incomingSourceAt(plan,W.w0+dt,rate))-(j+k*q)));
-    if(deviations.every(Number.isFinite))phaseError=Math.max(...deviations);
+  let phaseError=null,phaseOffset=null,phaseErrorMs=null;
+  if(W.beatT?.length>1&&master.grid?.beats?.length>1){
+    const a=master.grid.beats,entryA=plan.exit.time+(plan.bDelay||0)*(plan.aRate?.rA??1);
+    const refA=beatIndex(a,entryA),refB=beatIndex(beats,plan.entry.time);
+    // Les battements du donneur ne sont utiles que tant que A est audible.
+    // Ne pas comptabiliser sa rampe native après la fin du relais.
+    const activeEnd=Math.min(W.w1??(W.w0+W.T),W.handoff??Infinity,
+      Number.isFinite(plan.Lo)?plan.exit.time+plan.Lo*(plan.aRate?.rA??1):Infinity);
+    const errors=W.beatT.filter(dt=>W.w0+dt<=activeEnd+.001).map(dt=>{
+      const at=W.w0+dt,expected=refB+(beatIndex(a,at)-refA)*q,mapped=beatIndex(beats,incomingSourceAt(plan,at,rate));
+      return mapped-expected;
+    });
+    if(errors.length>=2&&errors.every(Number.isFinite)){
+      phaseOffset=errors[0];phaseError=Math.max(...errors.map(e=>Math.abs(e-phaseOffset)));
+      phaseErrorMs=Math.max(...errors.map(Math.abs))*60000/incoming.grid.beatBPM;
+    }
   }
-  return {j,t,q,rate,phaseError};
+  return {j,t,q,rate,phaseError,phaseOffset,phaseErrorMs};
 }
 // Si B commence dès son premier temps, son préambule avant l'entrée n'existe
 // pas. Le donneur est alors pris au même instant que B, pendant le fondu.
@@ -713,10 +742,10 @@ async function buildGrandMixAttempt(o){
   if(!W.overlapOnly||Array.isArray(o.recentVariants)){const chA=await chromaOf(A);stop();const chB=await chromaOf(next);stop();
     h=harmScore(bars(chA,master),bars(chB,k=>incomingSourceAt(o.incomingPlan,master(k),anchor.rate)),0)}
   const preference=role=>clamp(Number(o.donorBias?.(next,role))||0,-1,1);
-  const harmonicOk=h.score>=(W.overlapOnly?.65:GM.harmMin)&&h.per>=0.24;
+  const harmonicOk=grandMixHarmonyOk(h,W.overlapOnly);
   const rhythmOnly=W.overlapOnly||!harmonicOk&&!o.incomingMelodyOnly;
   if(!harmonicOk&&!rhythmOnly)return {ok:false,why:'accord insuffisant pour la mélodie anticipée du titre suivant'};
-  const roles=grandMixRoleScores(aa,next.analysis,{harmony:W.overlapOnly&&!Array.isArray(o.recentVariants)?undefined:h.score,rhythm:fit?1-clamp(Math.abs(fit.gap)/GM.maxGap,0,1):undefined,melodyBias:preference('melody'),drumsBias:preference('drums'),bassBias:preference('bass')});
+  const roles=grandMixRoleScores(aa,next.analysis,{harmony:h.coverage>=.5?h.score:undefined,rhythm:fit?1-clamp(Math.abs(fit.gap)/GM.maxGap,0,1):undefined,melodyBias:preference('melody'),drumsBias:preference('drums'),bassBias:preference('bass')});
   const v3=roles.melody;
   const tempoRatio=1+(o.incomingPlan.tempo?.gap??0),wideTempo=tempoRatio>0&&Math.max(tempoRatio,1/tempoRatio)-1>=.15;
   const preferGroove=rhythmOnly||!o.incomingMelodyOnly&&wideTempo||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'))||(!o.incomingMelodyOnly&&(roles.preferGroove||v3.coverage>=.45&&v3.score<55));
@@ -754,7 +783,7 @@ async function buildGrandMixAttempt(o){
   const a0=Math.max(0,Math.round((W.w0-m)*sr)),clipT0=a0/sr-W.w0,n=Math.min(A.buffer.length-a0,Math.round((W.T+GM.tailSec-clipT0)*sr));
   if(n+2<(W.T+(W.endAtTrackEnd?0:0.7)-clipT0)*sr)return {ok:false,why:'fin du titre trop proche'};
   const oL=A.buffer.getChannelData(0).slice(a0,a0+n),oR=A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1)).slice(a0,a0+n);
-  let pk=0;for(let i=0;i<n;i++){const v=Math.max(Math.abs(oL[i]),Math.abs(oR[i]));if(v>pk)pk=v}
+  const gainA=o.playbackGain??o.incomingPlan.gains?.A,playbackGain=Number.isFinite(gainA)&&gainA>0?gainA:1;
   // 6) donneurs étirés sur la grille, transposés, recalés
   const DS=[];
   for(const [i,c] of donors.entries()){
@@ -770,8 +799,8 @@ async function buildGrandMixAttempt(o){
     const aligned=grandMixAlignmentOk(r.align);
     // Melody can use the verified AutoMix clock when rhythmic attacks in the
     // raw tracks are sparse, but not when the mapped grid demonstrably drifts.
-    const melodicPhaseOk=aligned||anchor.phaseError!=null&&anchor.phaseError<=.25;
-    if(Array.isArray(o.recentVariants)&&o.incomingMelodyOnly&&!melodicPhaseOk)
+    const melodicPhaseOk=aligned||!r.align?.ok&&anchor.phaseErrorMs!=null&&anchor.phaseErrorMs<=GM.maxAlignMs;
+    if(o.incomingMelodyOnly&&!melodicPhaseOk)
       return {ok:false,why:'phase du titre entrant non vérifiable'};
     const variant=Array.isArray(o.recentVariants)?chooseGrandMixVariant({harmonicOk:harmonicOk&&melodicPhaseOk,aligned,melodyOnly:o.incomingMelodyOnly,
       wideTempo,overlapOnly:W.overlapOnly,preferGroove,history:o.recentVariants,bias:preference}):
@@ -784,13 +813,15 @@ async function buildGrandMixAttempt(o){
     delete gm.melodyRelease.relay;
     if(GM_VARIANTS[variant].includes('drums'))rhythmicRelay();
     else if(Number.isInteger(o.incomingPlan.dominanceProfile))rhythmicRelay('melody');
-    DS.push({L:r.L,R:r.R,i0:r.i0,align:r.align,roles:ROLES.filter(rr=>stages.some(s=>s.src[rr]===i))});gm.donors[i].align=r.align;gm.donors[i].phaseErrorBeats=anchor.phaseError;gm.donors[i].clicksIn=r.clicksIn;gm.donors[i].roles=DS[i].roles;
+    DS.push({L:r.L,R:r.R,i0:r.i0,align:r.align,roles:ROLES.filter(rr=>stages.some(s=>s.src[rr]===i))});gm.donors[i].align=r.align;gm.donors[i].phaseVerified=melodicPhaseOk;gm.donors[i].phaseErrorBeats=anchor.phaseError;gm.donors[i].phaseErrorMs=anchor.phaseErrorMs;gm.donors[i].harmonicCoverage=h.coverage??null;gm.donors[i].clicksIn=r.clicksIn;gm.donors[i].roles=DS[i].roles;
     const activeBeats=W.beatT.map(dt=>[dt,incomingSourceAt(o.incomingPlan,W.w0+dt,anchor.rate)]).filter(p=>p[0]>=c.useA&&p[0]<=c.useB);
     if(activeBeats.length>=2){
       const first=activeBeats[0],last=activeBeats[activeBeats.length-1],beatsN=activeBeats.length-1;
       if(last[0]>first[0]&&last[1]>first[1]){
         gm.donors[i].masterBpm=+(60*beatsN/(last[0]-first[0])).toFixed(2);
-        gm.donors[i].donorEffectiveBpm=+(60*beatsN/(last[1]-first[1])).toFixed(2);
+        const bBeats=next.analysis.grid.beats,donorBeats=beatIndex(bBeats,last[1])-beatIndex(bBeats,first[1]);
+        gm.donors[i].donorSourceBpm=+(60*donorBeats/(last[1]-first[1])).toFixed(2);
+        gm.donors[i].donorEffectiveBpm=+(60*donorBeats*fit.k/(last[0]-first[0])).toFixed(2);
         gm.donors[i].tempoRatio=+((last[1]-first[1])/(last[0]-first[0])).toFixed(4);
       }
     }
@@ -819,7 +850,7 @@ async function buildGrandMixAttempt(o){
   const vocShare=vn?vs/vn:0;
   // Les titres instrumentaux restent admissibles.
   // 8) limiteur et vérification
-  const f=await engine.call({op:'gmFinish',sr,IL:outL,IR:outR,VL:vL,VR:vR,oL,oR,clipT0,gm,ceil:Math.max(0.891,pk),diag:!!o.diag},[outL.buffer,outR.buffer,vL.buffer,vR.buffer,oL.buffer,oR.buffer]);stop();
+  const f=await engine.call({op:'gmFinish',sr,IL:outL,IR:outR,VL:vL,VR:vR,oL,oR,clipT0,gm,ceil:PEAK_CEILING/playbackGain,playbackGain,diag:!!o.diag},[outL.buffer,outR.buffer,vL.buffer,vR.buffer,oL.buffer,oR.buffer]);stop();
   const M={...f.metrics,vocShare:+vocShare.toFixed(2),levels:stats,align:gm.donors.map(d=>d.align),sepCalls:info.sep,sepMs:Math.round(info.sepMs),durationSec:W.T,ms:Math.round(now()-T0)},bad=[];
   for(const role of gm.melodyRelease.roles){
     const level=stats['0.'+role];
@@ -834,7 +865,7 @@ async function buildGrandMixAttempt(o){
     // ne pas la décaler sur les attaques du titre A, ni exiger une batterie
     // corrélée alors qu'elle n'est pas utilisée. Un donneur rythmique conserve
     // le contrôle strict des attaques effectivement jouées.
-    if(d.align?.clockPreserved&&d.roles?.every(r=>r==='other'))continue;
+    if(d.align?.clockPreserved&&d.phaseVerified&&d.roles?.every(r=>r==='other'))continue;
     if(!d.align?.ok)bad.push('calage non mesurable : '+d.name.slice(0,20));
     else if(!grandMixAlignmentOk(d.align))bad.push('dérive de phase du donneur '+d.name.slice(0,20)+' : '+[d.align.firstHalfMs,d.align.secondHalfMs].filter(Number.isFinite).join(' / ')+' ms');
   }
@@ -847,7 +878,17 @@ async function buildGrandMixAttempt(o){
     out.set(A.buffer.getChannelData(Math.min(ch,A.buffer.numberOfChannels-1)).subarray(start,a0));
     out.set(data,prefix);return out;
   };
-  return {ok:!bad.length,why:bad.join(' ; '),gm,L:prepend(f.L,0),R:prepend(f.R,1),a0:start,n:n+prefix,clipT0:clipT0-prefix/sr,metrics:M,diag:f.diag};
+  const L=prepend(f.L,0),R=prepend(f.R,1);
+  // Mesurer aussi la prélecture native réutilisée avant le clip, et la
+  // jonction exacte avec son premier échantillon. Ce PCM n'était pas envoyé
+  // au worker afin de préserver le budget de séparation.
+  let finalPeak=Number.isFinite(M.truePeak)?M.truePeak:Infinity;
+  if(prefix>0||M.peakValid==null||!Number.isFinite(finalPeak))finalPeak=estimatedTruePeak(L,R)*playbackGain;
+  M.truePeak=Number.isFinite(finalPeak)?finalPeak:null;M.truePeakDb=Number.isFinite(finalPeak)?+DB(finalPeak).toFixed(2):null;
+  if(!Number.isFinite(finalPeak))bad.push('signal GrandMix non fini');
+  else if(M.peakValid===false||finalPeak>PEAK_CEILING*10**(.05/20))bad.push('crête inter-échantillons GrandMix au-dessus du plafond');
+  if(![M.bumpDb,M.holeSec,M.holeDb,M.clicks,M.clicksOrig].every(Number.isFinite))bad.push('mesures GrandMix non finies');
+  return {ok:!bad.length,why:bad.join(' ; '),gm,L,R,a0:start,n:n+prefix,clipT0:clipT0-prefix/sr,metrics:M,diag:f.diag};
   }catch(e){if(o.cancelled?.())throw e;if(e?.code==='GM_LATE')return {ok:false,late:true,why:e.message,metrics:timing(true)};return {ok:false,fatal:true,why:'préparation interrompue : '+String(e.message||e).slice(0,120),metrics:timing(true)}}
 }
 const fmtT=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');

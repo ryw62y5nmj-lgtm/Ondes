@@ -368,6 +368,35 @@ export function keyOf(mono){
   const conf=clamp(0.6*clamp((b0.r-0.45)/0.4)+0.4*clamp((b0.r-rival.r)/0.15));
   return {pc:b0.pc,minor:b0.minor,name:NOTES_FR[b0.pc]+(b0.minor?' min.':' maj.'),camelot:camelotOf(b0.pc,b0.minor),corr:+b0.r.toFixed(3),conf:+conf.toFixed(2),tuningCents:Math.round(tune*100),second:{name:NOTES_FR[b1.pc]+(b1.minor?' min.':' maj.'),corr:+b1.r.toFixed(3)}};
 }
+// Une seule grille : les débuts de mesure doivent être des temps du même
+// tableau. Auparavant seules les mesures étaient extrapolées en arrière,
+// laissant l'intro sans temps correspondant ; GrandMix pouvait choisir la
+// bonne mesure mais indexer la mauvaise pulsation au moment d'étirer B.
+export function completeBeatGrid(pulses,ppb,mStart,pulsePeriod){
+  const beats=[],downbeats=[];
+  const step=ppb/4;
+  if(!Array.isArray(pulses)||!pulses.length||!Number.isInteger(step)||step<1||!Number.isInteger(mStart))return {beats,downbeats,extrapolatedBeats:0};
+  const first=((mStart%step)+step)%step;
+  const isDown=i=>((i-mStart)%ppb+ppb)%ppb===0;
+  let extrapolatedBeats=0;
+  const period=pulsePeriod*step,t0=pulses[first];
+  if(Number.isFinite(t0)&&Number.isFinite(period)&&period>0){
+    // Calcul par multiples entiers pour éviter la dérive due aux arrondis.
+    const n=Math.floor((t0+1e-8)/period);
+    for(let k=n;k>0;k--){
+      const t=+(Math.max(0,t0-k*period)).toFixed(4);
+      beats.push(t);if(isDown(first-k*step))downbeats.push(t);
+      extrapolatedBeats++;
+    }
+  }
+  for(let i=first;i<pulses.length;i+=step){
+    const t=+pulses[i].toFixed(4);
+    if(!Number.isFinite(t)||t<0||t<=(beats.at(-1)??-1))continue;
+    beats.push(t);if(isDown(i))downbeats.push(t);
+  }
+  return {beats,downbeats,extrapolatedBeats};
+}
+
 export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   if(sampleRate!==SR)throw new Error('analyseTrack attend 22050 Hz (voir en-tête)');
   const dur=L.length/SR,mono=new Float32Array(L.length);for(let i=0;i<L.length;i++)mono[i]=0.5*(L[i]+R[i]);
@@ -429,7 +458,6 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   const best=selectTempoConsensus(trials,referenceBpm),octRel=(a,b)=>[0.25,0.5,1,2,4].some(m=>Math.abs(a/b/m-1)<0.03),alt=trials.find(t=>!octRel(60/t.mi,60/best.mi));
   const {pulses,mi,hit,curve,cv,meter,T}=best,pulseBpm=60/mi;
   const ppb=meter.pulsesPerBar,beatEvery=ppb?ppb/4:1;
-  const beats=[],downbeats=[];
   // contrôle du temps fort : en 4 temps, le kick doit dominer le temps 1 et la caisse claire / le clap les temps 2 et 4.
   // Si la grille place le clap sur 1 et 3 (mesure décalée d'un ou plusieurs temps), le début de mesure est déplacé.
   let mStart=meter.start,dbShift=0;
@@ -440,9 +468,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
     let bq=0;for(let q=1;q<4;q++)if(sc(q)>sc(bq))bq=q;
     if(bq&&sc(bq)-sc(0)>0.3){mStart=meter.start+bq*beatEvery;dbShift=bq}
   }
-  if(ppb){for(let i=mStart;i<pulses.length;i+=beatEvery){beats.push(+pulses[i].toFixed(4));if((i-mStart)%ppb===0)downbeats.push(+pulses[i].toFixed(4))}}
-  // extrapolation en arrière jusqu'au début (mesures d'intro avant la première reconnue)
-  if(ppb&&downbeats.length){const barDur=mi*ppb;while(downbeats[0]-barDur>=0)downbeats.unshift(+(downbeats[0]-barDur).toFixed(4))}
+  const {beats,downbeats,extrapolatedBeats}=completeBeatGrid(pulses,ppb,mStart,mi);
   const beatBpm=ppb?pulseBpm*4/ppb*1:pulseBpm,bars=downbeats.slice();
   if(ppb&&bars.length)bars.push(+(bars[bars.length-1]+mi*ppb).toFixed(4));
   const sec=ppb?sectionAnalysis(bars,F,loud.blockPower,loud.hopSec,fades):{sections:[],novelty:[],barLU:[]};
@@ -474,12 +500,12 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   const conf=clamp(Math.min(clamp(maxEnh/0.55),0.20*hit+0.15*clamp(1-cv*20)+0.20*meter.confidence+0.25*best.observed+0.20*clamp(margin/0.2)));
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   return {
-    version:'v9-tempo10',id,durationSec:+dur.toFixed(3),
+    version:'v9-tempo11',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
     grid:{source:'dsp',pulses:pulses.map(v=>+v.toFixed(4)),pulseBPM:+pulseBpm.toFixed(3),pulsesPerBar:ppb,beatBPM:+beatBpm.toFixed(3),
-      beats,downbeats,downbeatShift:dbShift,tempoCurve:curve.map(c=>({t:+c.t.toFixed(2),bpm:+(c.bpm*(ppb?4/ppb:1)).toFixed(2)})),stabilityCV:+cv.toFixed(5),hitRate:+hit.toFixed(3),
+      beats,downbeats,extrapolatedBeats,downbeatShift:dbShift,tempoCurve:curve.map(c=>({t:+c.t.toFixed(2),bpm:+(c.bpm*(ppb?4/ppb:1)).toFixed(2)})),stabilityCV:+cv.toFixed(5),hitRate:+hit.toFixed(3),
       tempoMargin:+(best.score-(alt?alt.score:0)).toFixed(3),tempoAltPulseBPM:alt?+(60/alt.mi).toFixed(2):null,octaveCandidates:octave,trials:trials.map(t=>({pulseBPM:+(60/t.mi).toFixed(2),hit:+t.hit.toFixed(3),cv:+t.cv.toFixed(4),meterConf:t.meter.confidence,acfSupport:+t.support.toFixed(2),ppb:t.meter.pulsesPerBar,score:+t.score.toFixed(3)})),acfTop:cands.slice().sort((a,b)=>b.acf-a.acf).filter((c,i,all)=>all.every((d,j)=>j>=i||Math.abs(d.bpm-c.bpm)>3||d.acf<c.acf)).slice(0,5),
       meter,confidence:+conf.toFixed(3),tempoStatus,octaveMargin:+octaveMargin.toFixed(3),observedPulseRate:+best.observed.toFixed(3)},
     perBar:{barLUFS:sec.barLU,...local},
