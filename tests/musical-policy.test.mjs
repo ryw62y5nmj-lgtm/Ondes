@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows} from '../engine.js';
+import {planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows,buildBest} from '../engine.js';
 import {incomingSourceAt} from '../mix-clock.js';
 import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor,joinedGrandMixWindow} from '../grandmix.js';
 import {enhancementPolicy,localEvidence} from '../musical-policy.js';
@@ -17,12 +17,12 @@ const plans=(a,b,opts={})=>{
   const r=planTransition(a,b,autoIntensity(a,b).intensity,{adaptive:true,entryMode:'dj',grandMix:true,...opts});
   assert.equal(r.ok,true,r.reason);return r.plans;
 };
-test('mêmes tempos, passage filtré équilibré, une famille GrandMix possible et repli natif',()=>{
+test('mêmes tempos, passage filtré équilibré, une famille GrandMix possible sans repli natif',()=>{
   const a=song('a'),b=song('b'),all=plans(a,b),p=all[0];
   assert.equal(p.technique,'filter-blend');assert.equal(p.lead,null);
   assert.ok(!p.effects.some(e=>e.type==='midSwap'));assert.equal(p.policy.separate,false);
   assert.equal(p.policy.grandMix,true);assert.ok(p.entry.bar<=8);
-  assert.ok(all.at(-1).fallback&&!all.at(-1).align);
+  assert.ok(all.every(p=>p.align&&!p.fallback));
   const end=grandMixHandoffEnd(p);
   assert.ok(end>p.exit.time+p.barSec*.5&&end<p.exit.time+p.Lo);
   const w=joinedGrandMixWindow(a,b,p,{earliest:1,limit:Math.min(a.durationSec,end+2+1.25),estimateSec:()=>0,handoff:end,maxBars:4});
@@ -45,16 +45,29 @@ test('octaves de tempo, écart extrême et mouvement variable',()=>{
   const p=plans(song('a'),b)[0];assert.equal(p.route.kind,'guarded');
   assert.ok(p.overlapBars<=p.route.maxBars&&p.policy.grandMix);
 });
-test('absence de grille ou confiance faible, fondu borné sans saut ni fausse mesure',()=>{
+test('aucune grille utilisable ou écart non réalisable : aucun fondu natif',()=>{
   const a=song('a',180),b=song('b');b.grid.confidence=.3;
-  for(const downbeats of [b.grid.downbeats,[]]){
-    b.grid.downbeats=downbeats;
-    const [p]=plans(a,b);assert.equal(p.technique,'crossfade');
-    assert.equal(p.exit.time+p.Lo,a.audible.end);assert.equal(p.entry.time,b.audible.start);
-    assert.equal(p.exit.bar,null);assert.ok(!p.align&&!p.policy.grandMix&&!p.policy.separate);
-    assert.ok(p.rate.points.every(([,r])=>r===1));
-  }
+  const r=planTransition(a,b,'dj',{adaptive:true});
+  assert.equal(r.ok,false);assert.equal(r.code,'AUCUN_RACCORD');
+  b.grid.downbeats=[];
+  const missing=planTransition(a,b,'dj',{adaptive:true});
+  assert.equal(missing.ok,false);assert.equal(missing.code,'GRILLE_INDISPONIBLE');
   assert.equal(planTransition(a,b,'dj',{adaptive:true,minStart:a.durationSec-1}).ok,false);
+});
+test('93.3 vers 89.5, confiance très faible : A rejoint B avant le balayage',()=>{
+  const a=song('a',93.3,'12A'),b=song('b',89.5,'2A');
+  a.grid.confidence=.18;a.grid.tempoStatus='uncertain';
+  const all=plans(a,b),p=all[0];
+  assert.ok(all.every(p=>p.align&&!p.fallback&&p.Lo>=10&&p.T<=30));
+  assert.ok(p.route.recovery);assert.ok(p.preSec>0);
+  assert.ok(Math.abs(p.aRate.rA*93.3-89.5)<.003);
+  assert.ok(Math.abs(p.rate.overlap-1)<.002);
+  assert.ok(p.automation.some(x=>/\.(lpfHz|hpfHz)$/.test(x.target)));
+  a.grid.tempoStatus='unknown';
+  assert.equal(planTransition(a,b,'equilibre',{adaptive:true}).ok,false);
+});
+test('le rendu strict refuse tout plan natif même fourni par un ancien cache',async()=>{
+  await assert.rejects(buildBest(null,null,null,null,[{align:false}],{requireAligned:true}),/Aucune des 0 transitions/);
 });
 test('intro courte, couplet préservé et dissonance',()=>{
   const a=song('a'),b=song('b');b.sections[0].label='body';
@@ -100,6 +113,6 @@ test('distinct synchronized points precede repeated points and fallback',()=>{co
 
 test('crossed sweep uses complementary descending filters without changing tempo',()=>{const p=plans(song('a',98),song('b',99)).find(p=>crossedSweepVariant(p));assert.ok(p);const v=crossedSweepVariant(p);assert.equal(v.rate,p.rate);const a=v.automation.find(o=>o.target==='A.lpfHz').points,b=v.automation.find(o=>o.target==='B.hpfHz').points;assert.deepEqual(a,b);assert.equal(a[0].v,20000);assert.equal(a.at(-1).v,25);assert.ok(a.every((x,i)=>!i||x.v<=a[i-1].v&&x.t>=a[i-1].t));assert.equal(crossedSweepVariant({...p,align:false}),null);});
 
-test('90 to 93.3 BPM with weak but usable grid attempts synchronized recovery',()=>{const a=song('a',90,'9A'),b=song('b',93.3,'12A');b.grid.confidence=.45;b.grid.tempoStatus='uncertain';const all=plans(a,b);assert.ok(all.some(p=>p.align&&p.route.recovery));assert.ok(all.at(-1).fallback);});
+test('90 to 93.3 BPM with weak but usable grid attempts synchronized recovery',()=>{const a=song('a',90,'9A'),b=song('b',93.3,'12A');b.grid.confidence=.45;b.grid.tempoStatus='uncertain';const all=plans(a,b);assert.ok(all.some(p=>p.align&&p.route.recovery));assert.ok(all.every(p=>p.align&&!p.fallback));});
 
 test('GrandMix preflight prefers feasible aligned alternatives without removing fallback',()=>{const a={align:true},b={align:true},c={align:false},d={align:true,policy:{grandMix:false}};assert.deepEqual(preferGrandMixWindows([a,b,c,d],p=>p!==a),[b,a,c,d]);assert.deepEqual(preferGrandMixWindows([a,b,c,d],()=>false),[a,b,c,d]);});

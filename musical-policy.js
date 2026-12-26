@@ -21,13 +21,11 @@ export function musicalRoute(a,b,tm,H){
   const variable=grids.some(g=>g.tempoStatus==='variable'||g.stabilityCV>.02);
   const uncertain=grids.some(g=>g.tempoStatus==='uncertain');
   const usableLocal=grids.every(g=>{const d=g.downbeats||[];if(d.length<5)return false;const spans=d.slice(1).map((t,i)=>t-d[i]);return spans.every(v=>Number.isFinite(v)&&v>0);});
-  const recover=usableLocal&&!unknown&&Number.isFinite(conf)&&conf>=.35&&tm.mode!=='echo';
-  if(recover&&(conf<.55||variable&&conf<.68))
+  const recover=usableLocal&&!unknown;
+  if(unknown||!usableLocal)
+    return {kind:'blocked',reason:'Grille rythmique insuffisante : aucun mélange non synchronisé',maxBars:0};
+  if(recover&&(!Number.isFinite(conf)||conf<.55||variable&&conf<.68||tm.mode==='echo'))
     return {kind:'guarded',reason:'Pulsation fragile : tentative de raccord local vérifiée',maxBars:16,recovery:true};
-  if(unknown||!Number.isFinite(conf)||conf<.55||variable&&conf<.68)
-    return {kind:'free',reason:'Pulsation fragile, fondu court aux vitesses originales',maxBars:2};
-  if(tm.mode==='echo')
-    return {kind:'release',reason:'Écart important, sortie sans étirement',maxBars:2};
   if(H.tier==='clash')
     return {kind:'separate',reason:'Tonalités éloignées, recouvrement réduit',maxBars:8};
   if(variable||uncertain||conf<.75||Math.abs(tm.gap)>.14)

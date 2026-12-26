@@ -1,5 +1,5 @@
 import {mathematicalScore,acousticCompatibility,contextualCompatibility} from './mathematical-intelligence.js?v=34';
-import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612261000';
+import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612261400';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
@@ -32,7 +32,7 @@ export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hp
   aSweepEnd:0.92,            // le filtre de A atteint son plancher à cette fraction du recouvrement
   maxAlignShiftMs:40,
   driftTrimMs:3,
-  buildBudgetMs:30000,       // au-delà, on cesse d'essayer d'autres mix calés et on passe aux replis sans étirement             // si l'écart de calage entre les deux moitiés du recouvrement dépasse cette valeur, le tempo de B est ajusté et le clip recalculé
+  buildBudgetMs:30000,       // au-delà, on cesse d'essayer d'autres mix calés             // si l'écart de calage entre les deux moitiés du recouvrement dépasse cette valeur, le tempo de B est ajusté et le clip recalculé
   verify:{maxAlignMs:10,maxBassOverlapSec:0.6,maxLoudnessDevLU:2.0,maxLoudnessDevLUStems:3.0,maxStemBreakLU:14,maxTempoErrPct:0.5,maxHoleDb:6,maxHoleSec:2},
   loudnessComp:{maxDb:7,smoothSec:1.5,thresholdLU:1.0,maxBoostDb:1.5}
 };
@@ -118,11 +118,11 @@ const barTime=(info,i)=>i<info.db.length?info.db[i]:info.db[info.db.length-1]+(i
 // titre déjà mis à niveau au décodage (gain + limiteur appliqués au son) : plus aucun gain à appliquer
 export const normGain=(a,target=CONFIG.targetLUFS)=>{if(a&&a.preGain)return 1;const g=clamp(10**((target-a.loudness.integratedLUFS)/20),0.25,2);return a.peak>0?Math.max(0.25,Math.min(g,0.891/a.peak)):g};
 
-function tempoMatch(a,b,localA,localB){
+function tempoMatch(a,b,localA,localB,recovery=false){
   const tA=localA??a.grid.beatBPM,tB=localB??b.grid.beatBPM;let best=null;
   for(const k of [1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}
   const g=Math.abs(best.gap),wide=Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.8&&[a.grid,b.grid].every(g=>g.tempoStatus==='stable')&&Math.abs(Math.log(1+best.gap))<=.35;
-  const mode=g<=CONFIG.gap.direct?'direct':g<=CONFIG.gap.ramp||wide?'ramp':'echo';
+  const mode=g<=CONFIG.gap.direct?'direct':g<=CONFIG.gap.ramp||wide||(recovery&&Math.abs(Math.log(1+best.gap))<=.35)?'ramp':'echo';
   return {tA,tB,k:best.k,gap:best.gap,mode,rate:mode==='echo'?1:tA/(best.k*tB)};
 }
 // Mesure dans la fenêtre réellement entendue, et non le BPM médian du fichier.
@@ -737,32 +737,14 @@ function techniqueOrder(a,b,tm,H,intensity,seed,opts){
   }
   return {list:[...new Set(list)],note};
 }
-// Quand la grille est absente, ne pas inventer des mesures ni un BPM pour la remplacer.
-// Le fondu utilise uniquement les bornes audibles. Il passe par le même vérificateur.
-function timedFade(a,b,minStart,intensity,reason){
-  const end=Math.min(a.durationSec,a.audible.end),start=Math.max(0,b.audible.start);
-  const Lo=Math.min(CONFIG.targetTransitionSec,end-Math.max(minStart,a.audible.start+2),b.audible.end-start-3);
-  if(!Number.isFinite(Lo)||Lo<CONFIG.minTransitionSec)return null;
-  const T=Lo+1,route={kind:'free',reason},technique='crossfade';
-  const {automation,effects,extra}=autoTech(technique,CONFIG.intensities.discret,{Lo,T,barSec:0});
-  return {ok:true,route,policy:{grandMix:false,separate:false,reason},intensity,technique,align:false,
-    tempo:{tA:a.grid?.beatBPM??0,tB:b.grid?.beatBPM??0,k:1,mode:'echo'},harmony:harmony(a,b),
-    exit:{bar:null,time:end-Lo},entry:{bar:null,time:start},clipStart:null,preSec:0,aRate:null,overlapBars:0,
-    Lo,T,barSec:0,beatSec:0,holdBars:0,rampBars:0,inputSpan:T,bDelay:0,lead:null,
-    rate:{points:[[0,1],[T+1,1]],overlap:1,gridAdaptive:false},automation,effects,...extra,
-    gains:{A:normGain(a),B:normGain(b)},scores:{total:null},explanation:[reason+'.'],names:{a:a.id,b:b.id}};
-}
 export function planTransition(a,b,intensity='equilibre',opts={}){
   // Les choix manuels conservent leurs courbes. Le lecteur active la sélection adaptative.
   const base=CONFIG.intensities[intensity]||CONFIG.intensities.equilibre,lenCfg=CONFIG.intensities[opts.length]||null;
   const cfg=lenCfg?{...base,sec:lenCfg.sec}:base,minStart=opts.minStart??0;
   const iA=barInfo(a),iB=barInfo(b);
   const adaptive=opts.adaptive&&!opts.technique;
-  const fade=reason=>timedFade(a,b,minStart,intensity,reason);
-  if(adaptive&&(!iA||!iB||![a.grid.beatBPM,b.grid.beatBPM].every(x=>Number.isFinite(x)&&x>0))){
-    const p=fade('Grille indisponible, fondu sur la fin audible');
-    return p?{ok:true,plans:[p]}:{ok:false,code:'AUCUN_POINT',reason:'Temps restant insuffisant pour un fondu'};
-  }
+  if(adaptive&&(!iA||!iB||![a.grid.beatBPM,b.grid.beatBPM].every(x=>Number.isFinite(x)&&x>0)))
+    return {ok:false,code:'GRILLE_INDISPONIBLE',reason:'Raccord BPM impossible sans grille mesurable : aucun fondu non synchronisé.'};
   if(!iA||!iB)return {ok:false,code:'GRILLE_INDISPONIBLE',reason:'Grille de mesures indisponible sur '+(!iA?'le titre sortant':'le titre entrant')+' : lecture sans mélange.'};
   const tm=tempoMatch(a,b),H=harmony(a,b),barA=iA.barDur,nBarsA=iA.db.length;
   const Ea=a.audible.end,Eb=b.audible.end,seed=hash(a.id+'|'+b.id+'|'+intensity);
@@ -784,14 +766,11 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const wantDouble=(!forced&&(opts.djFxMode==='double-drop'||(intensity==='dj'&&(!opts.djFxMode||opts.djFxMode==='auto')))&&
     (!route||route.kind==='natural')&&['identical','relative','adjacent'].includes(H.tier));
   const dropsA=wantDouble?dropBarSet(a):new Set(),dropsB=wantDouble?dropBarSet(b):new Set();
-  if(route?.kind==='free'){
-    const p=fade(route.reason);
-    return p?{ok:true,plans:[p]}:{ok:false,code:'AUCUN_POINT',reason:'Temps restant insuffisant pour un fondu'};
-  }
+  if(route?.kind==='blocked')return {ok:false,code:'GRILLE_INDISPONIBLE',reason:route.reason};
   if(route){
     const choices={
       release:['echo-out','reverb-out'],
-      separate:['filter-sweep','highpass-release','percussion-bridge','echo-out'],
+      separate:['filter-sweep','highpass-release','percussion-bridge','filter-blend'],
       guarded:['filter-blend','highpass-release','percussion-bridge','clean-blend'],
       natural:['filter-blend','highpass-release','percussion-bridge','filter-sweep','bass-down','blend-eq','bass-swap','clean-blend']
     };
@@ -881,10 +860,10 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const tf=iB.db[f];if(tf<b.audible.start-0.1)continue;
           if(f>fFirst&&tf>introEnd+0.3)continue; // style DJ : on peut sauter l'intro, jamais le premier couplet ni le refrain
           const tLocalA=240*N/(t1-t0),tLocalB=localGridTempo(b.grid,f,Math.max(0.5,N/tm.k),tm.tB);
-          const local=sync?tempoMatch(a,b,tLocalA,tLocalB):tm;
-          if(sync&&mode!=='echo'&&local.mode==='echo')continue;
+          const local=sync?tempoMatch(a,b,tLocalA,tLocalB,!!route?.recovery):tm;
+          if(sync&&(route||mode!=='echo')&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
-          const progressive=['bass-down','clean-blend','long-blend','blend-eq','filter-blend','bass-swap'].includes(tech)&&['natural','guarded'].includes(route?.kind)&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13&&(Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.65||route?.recovery)&&!opts.masterTempo;
+          const progressive=sync&&!!route&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13&&!opts.masterTempo;
           const baseRates=progressive?{w:1,rA:1/local.rate,rB:1}:adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
           const sh=sync&&localMode!=='echo'?baseRates:null,rA=sh?sh.rA:1;
           const leadBars=clamp(Math.round(CONFIG.exitLeadSec/barA),2,6),preBars=Math.max(leadBars,2,Math.min(8,Math.ceil(Math.abs(Math.log(rA))*100/1.5)));
@@ -898,7 +877,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
             // Revenir aux ancrages de mesure si les vitesses oscillent trop.
             if(gridPts?.some(([,v],i,l)=>i&&Math.abs(v-l[i-1][1])>.045))
               gridPts=gridRatePoints({...a.grid,beats:null},{...b.grid,beats:null},e,f,N,local.k,rA);
-            const wideLimit=!opts.masterTempo&&Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.8&&[a.grid,b.grid].every(g=>g.tempoStatus==='stable')&&Math.abs(Math.log(local.rate))<=.35?.175:.13;
+            const wideLimit=!opts.masterTempo&&Math.abs(Math.log(local.rate))<=.35&&(route.recovery||Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.8&&[a.grid,b.grid].every(g=>g.tempoStatus==='stable'))?.175:.13;
             if(Math.abs(Math.log(baseRates.rB))>wideLimit+1e-8||gridPts?.some(([,v])=>Math.abs(Math.log(v))>wideLimit+1e-8))continue;
           }
           const rTail=gridPts?gridPts.at(-1)[1]:local.rate*rA;
@@ -1126,13 +1105,15 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       if(plans.length>=12)break;
     }
   }
-  // dernier recours : si tous les candidats calés échouent à la vérification, une sortie sans étirement (écho puis cut) reste jouable
-  const noAlignedPoint=!plans.some(p=>p.align);
-  // Même si un cut tient encore, tenter un écho filtré dans ce temps restant si aucun mix calé n'est possible.
+  // AutoMix ne propose jamais de fondu sans raccord BPM. Les choix explicites
+  // hors mode adaptatif restent disponibles pour les outils de diagnostic.
   if(route){
-    const p=fade('Fondu sur la fin audible (10 à 20 s), sans modification de vitesse');
-    if(p){p.fallback=true;plans.push(p)}
-  }else if(!noAlignedPoint||!plans.length||(!forced&&!plans.some(p=>FILTERED_TECHNIQUES.has(p.technique)))){
+    const aligned=plans.filter(p=>p.align);
+    if(!aligned.length)return {ok:false,code:'AUCUN_RACCORD',reason:'Aucun raccord BPM réalisable dans les limites audio.'};
+    return {ok:true,plans:aligned.slice(0,14)};
+  }
+  const noAlignedPoint=!plans.some(p=>p.align);
+  if(!noAlignedPoint||!plans.length||(!forced&&!plans.some(p=>FILTERED_TECHNIQUES.has(p.technique)))){
     for(const t of forced||noAlignedPoint?['echo-out','cut']:['crossfade']){if(plans.some(p=>p.technique===t))continue;const g=gen(t)[0];if(g){
       g.fallback=!noAlignedPoint;
       g.explanation.unshift(noAlignedPoint?'Repli : aucun point de mix calé disponible dans le temps restant ; transition sans étirement.':'Repli : les mix calés n\'ont pas passé la vérification de calage sur ce titre ; transition sans étirement à la place.');
@@ -1571,7 +1552,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const t0=performance.now(),budget=opts.budgetMs??CONFIG.buildBudgetMs,prepCache=new Map(),badPoints=new Set(),log=[];
   const cacheSet=prepCache.set.bind(prepCache);prepCache.set=(k,v)=>{cacheSet(k,v);while(prepCache.size>2)prepCache.delete(prepCache.keys().next().value);return prepCache};
   const pointOf=p=>[p.exit.bar,p.entry.bar,p.overlapBars,p.align?1:0,p.aRate?.rA,JSON.stringify(p.rate?.points)].join('|');
-  const ordered=prioritizeMixAttempts(plans);
+  const ordered=prioritizeMixAttempts(opts.requireAligned?plans.filter(p=>p.align):plans);
   const variants=ordered.map(crossedSweepVariant).filter(Boolean).slice(0,3);
   const order=preferGrandMixWindows([...variants,...ordered],opts.grandMixFeasible);
   for(const p of order){
