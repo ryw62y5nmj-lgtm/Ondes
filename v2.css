@@ -121,3 +121,97 @@ html[data-theme="papier"] .ondes-v2 .switch-track::after{background:#fffdf6}
 html[data-theme="papier"] .ondes-v2 .switch input:checked+.switch-track::after{background:#fffdf6}
 html[data-theme="papier"] .ondes-v2 .primary,html[data-theme="papier"] .ondes-v2 #miniPlay{background:var(--play-fill);color:var(--play-ink);border-color:var(--accent)}
 html[data-theme="papier"] .ondes-v2 .error,html[data-theme="papier"] .ondes-v2 .gate-msg.error,html[data-theme="papier"] .ondes-v2 .cloud-status.error,html[data-theme="papier"] .ondes-v2 #status.notice.error{color:#962b25!important;border-color:#962b25}
+
+/* Maquette Canva : papier crème, encres sombres, aplats pastel et contours dessinés.
+   Le même cadre réunit le bandeau, les platines, l'onde et les commandes. */
+html[data-theme="papier"]{
+  --bg:#f8f6ec;--panel:#fdfbf2;--surface:#f6f2e7;--deep:#eeece0;
+  --line:#656e64;--text:#29312d;--muted:#4e5950;
+  --accent:#286b7c;--second:#a34f36;--deck-a:#27647e;--deck-b:#9f4834;
+  --ink:#29312d;--paper-shadow:#cbd4cd;--deck-a-fill:#c9e6ef;--deck-b-fill:#fbd8c6;
+  --deck-a-shadow:#a9d8e6;--deck-b-shadow:#edae97;--raised:3px 4px 0 #cbd4cd;
+}
+html[data-theme="papier"] .ondes-v2{background:var(--bg);color:var(--text);font-family:"Comic Sans MS","Trebuchet MS",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+html[data-theme="papier"] .ondes-v2 main{background:var(--panel)}
+html[data-theme="papier"] .ondes-v2 .brand-lockup,html[data-theme="papier"] .gate-logo{background:transparent;border:0;border-radius:0;padding:0}
+html[data-theme="papier"] .ondes-v2 .topbar{border-color:var(--ink);border-bottom-width:2px;box-shadow:none}
+html[data-theme="papier"] .ondes-v2 .ondes-nav{background:transparent;border:0;box-shadow:none}
+html[data-theme="papier"] .ondes-v2 .ondes-nav button{background:#fbfaf4;color:var(--text);border:1.5px solid var(--ink);border-radius:6px 8px 4px 5px;font-weight:650}
+html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true]{background:#e8f4f9;color:#24596c;border-color:var(--ink);box-shadow:inset 0 -3px #62a8c6}
+html[data-theme="papier"] .ondes-v2 .v2-account{background:transparent;border:0;box-shadow:none;color:var(--text)}
+html[data-theme="papier"] .ondes-v2 .player{background:transparent;border:0;box-shadow:none;padding:0;overflow:visible}
+html[data-theme="papier"] .ondes-v2 .player .mixcols{gap:20px;align-items:stretch}
+html[data-theme="papier"] .ondes-v2 .mixcols .deck{border:2.5px solid var(--ink);background:#fdfcf4;padding:9px 13px;border-radius:15px 19px 13px 15px;row-gap:5px}
+html[data-theme="papier"] .ondes-v2 #deckA{box-shadow:6px 6px 0 var(--deck-a-shadow)}
+html[data-theme="papier"] .ondes-v2 #deckB{box-shadow:6px 6px 0 var(--deck-b-shadow)}
+html[data-theme="papier"] .ondes-v2 .deck-label{border-bottom:1.5px solid var(--ink);border-radius:5px 7px 3px 6px;color:var(--ink);font-weight:750;padding:8px 10px}
+html[data-theme="papier"] .ondes-v2 #deckA .deck-label{background:var(--deck-a-fill)}
+html[data-theme="papier"] .ondes-v2 #deckB .deck-label{background:var(--deck-b-fill)}
+html[data-theme="papier"] .ondes-v2 .deck .number{font-weight:700;color:var(--text)}
+html[data-theme="papier"] .ondes-v2 .deck .meter{height:8px;background:#d9dbd2;border:1px solid #aeb6aa;border-radius:5px}
+html[data-theme="papier"] .ondes-v2 .deck .platter{box-shadow:2px 3px 0 #b5b8ad;border-color:#48504a}
+html[data-theme="papier"] .ondes-v2 .deck .platter-holder{margin:8px 0;max-width:122px}
+html[data-theme="papier"] .ondes-v2 .v2-deck-transition{color:var(--ink);font-size:.92rem;font-weight:700;gap:3px}
+html[data-theme="papier"] .ondes-v2 .v2-deck-transition svg{color:#36584e}
+html[data-theme="papier"] .ondes-v2 .current-title{display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;gap:4px 10px}
+html[data-theme="papier"] .ondes-v2 .current-title h1{font-size:clamp(.9rem,1.5vw,1.08rem);font-weight:700;letter-spacing:0;margin:0}
+html[data-theme="papier"] .ondes-v2 .current-title .muted{margin:0;font-size:.79rem}
+html[data-theme="papier"] .ondes-v2 .player .wave-well{padding:0;gap:5px 0;border:0;background:transparent;box-shadow:none}
+html[data-theme="papier"] .ondes-v2 .v2-wave-heading{font-size:1rem;font-weight:750;color:var(--ink);padding:0 0 3px}
+html[data-theme="papier"] .ondes-v2 .wave-well .wave-row{position:relative;border:2px solid #34413b;padding:0;min-width:0;overflow:hidden}
+html[data-theme="papier"] .ondes-v2 .wave-well .wave-row:not(.second){background:#a8d7e7;border-radius:6px 0 0 6px;border-right-width:1px}
+html[data-theme="papier"] .ondes-v2 .wave-well .wave-row.second{background:#efb8a0;border-radius:0 6px 6px 0;border-left-width:1px;border-left-style:dashed}
+html[data-theme="papier"] .ondes-v2 .wave-row .wave-side{position:absolute;top:3px;left:6px;z-index:1;font-size:.69rem;color:var(--ink);background:#fffaf0a8;padding:1px 5px;border-radius:3px}
+html[data-theme="papier"] .ondes-v2 #wave,html[data-theme="papier"] .ondes-v2 #waveB{height:82px;background:transparent;filter:brightness(.52) saturate(1.05);border-radius:0}
+html[data-theme="papier"] .ondes-v2 #seek{min-height:22px;height:22px;accent-color:#396c63}
+html[data-theme="papier"] .ondes-v2 .wave-well .time{font-size:.75rem}
+html[data-theme="papier"] .ondes-v2 .controls .skip,
+html[data-theme="papier"] .ondes-v2 #play{background:#bde7d7;border:2px solid #34443c;color:#19382e;box-shadow:3px 4px 0 #839b88;border-radius:8px 10px 7px 8px}
+html[data-theme="papier"] .ondes-v2 #tryMix{background:#f5dd86;border:2px solid #675427;color:#513b0d;box-shadow:3px 4px 0 #b5a15e;border-radius:8px 10px 7px 8px}
+html[data-theme="papier"] .ondes-v2 .controls button:disabled{opacity:.68}
+html[data-theme="papier"] .ondes-v2 .controls button:active:not(:disabled){box-shadow:1px 1px 0 #839b88}
+html[data-theme="papier"] .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut{background:#f8f1d9;color:var(--ink);border:2px solid #3d4b44;box-shadow:4px 5px 0 #d9cdb5;border-radius:12px 14px 10px 12px;min-height:99px}
+html[data-theme="papier"] .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut[aria-pressed=true]{background:#d6ebe0;color:#285d46;box-shadow:4px 5px 0 #9abfae;border-color:#3d4b44}
+html[data-theme="papier"] .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut>span{background:#e6e1d3;color:#4a514b;border:1.5px solid #46524a;font-size:.74rem;min-height:28px}
+html[data-theme="papier"] .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut[aria-pressed=true]>span{background:#84c7ad;color:#284f3e}
+html[data-theme="papier"] .ondes-v2 .v2-queue{background:#fbfaf2;border:2px solid #4b5249;box-shadow:3px 4px 0 #d5d0c0;border-radius:10px 13px 9px 11px;padding:8px 13px}
+html[data-theme="papier"] .ondes-v2 .v2-queue-heading{border-color:#8a9385}
+html[data-theme="papier"] .ondes-v2 .v2-queue-heading h2{color:var(--ink)}
+html[data-theme="papier"] .ondes-v2 .v2-queue-link{min-height:44px}
+html[data-theme="papier"] .ondes-v2 #coverDiagnostics{order:10;font-size:.83rem;margin:0!important}
+html[data-theme="papier"] .ondes-v2 .feedback-panel{order:11}
+html[data-theme="papier"] .ondes-v2 #gmFeedback{order:12}
+@media(min-width:851px){
+  html[data-theme="papier"] .ondes-v2 main{width:calc(100% - 56px);max-width:1175px;margin:22px auto 28px;padding:14px 26px 26px;border:2.5px solid var(--ink);border-radius:20px 24px 18px 22px;box-shadow:7px 7px 0 var(--paper-shadow)}
+  html[data-theme="papier"] .ondes-v2 .topbar{min-height:69px;margin:0 0 10px;padding:0 0 8px;gap:14px}
+  html[data-theme="papier"] .ondes-v2 .canva-wordmark{width:136px}
+  html[data-theme="papier"] .ondes-v2 #status.notice{margin:0 0 8px;font-size:.78rem}
+  html[data-theme="papier"] .ondes-v2 .ondes-view.player{grid-template-columns:minmax(0,2fr) minmax(0,2.4fr);gap:10px 18px}
+  html[data-theme="papier"] .ondes-v2 .player .deck-heading{margin:0;font-size:.75rem}
+  html[data-theme="papier"] .ondes-v2 .player .mixcols{grid-template-columns:minmax(0,1fr) 126px minmax(0,1fr);gap:18px}
+  html[data-theme="papier"] .ondes-v2 .mixcols .deck{grid-template-columns:clamp(90px,9vw,122px) minmax(0,1fr);min-height:177px;padding:9px 13px;column-gap:13px}
+  html[data-theme="papier"] .ondes-v2 .player .ondes-shortcuts{grid-column:1;align-self:stretch}
+  html[data-theme="papier"] .ondes-v2 .player .v2-queue{grid-column:2;align-self:stretch}
+  html[data-theme="papier"] .ondes-v2 .player .controls{gap:10px;margin-bottom:2px}
+  html[data-theme="papier"] .ondes-v2 .player #tryMix{margin-left:34px}
+  html[data-theme="papier"] .ondes-v2 .player .ondes-player-links{justify-content:flex-start;max-width:480px}
+  html[data-theme="papier"] .ondes-v2 .player .ondes-player-links button{font-size:.79rem;min-height:44px}
+}
+@media(max-width:850px){
+  html[data-theme="papier"] .ondes-v2 main{border:0;box-shadow:none;margin:0 auto}
+  html[data-theme="papier"] .ondes-v2 .ondes-nav{background:var(--panel);border-top:1.5px solid var(--ink);padding-top:6px;box-shadow:0 -4px 0 #cbd4cd88}
+  html[data-theme="papier"] .ondes-v2 .ondes-nav button{border-color:transparent;border-radius:6px}
+  html[data-theme="papier"] .ondes-v2 .player .mixcols{gap:11px}
+  html[data-theme="papier"] .ondes-v2 .mixcols .deck{padding:7px 6px}
+  html[data-theme="papier"] .ondes-v2 .deck-label{padding:6px 4px;text-align:center;justify-content:center;font-size:.72rem}
+  html[data-theme="papier"] .ondes-v2 .deck .platter-holder{width:min(100%,102px);margin:3px 0}
+  html[data-theme="papier"] .ondes-v2 .wave-well .wave-row:not(.second),
+  html[data-theme="papier"] .ondes-v2 .wave-well .wave-row.second{border:1.5px solid var(--ink);border-radius:6px}
+  html[data-theme="papier"] .ondes-v2 #wave,html[data-theme="papier"] .ondes-v2 #waveB{height:54px}
+  html[data-theme="papier"] .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut{min-height:84px}
+}
+
+.ondes-v2 .v2-controls-heading{display:none}
+html[data-theme="papier"] .ondes-v2 .v2-controls-heading{display:flex;align-items:center;gap:12px;justify-content:center;font-size:.88rem;font-weight:650;color:var(--ink);margin:0}
+html[data-theme="papier"] .ondes-v2 .v2-controls-heading::before,
+html[data-theme="papier"] .ondes-v2 .v2-controls-heading::after{content:"";flex:1;height:1px;background:var(--line)}

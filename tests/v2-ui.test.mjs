@@ -14,6 +14,20 @@ test('V2 charge le thème papier par défaut et conserve le logo et les cinq th�
   assert.ok(html.indexOf('ondes-tune.js?')<html.indexOf('app.js?'));
 });
 
+test('La mise à jour Canva restaure le papier une seule fois chez les anciens utilisateurs',()=>{
+  const html=read('index.html');
+  const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const state={'ondes-theme':'sable-terracotta'};
+  const root={dataset:{}};
+  const context={document:{documentElement:root},localStorage:{getItem:k=>state[k]??null,setItem:(k,v)=>state[k]=v}};
+  vm.runInNewContext(script,context);
+  assert.equal(root.dataset.theme,'papier');
+  assert.equal(state['ondes-theme'],'papier');
+  state['ondes-theme']='menthe';
+  vm.runInNewContext(script,context);
+  assert.equal(root.dataset.theme,'menthe');
+});
+
 test('V2 mémorise les six thèmes et respecte les flèches du groupe radio',()=>{
   const themes=['papier','menthe','cyan-corail','indigo-ambre','acide-magenta','sable-terracotta'];
   const buttons=themes.map(theme=>({dataset:{themeValue:theme},events:{},setAttribute(key,value){this[key]=value},addEventListener(key,fn){this.events[key]=fn},focus(){this.focused=true}}));
@@ -47,7 +61,7 @@ test('La file d’attente V2 reflète uniquement le titre effectivement choisi p
 
 test('Contrastes papier pour les textes et boutons (WCAG AA)',()=>{
   const lumi=hex=>{const c=hex.match(/../g).map(x=>parseInt(x,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2]};
-  for(const [fg,bg] of [['25312e','fffdf6'],['505b55','fffdf6'],['2b708a','fffdf6'],['9f4834','fffdf6'],['19382e','bde7d7'],['513b0d','f5dd86'],['962b25','fffdf6']]){
+  for(const [fg,bg] of [['29312d','fdfbf2'],['4e5950','fdfbf2'],['27647e','c9e6ef'],['9f4834','fbd8c6'],['19382e','bde7d7'],['513b0d','f5dd86'],['962b25','fffdf6']]){
     const a=lumi(fg),b=lumi(bg);assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,[fg,bg].join('/'));
   }
 });

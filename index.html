@@ -2,7 +2,16 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<script>try{document.documentElement.dataset.theme=localStorage.getItem('ondes-theme')||'papier'}catch{document.documentElement.dataset.theme='papier'}</script>
+<script>
+/* La V2 Canva s'applique une fois aux anciens comptes, puis le choix reste libre. */
+try{
+  if(localStorage.getItem('ondes-theme-canva-v2')!=='1'){
+    localStorage.setItem('ondes-theme','papier');
+    localStorage.setItem('ondes-theme-canva-v2','1');
+  }
+  document.documentElement.dataset.theme=localStorage.getItem('ondes-theme')||'papier';
+}catch{document.documentElement.dataset.theme='papier'}
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
 <title>Ondes</title>
@@ -16,7 +25,7 @@
 <link rel="stylesheet" href="style.css?v=2612241140">
 <link rel="stylesheet" href="sketch.css?v=2612261300">
 <link rel="stylesheet" href="theme.css?v=1">
-<link rel="stylesheet" href="v2.css?v=2612261800">
+<link rel="stylesheet" href="v2.css?v=2612261900">
 <script defer src="theme.js?v=2"></script>
 </head>
 <body class="vue-client ondes-v2">
@@ -65,7 +74,7 @@
 <div class="current-title"><h1 id="current">Ondes</h1><span id="trackMeta" class="muted">Bibliothèque vide</span></div>
 <div class="wave-well">
 <div class="mix-zone" aria-hidden="true"><span>Zone de mix</span></div>
-<div class="v2-wave-heading">Formes d’onde A/B</div>
+<div class="v2-wave-heading">Zone de mix · formes d’onde A/B</div>
 <div class="wave-row"><span class="wave-side">A</span><canvas id="wave" aria-label="Forme d'onde du titre sortant"></canvas></div>
 <div class="wave-row second"><span class="wave-side">B</span><canvas id="waveB" aria-label="Forme d'onde du titre entrant"></canvas></div>
 <div id="stemLegend" class="stem-legend" aria-live="polite"></div>
@@ -80,6 +89,7 @@
 <button id="next" class="round skip" type="button" aria-label="Titre suivant">❯❯</button>
 <button id="tryMix" class="preview-btn" type="button">Écouter la transition</button>
 </div>
+<div class="v2-controls-heading" aria-hidden="true">Contrôles</div>
 <div class="ondes-shortcuts" data-enhanced hidden>
 <button class="ondes-mode-shortcut" id="quickAutoMix" type="button" aria-pressed="true"><strong>AutoMix</strong><span>Activé</span></button>
 <button class="ondes-mode-shortcut" id="quickGrandMix" type="button" aria-pressed="false"><strong>GrandMix</strong><span>Désactivé</span></button>
