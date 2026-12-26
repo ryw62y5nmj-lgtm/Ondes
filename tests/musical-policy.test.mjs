@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows,buildBest} from '../engine.js';
+import {grandMixGrid,planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows,buildBest} from '../engine.js';
 import {incomingSourceAt} from '../mix-clock.js';
 import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor,joinedGrandMixWindow} from '../grandmix.js';
-import {enhancementPolicy,localEvidence} from '../musical-policy.js';
+import {setMaxGap,enhancementPolicy,localEvidence} from '../musical-policy.js';
 
 function song(id,bpm=120,camelot='8A'){
   const bar=240/bpm,beats=Array.from({length:321},(_,i)=>i*bar/4),duration=bar*80;
@@ -64,7 +64,8 @@ test('93.3 vers 89.5, confiance très faible : A rejoint B avant le balayage',()
   assert.ok(Math.abs(p.rate.overlap-1)<.002);
   assert.ok(p.automation.some(x=>/\.(lpfHz|hpfHz)$/.test(x.target)));
   a.grid.tempoStatus='unknown';
-  assert.equal(planTransition(a,b,'equilibre',{adaptive:true}).ok,false);
+  const guarded=plans(a,b);
+  assert.ok(guarded.every(p=>p.align&&p.route.kind==='guarded'&&p.overlapBars<=8));
 });
 test('le rendu strict refuse tout plan natif même fourni par un ancien cache',async()=>{
   await assert.rejects(buildBest(null,null,null,null,[{align:false}],{requireAligned:true}),/Aucune des 0 transitions/);
@@ -82,7 +83,9 @@ test('intro courte, couplet préservé et dissonance',()=>{
 test('GrandMix accepte le premier temps entrant et une variation modérée de vitesse',()=>{
   const route={kind:'natural'},evidence={density:.7},rate=[[0,.86],[4,1.14]];
   assert.equal(enhancementPolicy(route,'filter-sweep',true,evidence,rate).grandMix,true);
-  assert.equal(enhancementPolicy(route,'filter-sweep',true,evidence,[[0,.84],[4,1]]).grandMix,false);
+  const allowed=()=>enhancementPolicy(route,'filter-sweep',true,evidence,[[0,.84],[4,1]]).grandMix;
+  assert.equal(allowed(),true);
+  try{setMaxGap(.12);assert.equal(allowed(),false)}finally{setMaxGap(.34)}
   assert.equal(enhancementPolicy(route,'loop',true,evidence,rate).grandMix,false);
   assert.equal(enhancementPolicy(route,'percussion-bridge',true,evidence,rate).grandMix,true);
   assert.equal(enhancementPolicy(route,'filter-sweep',false,evidence,rate).grandMix,false);
@@ -116,3 +119,17 @@ test('crossed sweep uses complementary descending filters without changing tempo
 test('90 to 93.3 BPM with weak but usable grid attempts synchronized recovery',()=>{const a=song('a',90,'9A'),b=song('b',93.3,'12A');b.grid.confidence=.45;b.grid.tempoStatus='uncertain';const all=plans(a,b);assert.ok(all.some(p=>p.align&&p.route.recovery));assert.ok(all.every(p=>p.align&&!p.fallback));});
 
 test('GrandMix preflight prefers feasible aligned alternatives without removing fallback',()=>{const a={align:true},b={align:true},c={align:false},d={align:true,policy:{grandMix:false}};assert.deepEqual(preferGrandMixWindows([a,b,c,d],p=>p!==a),[b,a,c,d]);assert.deepEqual(preferGrandMixWindows([a,b,c,d],()=>false),[a,b,c,d]);});
+
+test('GrandMix 84.3 → 82 : confirmation locale après contrôle AutoMix',()=>{
+  const a=song('a',84.3),b=song('b',82);
+  a.grid.confidence=.28;
+  const p=plans(a,b)[0],at=p.exit.time;
+  assert.equal(grandMixGrid(a,at,p),a);
+  p.verifier={passed:true,align:{measured:true}};
+  const local=grandMixGrid(a,at,p);
+  assert.equal(local.grid.confidence,.5);
+  assert.equal(a.grid.confidence,.28);
+  assert.equal(grandMixGrid(a,at,{...p,align:false}),a);
+  a.grid.beats[p.exit.bar*4+1]+=.3;
+  assert.equal(grandMixGrid(a,at,p),a);
+});
