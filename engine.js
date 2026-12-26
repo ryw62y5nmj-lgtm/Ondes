@@ -860,7 +860,9 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const tf=iB.db[f];if(tf<b.audible.start-0.1)continue;
           if(f>fFirst&&tf>introEnd+0.3)continue; // style DJ : on peut sauter l'intro, jamais le premier couplet ni le refrain
           const tLocalA=240*N/(t1-t0),tLocalB=localGridTempo(b.grid,f,Math.max(0.5,N/tm.k),tm.tB);
-          const local=sync?tempoMatch(a,b,tLocalA,tLocalB,!!route?.recovery):tm;
+          const local0=sync?tempoMatch(a,b,tLocalA,tLocalB,!!route?.recovery):tm;
+          // Grille peu sûre : un écart local mal mesuré ne doit pas disqualifier le point.
+          const local=sync&&local0.mode==='echo'&&tm.mode!=='echo'&&Math.min(a.grid.confidence??0,b.grid.confidence??0)<.75?tm:local0;
           if(sync&&(route||mode!=='echo')&&local.mode==='echo')continue;
           const localMode=sync?local.mode:'echo';
           const progressive=sync&&!!route&&!forced&&localMode!=='echo'&&Math.abs(Math.log(local.rate))<=.13&&!opts.masterTempo;
