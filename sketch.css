@@ -228,7 +228,7 @@ h2 { font-size:clamp(1.16rem,2.6vw,1.5rem); letter-spacing:-.025em; }
 .quick-transition { padding:12px; border:var(--sketch-outline); border-radius:var(--radius); background:var(--panel); margin-top:10px; }
 #mixProgress { height:7px; background:#3a3c41; }
 #mixProgress::-webkit-progress-bar { background:#3a3c41; }
-#mixGraph { height:120px; }
+#mixGraph { height:180px; }
 .graph-top,.mix-timeline { border-color:#4a4b51; }
 .graph-key { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .strategy-tile,.fx-chip,.comparison-link {

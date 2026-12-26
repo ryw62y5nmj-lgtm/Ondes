@@ -10,7 +10,7 @@ import {mathematicalScore,acousticCompatibility} from './mathematical-intelligen
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
 import {incomingSourceAt} from './mix-clock.js?v=2612262500';
-import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612262500';
+import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612270200';
 import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612262500';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
