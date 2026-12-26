@@ -44,3 +44,17 @@ export function audioClockPosition(startPos,startedAt,audioNow,duration){
   return Math.max(0,Math.min(duration,startPos+Math.max(0,audioNow-startedAt)));
 }
 
+
+// A synchronized transition can start directly, with no tempo lead at all.
+export function grandMixSourceTime(plan,clip,t,skipStart,tG0){
+  const rate=plan.aRate?.rA??1,leadStart=plan.clipStart??plan.exit.time;
+  if(t<clip.tStart)return skipStart+(t-tG0);
+  if(t<clip.tClip)return leadStart+leadSourceOffset(plan.preSec??0,rate,t-clip.tStart);
+  return plan.exit.time+(t-clip.tClip)*rate;
+}
+export function grandMixAudioTime(plan,clip,source,skipStart,tG0){
+  const rate=plan.aRate?.rA??1,leadStart=plan.clipStart??plan.exit.time;
+  if(source>=plan.exit.time)return clip.tClip+(source-plan.exit.time)/rate;
+  if(source<leadStart)return tG0+source-skipStart;
+  return clip.tStart+leadElapsedAtSource(plan.preSec??0,rate,source-leadStart);
+}
