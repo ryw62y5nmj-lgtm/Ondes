@@ -11,7 +11,7 @@
       b.setAttribute('aria-checked',String(b===button));
     }
   }
-  apply(buttons.find(b=>b.dataset.themeValue===root.dataset.theme)||buttons[1],false);
+  apply(buttons.find(b=>b.dataset.themeValue===root.dataset.theme)||buttons.find(b=>b.dataset.themeValue==='papier'),false);
   buttons.forEach((button,i)=>{
     button.addEventListener('click',()=>apply(button,true));
     button.addEventListener('keydown',e=>{
