@@ -834,14 +834,15 @@ export function chooseAudibleGrandMixVariant(preferred,eligible,stems){
   const valid=v=>eligible.includes(v)&&GM_VARIANTS[v].every(r=>Number.isFinite(energy[r])&&energy[r]>=Math.max(10**(-55/20),top*.04));
   return [preferred,'groove','drums','percussion','melody','hybrid'].find(valid)||null;
 }
-export function chooseGrandMixVariant({harmonicOk=false,aligned=false,melodyOnly=false,wideTempo=false,overlapOnly=false,preferGroove=false,history=[],bias=()=>0}={}){
+export function chooseGrandMixVariant({harmonicOk=false,aligned=false,melodyOnly=false,wideTempo=false,overlapOnly=false,preferGroove=false,history=[],comboHistory=[],technique='',bias=()=>0}={}){
   const eligible=eligibleGrandMixVariants({harmonicOk,aligned,melodyOnly,wideTempo});
   if(!eligible.length)return null;
   const recent=history.slice(-5);
   const score=v=>{
     const i=recent.lastIndexOf(v),repeat=i<0?0:1+(i+1)/recent.length;
     const roles=GM_VARIANTS[v],learn=roles.reduce((n,r)=>n+(Number(bias(r==='other'?'melody':r))||0),0)/roles.length;
-    return (v===(preferGroove?'groove':'melody')?.2:0)+learn*.25-repeat;
+    const combined=comboHistory.slice(-12).filter(c=>c===technique+'|'+v).length;
+    return (v===(preferGroove?'groove':'melody')?.2:0)+learn*.25-repeat-combined*.65;
   };
   return eligible.sort((a,b)=>score(b)-score(a))[0];
 }
@@ -971,7 +972,7 @@ async function buildGrandMixAttempt(o){
     if(o.incomingMelodyOnly&&!melodicPhaseOk)
       return {ok:false,why:'phase du titre entrant non vérifiable'};
     const variant=Array.isArray(o.recentVariants)?chooseGrandMixVariant({harmonicOk:harmonicOk&&melodicPhaseOk,aligned,melodyOnly:o.incomingMelodyOnly,
-      wideTempo,overlapOnly:W.overlapOnly,preferGroove,history:o.recentVariants,bias:preference}):
+      wideTempo,overlapOnly:W.overlapOnly,preferGroove,history:o.recentVariants,comboHistory:o.recentCombinations||[],technique:o.incomingPlan?.technique,bias:preference}):
       rhythmOnly?'drums':preferGroove&&!o.incomingMelodyOnly&&aligned?'groove':'melody';
     if(!variant)return {ok:false,why:'aucune combinaison de pistes compatible avec le calage mesuré'};
     eligibleVariants=eligibleGrandMixVariants({harmonicOk:harmonicOk&&melodicPhaseOk,aligned,melodyOnly:o.incomingMelodyOnly,wideTempo});

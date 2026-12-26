@@ -69,7 +69,49 @@ export function doubleDropCurves(t,lo,bar){
   ];
 }
 
+// Six véritables gestes DSP, sans filtres supplémentaires : le balayage EQ
+// appartient au moteur de transition. Les paires ordonnées sont diversifiées.
+export const RHYTHMIC_GESTURES=Object.freeze(['gater','cut','roll','scratch','spinback','brake']);
+export const gesturePairKey=seq=>(seq||[]).map(g=>g.type).join('>');
+export function requiredGestureSequence({align,Lo,beatSec,beatTimes,seed='',mode='auto',recentPairs=[],doubleDrop=null}={}){
+  if(!align||!Number.isFinite(Lo)||!(beatSec>.05))return [];
+  const grid=gestureBeatGrid(beatTimes,Lo,beatSec);
+  const recent=recentPairs.slice(-8),frequency=t=>recent.reduce((n,k)=>n+k.split('>').filter(x=>x===t).length,0);
+  const pairs=[];
+  for(const a of RHYTHMIC_GESTURES)for(const b of (doubleDrop?['double-drop']:RHYTHMIC_GESTURES)){
+    if(a===b)continue;
+    const k=a+'>'+b;
+    const prefer=RHYTHMIC_GESTURES.includes(mode)&&a!==mode&&b!==mode?100:0;
+    const score=prefer+recent.filter(x=>x===k).length*12+(recent.at(-1)===k?20:0)+(frequency(a)+frequency(b))*.45+hash(seed+':'+k)/4294967295;
+    pairs.push({a,b,score});
+  }
+  pairs.sort((a,b)=>a.score-b.score);
+  // Deux espaces audibles sur A, espacés et en amont du transfert des graves.
+  // Les temps exacts de la grille sont utilisés même sur un tempo variable.
+  const gesture=(type,at,until)=>{
+    const one=['scratch','spinback','brake'].includes(type),preferred=one?1:2;
+    const candidates=grid.map((t,i)=>({t,i})).filter(({t,i})=>i>=1&&t>=Lo*.05&&t<until-.05).sort((a,b)=>Math.abs(a.t-at)-Math.abs(b.t-at));
+    for(const {t,i} of candidates)for(const count of [...new Set([preferred,1])]){
+      const end=grid[i+count];if(!Number.isFinite(end)||end>until-.02)continue;
+      const duration=end-t,beat=duration/count;
+      if(!(beat>.05)||count===2&&Math.abs(grid[i+1]-t-beat)>.025)continue;
+      return {type,side:'A',start:t,duration,beat,division:type==='scratch'?.5:.25,depth:one?.55:type==='gater'?.70:.80,duty:type==='cut'?.75:.55};
+    }
+    return null;
+  };
+  const last=doubleDrop?Math.min(doubleDrop.start,Lo*.60):Lo*.57;
+  if(last<3*beatSec)return [];
+  for(const {a,b} of pairs){
+    const first=gesture(a,Math.min(Lo*.16,last*.30),last*.48);if(!first)continue;
+    if(doubleDrop)return [first,{type:'double-drop',side:'AB',start:doubleDrop.start,duration:doubleDrop.duration,beat:beatSec}];
+    const second=gesture(b,Lo*.34,last);
+    if(second&&second.start>=first.start+first.duration+Math.min(beatSec,.30)-1e-8)return [first,second];
+  }
+  return [];
+}
+
 export function planDjSequence(options={}){
+ if(options.required)return requiredGestureSequence(options);
  const first=planDjFx(options);if(!first)return [];
  if(options.mode!=='auto'||options.Lo<16||!['equilibre','dj'].includes(options.intensity))return [first];
  const candidates=['gater','roll','cut','scratch','spinback','brake'];
