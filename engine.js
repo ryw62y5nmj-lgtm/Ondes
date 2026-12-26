@@ -1,5 +1,5 @@
 import {mathematicalScore,acousticCompatibility,contextualCompatibility} from './mathematical-intelligence.js?v=34';
-import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612261400';
+import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612261500';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
