@@ -1494,6 +1494,17 @@ function deckInfo(){
   $('outName').textContent=c?c.name:'—';$('inName').textContent=n?n.name:'Fin de file';
   if(!inMixSafe()){$('outTempo').textContent=c?bpmTxt(c):'—';$('inTempo').textContent=n?bpmTxt(n):'—'}
   $('current').textContent=c?c.name:'Ondes';
+  if('mediaSession' in navigator && typeof MediaMetadata!=='undefined'){
+    const matched=c?.analysis?.musicIntelligence?.metadata;
+    const tags=c?.coverTags||{};
+    const artist=tags.artist||tags.albumartist||(matched?.status==='matched'?matched.artist:'')||'';
+    const title=tags.title||(matched?.status==='matched'?matched.title:'')||c?.name||'';
+    const key=JSON.stringify([artist,title]);
+    if(window.ondesMediaKey!==key){try{
+      navigator.mediaSession.metadata=c?new MediaMetadata({title,artist,album:'',artwork:[180,192,512].map(size=>({src:new URL('assets/ondes-papier-'+size+'.png',document.baseURI).href,sizes:size+'x'+size,type:'image/png'}))}):null;
+      window.ondesMediaKey=key;
+    }catch{}}
+  }
   $('trackMeta').textContent=c?.analysis?(isAdminView()?bpmTxt(c)+(keyTxt(c)!=='—'?' · '+keyTxt(c):'')+' · '+frNum(c.analysis.loudness.integratedLUFS)+' LUFS · ':bpmTxt(c)+' · ')+time(c.duration):'Bibliothèque vide';
   const p=S.mix?.res?.plan;
   $('source').textContent=p?'Moteur local · clip vérifié':'Moteur local';
@@ -1675,3 +1686,9 @@ window.__onde={S,P,GMS,get ctx(){return ctx},get masterIn(){return masterIn},sta
 
 
 initCoverDiagnostics();
+
+if('mediaSession' in navigator){
+  for(const [action,id] of [['nexttrack','next'],['previoustrack','prev'],['play','play'],['pause','play']]){
+    try{navigator.mediaSession.setActionHandler(action,()=>{const b=$(id);if(!b||b.disabled)return;const playing=$('play').textContent.includes('Pause');if(action==='play'&&playing||action==='pause'&&!playing)return;b.click();});}catch{}
+  }
+}
