@@ -34,6 +34,16 @@ html[data-theme="papier"] .ondes-tab:focus-visible{outline:2px dashed #24596c;ou
 .ondes-enhanced .ondes-view:not([hidden]){animation:ondesPaperEnter 240ms ease-out both}
 @media(prefers-reduced-motion:reduce){.ondes-enhanced .ondes-view:not([hidden]){animation:none!important}html[data-theme="papier"] .ondes-v2 .ondes-nav::before,html[data-theme="papier"] .ondes-tab-icon svg,html[data-theme="papier"] .ondes-v2 .ondes-nav button{transition:none!important}}
 </style>
+
+<style id="ondes-motion-fix">
+html[data-theme="papier"] .ondes-v2 .ondes-nav:not([hidden]){box-sizing:border-box;overflow:hidden}
+html[data-theme="papier"] .ondes-v2 .ondes-nav:not([hidden])::before{display:none}
+html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true]{background:#dceef2;border:1.5px solid #34454a;border-radius:12px 9px 13px 8px;box-shadow:inset 0 -3px #a5c9d5;animation:ondesTabInk .32s ease-out}
+@keyframes ondesTabInk{from{background:#fbfaf4;box-shadow:inset 0 -3px transparent}to{background:#dceef2;box-shadow:inset 0 -3px #a5c9d5}}
+@keyframes ondesPageSweep{from{opacity:.15;transform:translateX(24px);filter:blur(3px)}to{opacity:1;transform:translateX(0);filter:blur(0)}}
+.ondes-enhanced .ondes-view:not([hidden]){animation:ondesPageSweep 350ms cubic-bezier(.2,.7,.25,1) both!important}
+@media(prefers-reduced-motion:reduce){.ondes-enhanced .ondes-view:not([hidden]),html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true]{animation:none!important}}
+</style>
 </head>
 <body class="vue-client ondes-v2">
 <main inert>
