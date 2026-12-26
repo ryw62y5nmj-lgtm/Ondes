@@ -80,7 +80,9 @@ def static_check():
     assert doc.parents["accountStatus"][1].get("id") == "accountPanel"
     assert "hidden" in doc.attrs["adminPanel"] and "hidden" in doc.attrs["clientPreview"]
     assert "hidden" not in doc.attrs["gate"], "Auth overlay must start fail-closed"
+    assert re.search(r"<main\b[^>]*\binert\b", html), "Main must start inert until account validation completes"
     assert "vue-client" in html
+    assert re.search(r"\[hidden\]\s*\{\s*display\s*:\s*none\s*!important", (ROOT / "sketch.css").read_text()), "Explicit hidden CSS required for grid/flex elements"
     for ident in ("play", "mixEnabled", "files", "accountPanel"):
         assert any("ondes-view" in a.get("class", "").split() for _, a in doc.ancestors[ident]), f"#{ident} missing its navigation panel"
         assert any(tag == "main" for tag, _ in doc.ancestors[ident]), f"#{ident} outside inert main"
@@ -126,6 +128,14 @@ def browser_check():
                     assert page.locator(".ondes-view:not([hidden])").count() == 1, "Multiple selected panels"
                     assert page.locator("html").evaluate("(el) => el.scrollWidth <= el.clientWidth + 2"), f"Overflow at {width}px, tab {i}"
                     assert not page.locator("#adminPanel").is_visible(), "Non-admin panel became visible"
+                nav.nth(2).click()
+                page.evaluate("""() => {
+                  const q=document.querySelector('#queue');
+                  q.innerHTML='<li class="track"><div class="name"><button>Étoile du matin</button></div></li><li class="track"><div class="name"><button>Nuit électrique</button></div></li>';
+                }""")
+                page.locator("#librarySearch").fill("etoile")
+                assert page.locator("#queue li").first.is_visible()
+                assert not page.locator("#queue li").last.is_visible(), "CSS did not hide nonmatching search row"
                 # A role change must remain owned by the core account module.
                 nav.nth(1).click()
                 assert not page.locator("#mixTools").is_visible()
