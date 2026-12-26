@@ -2,6 +2,7 @@
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612262500';
 import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612262500';
 import {gmOps} from './grandmix.js?v=2612262500';
+import {rateIntegral} from './mix-clock.js?v=2612262500';
 import {applyDjEffect} from './effects.js?v=2612231800';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -16,9 +17,7 @@ function stretchOrCopy(L,R,sr,start,n,points){
     return {L:L.slice(start,start+n),R:R.slice(start,start+n),native:true};
   return stretch(L,R,sr,start,n,makeRate(points),strongOnsets(L,R,sr));
 }
-function inPos(points,t){ // ∫ rate dt, pas de 2 ms
-  const r=makeRate(points);let s=0;const h=0.002;for(let x=0;x<t;x+=h)s+=r(x+Math.min(h,t-x)/2)*Math.min(h,t-x);return s;
-}
+const inPos=rateIntegral; // intégrale exacte, horloge commune AutoMix / GrandMix
 
 /* ---------- Enveloppes d'attaques et décalage entre deux signaux ---------- */
 function toMono22(L,R,sr,from,to){
@@ -45,7 +44,7 @@ function xlag(a,b,M,i0,i1){ // retard de b par rapport à a, en trames, avec int
 function measureAlign(aL,aR,bL,bR,sr,fromS,toS,maxShiftMs=40){
   const ma=toMono22(aL,aR,sr,fromS,toS),mb=toMono22(bL,bR,sr,fromS,toS);
   if(ma.length<SR*2)return {ms:0,msFirst:0,msSecond:0,r:0,ok:false};
-  const ea=kickSnareEnv(ma),eb=kickSnareEnv(mb),n=Math.min(ea.length,eb.length),M=Math.max(10,Math.min(20,Math.ceil(maxShiftMs*FRAME_RATE/1000)+2)),ms=l=>l*1000/FRAME_RATE;
+  const ea=kickSnareEnv(ma),eb=kickSnareEnv(mb),n=Math.min(ea.length,eb.length),M=Math.max(1,Math.min(40,Math.floor(maxShiftMs*FRAME_RATE/1000))),ms=l=>l*1000/FRAME_RATE;
   {const E=Math.round(0.25*FRAME_RATE);for(let i=0;i<n;i++)if(i<E||i>=n-E){ea[i]=0;eb[i]=0}} // bords exclus : le début brutal des deux extraits ferait une fausse attaque commune qui tire le calage vers zéro
   const all=xlag(ea,eb,M,0,n),h1=xlag(ea,eb,M,0,n>>1),h2=xlag(ea,eb,M,n>>1,n);
   // Deux moitiés seules peuvent masquer une dérive locale ou une erreur qui
@@ -53,7 +52,18 @@ function measureAlign(aL,aR,bL,bR,sr,fromS,toS,maxShiftMs=40){
   const windows=[];
   if(n>=8*FRAME_RATE)for(let q=0;q<4;q++){
     const from=Math.floor(n*q/4),to=Math.floor(n*(q+1)/4),v=xlag(ea,eb,M,from,to);
-    windows.push({t:(from+to)/2/FRAME_RATE,ms:ms(v.lag),r:v.r});
+    // Une attaque isolée (syncope, caisse claire décalée, swing) ne
+    // prouve pas une dérive de tempo. Le pic doit être reproduit dans
+    // les sous-fenêtres indépendantes. Les mesures brutes restent visibles.
+    const parts=[];
+    for(let j=0;j<3;j++){
+      const lo=Math.floor(from+(to-from)*j/3),hi=Math.floor(from+(to-from)*(j+1)/3);
+      if(hi-lo<Math.round(.8*FRAME_RATE))continue;
+      const p=xlag(ea,eb,M,lo,hi);if(p.r>=.25)parts.push(p);
+    }
+    const lagMs=ms(v.lag),support=parts.filter(p=>Math.abs(ms(p.lag)-lagMs)<=15).length;
+    const corroborated=parts.length<2||support>=2;
+    windows.push({t:(from+to)/2/FRAME_RATE,ms:lagMs,r:corroborated?v.r:Math.min(v.r,.34),rawR:v.r,support,corroborated});
   }
   return {ms:ms(all.lag),msFirst:ms(h1.lag),msSecond:ms(h2.lag),r:all.r,rFirst:h1.r,rSecond:h2.r,ok:all.r>0.12,windows};
 }
