@@ -1,7 +1,7 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612251630';
 import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612231600';
-import {gmOps} from './grandmix.js?v=2612231400';
+import {gmOps} from './grandmix.js?v=2612262315';
 import {applyDjEffect} from './effects.js?v=2612231800';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -38,17 +38,24 @@ function xlag(a,b,M,i0,i1){ // retard de b par rapport à a, en trames, avec int
   for(let i=i0;i<i1;i++){ea+=a[i]*a[i];eb+=b[i]*b[i]}
   if(ea<1e-9||eb<1e-9||i1-i0<20)return {lag:0,r:0};
   const R=[];let bi=0,bv=-Infinity;
-  for(let l=-M;l<=M;l++){let s=0;for(let i=i0;i<i1;i++){const j=i+l;if(j>=0&&j<n)s+=a[i]*b[j]}const v=s/Math.sqrt(ea*eb);R.push(v);if(v>bv){bv=v;bi=l+M}}
+  for(let l=-M;l<=M;l++){let s=0,aa=0,bb=0;for(let i=i0;i<i1;i++){const j=i+l;if(j>=0&&j<n){s+=a[i]*b[j];aa+=a[i]*a[i];bb+=b[j]*b[j]}}const v=s/Math.sqrt(aa*bb+1e-12);R.push(v);if(v>bv){bv=v;bi=l+M}}
   let frac=0;if(bi>0&&bi<R.length-1){const y0=R[bi-1],y1=R[bi],y2=R[bi+1],d=y0-2*y1+y2;if(d<0)frac=clamp(0.5*(y0-y2)/d,-0.5,0.5)}
   return {lag:bi-M+frac,r:bv};
 }
-function measureAlign(aL,aR,bL,bR,sr,fromS,toS){
+function measureAlign(aL,aR,bL,bR,sr,fromS,toS,maxShiftMs=40){
   const ma=toMono22(aL,aR,sr,fromS,toS),mb=toMono22(bL,bR,sr,fromS,toS);
   if(ma.length<SR*2)return {ms:0,msFirst:0,msSecond:0,r:0,ok:false};
-  const ea=kickSnareEnv(ma),eb=kickSnareEnv(mb),n=Math.min(ea.length,eb.length),M=10,ms=l=>l*1000/FRAME_RATE;
+  const ea=kickSnareEnv(ma),eb=kickSnareEnv(mb),n=Math.min(ea.length,eb.length),M=Math.max(10,Math.min(20,Math.ceil(maxShiftMs*FRAME_RATE/1000)+2)),ms=l=>l*1000/FRAME_RATE;
   {const E=Math.round(0.25*FRAME_RATE);for(let i=0;i<n;i++)if(i<E||i>=n-E){ea[i]=0;eb[i]=0}} // bords exclus : le début brutal des deux extraits ferait une fausse attaque commune qui tire le calage vers zéro
   const all=xlag(ea,eb,M,0,n),h1=xlag(ea,eb,M,0,n>>1),h2=xlag(ea,eb,M,n>>1,n);
-  return {ms:ms(all.lag),msFirst:ms(h1.lag),msSecond:ms(h2.lag),r:all.r,rFirst:h1.r,rSecond:h2.r,ok:all.r>0.12};
+  // Deux moitiés seules peuvent masquer une dérive locale ou une erreur qui
+  // s'inverse en cours de fondu. Mesurer aussi quatre zones indépendantes.
+  const windows=[];
+  if(n>=8*FRAME_RATE)for(let q=0;q<4;q++){
+    const from=Math.floor(n*q/4),to=Math.floor(n*(q+1)/4),v=xlag(ea,eb,M,from,to);
+    windows.push({t:(from+to)/2/FRAME_RATE,ms:ms(v.lag),r:v.r});
+  }
+  return {ms:ms(all.lag),msFirst:ms(h1.lag),msSecond:ms(h2.lag),r:all.r,rFirst:h1.r,rSecond:h2.r,ok:all.r>0.12,windows};
 }
 
 /* ---------- Biquad Butterworth 2e ordre (RBJ), cascade ×2 = Linkwitz-Riley 24 dB/oct ---------- */
@@ -87,24 +94,27 @@ self.onmessage=e=>{
       const a=analyseTrack({L:m.L,R:m.R,id:m.name||null,referenceBpm:m.referenceBpm});
       self.postMessage({id:m.id,ok:true,analysis:a,peaks:peaksOf(m.L,m.R)});
     }else if(m.op==='prepare'){
-      const sr=m.sr,n=m.outLen,pad=Math.round(0.08*sr),pts=m.rate;
+      const sr=m.sr,n=m.outLen,pad=Math.round(Math.max(.08,(m.maxShiftMs||40)/1000+.015)*sr),pts=m.rate;
       const st=stretchOrCopy(m.B.L,m.B.R,sr,m.startIn,n+pad,pts);
       // calage : retard de B sur A mesuré sur le signal réellement étiré, dans la zone de superposition
       const wFrom=0,wTo=Math.min(m.A.L.length,Math.round(m.Lo*sr),st.L.length);
       let align={ok:false,beforeMs:0,afterMs:0,firstHalfMs:0,secondHalfMs:0,r:0},adv=0;
       if(m.align&&wTo>sr*2){
-        const b=measureAlign(m.A.L,m.A.R,st.L,st.R,sr,wFrom,wTo);
-        align={ok:b.ok,beforeMs:b.ms,firstHalfMs:b.msFirst,secondHalfMs:b.msSecond,r:b.r,afterMs:b.ms};
+        const b=measureAlign(m.A.L,m.A.R,st.L,st.R,sr,wFrom,wTo,m.maxShiftMs);
+        align={ok:b.ok,beforeMs:b.ms,firstHalfMs:b.msFirst,secondHalfMs:b.msSecond,r:b.r,afterMs:b.ms,windows:b.windows};
         // décalage appliqué : milieu entre les deux moitiés quand les deux sont mesurables (l'erreur maximale sur tout le recouvrement est alors minimale),
         // sinon le retard global ; la corrélation globale est dominée par la moitié la plus percussive et laisserait l'autre moitié décalée
         const sh=(b.rFirst>0.12&&b.rSecond>0.12)?(b.msFirst+b.msSecond)/2:b.ms;
-        if(b.ok&&Math.abs(sh)<=m.maxShiftMs){adv=Math.round(sh*sr/1000)}
+        if(b.ok&&Math.abs(sh)<=m.maxShiftMs&&(Math.abs(sh)<=40||b.rFirst>=.3&&b.rSecond>=.3&&Math.abs(b.msFirst-b.msSecond)<=15)){adv=Math.round(sh*sr/1000)}
       }
       if(Number.isFinite(m.fixedAdvance))adv=Math.round(m.fixedAdvance*sr);
       const L=new Float32Array(n),R=new Float32Array(n);
       for(let i=0;i<n;i++){const k=i+adv;if(k>=0&&k<st.L.length){L[i]=st.L[k];R[i]=st.R[k]}}
-      if(align.ok&&adv!==0){
-        const b2=measureAlign(m.A.L,m.A.R,L,R,sr,wFrom,wTo);align.afterMs=b2.ms;align.afterFirstMs=b2.msFirst;align.afterSecondMs=b2.msSecond;
+      if(m.align&&wTo>sr*2&&adv!==0){
+        const b2=measureAlign(m.A.L,m.A.R,L,R,sr,wFrom,wTo,m.maxShiftMs);
+        // Une avance imposée par GrandMix doit être vérifiée sur le signal
+        // réellement décalé, pas sur la corrélation antérieure.
+        align.ok=b2.ok;align.r=b2.r;align.afterMs=b2.ms;align.afterFirstMs=b2.msFirst;align.afterSecondMs=b2.msSecond;align.windows=b2.windows;
       }
       // raccord avec la lecture native de B (taux 1 en fin de clip) : recherche du meilleur point de reprise + fondu enchaîné
       // position d'entrée atteinte en fin de clip : départ + ∫ taux dt (secondes → échantillons) ; avancer B de adv échantillons de sortie (taux final = 1) ajoute adv
