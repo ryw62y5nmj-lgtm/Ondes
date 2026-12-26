@@ -33,7 +33,8 @@ test('AutoMix privilégie les balayages réels dans chaque intensité, même san
 test('l’apprentissage réordonne les techniques filtrées et le choix manuel reste respecté',()=>{
   const p=first(a,b,'equilibre',{learnBias:{'clean-blend':5,'highpass-release':3}});
   assert.equal(p.technique,'highpass-release');
-  assert.equal(first(a,b,'equilibre',{technique:'clean-blend'}).technique,'clean-blend');
+  assert.equal(first(a,b,'equilibre',{technique:'clean-blend'}).technique,'filter-blend');
+  assert.equal(first(a,b,'equilibre',{technique:'bass-swap'}).technique,'filter-blend');
   const next=first(a,b,'equilibre',{recentTechniques:[p.technique,p.technique],learnBias:{'highpass-release':3}});
   assert.notEqual(next.technique,p.technique);assert.ok(swept(next));
 });

@@ -2,7 +2,7 @@
    Aucun signal audio ni identifiant de titre n'est conservé dans le modèle. */
 export const RANKER_VERSION = 1;
 const TECHS = new Set(['bass-down','blend-eq','filter-sweep','echo-out','cut','brake','loop',
-  'clean-blend','bass-swap','long-blend','percussion-bridge','filter-blend','highpass-release',
+  'long-blend','percussion-bridge','filter-blend','highpass-release',
   'crossfade','reverb-out','vocal-over','stem-drop','foreshadow','gm-melody','gm-drums','gm-bass']);
 const MODES = new Set(['direct','ramp','echo']);
 const HARMS = new Set(['proche','moyen','eloigne','inconnu']);
