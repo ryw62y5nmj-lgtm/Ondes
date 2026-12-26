@@ -3,7 +3,7 @@ import {deckProcess} from '../dsp.js';
 import {loudness} from '../analysis.js';
 import {sampleCurve,autoOf} from '../engine.js';
 import assert from 'node:assert/strict';
-import {energyRecoveryVariant,grandMixGrid,planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows,buildBest} from '../engine.js';
+import {adaptRecoveryEnergy,synchronizedReserveScore,compensationDb,energyRecoveryVariant,grandMixGrid,planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows,buildBest} from '../engine.js';
 import {incomingSourceAt} from '../mix-clock.js';
 import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor,joinedGrandMixWindow} from '../grandmix.js';
 import {setMaxGap,enhancementPolicy,localEvidence} from '../musical-policy.js';
@@ -165,4 +165,37 @@ test('repli energetique : le DSP conserve le niveau et la reprise native sur un 
   const ref=smooth(la.map((v,i)=>{const w=Math.min(1,i*.1/Lo);return 10*Math.log10((1-w)*10**(v/10)+w*10**(lb[i]/10))}));
   assert.ok(Math.max(...lm.map((v,i)=>Math.abs(v-ref[i])).slice(15,-15))<2);
   assert.equal(m.at(-1),B.at(-1));
+});
+
+test('une baisse de 10 dB sur le sortant fait avancer le transfert, sans changer l horloge',()=>{
+  const sr=22050,T=24,Lo=20,p=energyRecoveryVariant({align:true,route:{kind:'guarded'},Lo,T,beatSec:.5,effects:[],rate:{points:[[0,1],[T,1]]}});
+  const signal=(f,dip)=>Float32Array.from({length:sr*T},(_,i)=>{const t=i/sr,q=t%.5;return (.33*Math.sin(q*2*Math.PI*100)*Math.exp(-18*q)+.07*Math.sin(2*Math.PI*f*t))*(dip&&t>=3&&t<9?.32:1)});
+  const a=signal(330,true),b=signal(440,false),r=adaptRecoveryEnergy(p,a,a,0,b,b,sr);
+  assert.deepEqual(r.rate,p.rate);
+  const c=autoOf(r,'B.gMid'),old=autoOf(p,'B.gMid');
+  assert.ok(c[25].v>old[25].v);
+  assert.equal(c[0].v,0);assert.equal(c.at(-1).v,1);
+  assert.ok(c.every((x,i)=>!i||x.v>=c[i-1].v));
+  assert.ok(r.effects.find(e=>e.type==='bass').start<p.effects.find(e=>e.type==='bass').start);
+  const measure=plan=>{
+    const render=(side,x)=>{
+      const cv={};for(const k of ['gain','gLow','gMid','gHigh'])cv[k]=sampleCurve(autoOf(plan,side+'.'+k),T);
+      return deckProcess(x,x,sr,cv,200,1,true,plan.bandsHz,false).L;
+    };
+    const x=render('A',a),y=render('B',b);let sum=0;
+    for(let i=4*sr;i<8*sr;i++)sum+=(x[i]+y[i])**2;
+    return 10*Math.log10(sum/(4*sr));
+  };
+  assert.ok(measure(r)-measure(p)>4);
+  assert.equal(compensationDb(0,-10,1,false,true),6);
+  assert.equal(compensationDb(0,-10,0,false,true),0);
+});
+test('les reserves de niveau ne suppriment pas un raccord mesure, les defauts rythmiques restent bloquants',()=>{
+  const v={passed:false,align:{measured:true,afterMs:2,firstHalfMs:2,secondHalfMs:3},tempo:{errPct:.1},truePeakDb:-1,stems:{bassOverlapSec:.2},loudness:{maxDevAfterLU:5.4},energyHole:{db:9.9,sec:3},violations:['Variation de volume de 5.4 LU',"Creux d'énergie de 9.9 dB"]};
+  const p={align:true,verifier:v};
+  assert.ok(Number.isFinite(synchronizedReserveScore(p)));
+  for(const change of [{violations:['Calage non mesurable']},{align:{...v.align,measured:false}},{align:{...v.align,afterMs:15}},{tempo:{errPct:1}},{truePeakDb:.1},{stems:{bassOverlapSec:2}}]){
+    assert.equal(synchronizedReserveScore({...p,verifier:{...v,...change}}),Infinity);
+  }
+  assert.equal(synchronizedReserveScore({...p,align:false}),Infinity);
 });

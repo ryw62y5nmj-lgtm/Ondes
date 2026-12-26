@@ -596,9 +596,9 @@ export function adaptiveSpectralCrossfade(automation,Lo,swap,profile=0){
   }
   return true;
 }
-export function compensationDb(previous,error,taper,protectedZone=false){
+export function compensationDb(previous,error,taper,protectedZone=false,recovery=false){
   if(![previous,error,taper].every(Number.isFinite))return 0;
-  const w=clamp(taper),boost=protectedZone?0:Math.min(3,1.5+Math.max(0,-error-2)*.5);
+  const w=clamp(taper),boost=protectedZone?0:recovery?6:Math.min(3,1.5+Math.max(0,-error-2)*.5);
   return clamp(previous-error*w,-CONFIG.loudnessComp.maxDb*w,boost*w);
 }
 export function measuredBandRisk(a,b,band){
@@ -1381,6 +1381,12 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   }
   const Bclip=ctx.createBuffer(2,outLen,sr);Bclip.getChannelData(0).set(prep.L,bd);Bclip.getChannelData(1).set(prep.R,bd);
   const resume=(i0+prep.resume)/sr; // position exacte (en échantillons entiers) du titre B natif où reprend la lecture
+  // Mesurer les deux signaux déjà étirés : le repli adapte son échange à leur énergie réelle.
+  if(plan.energyRecovery&&!opts.lockClock){
+    const l=Aprep?Aprep.L:A.buffer.getChannelData(0),rr=Aprep?Aprep.R:A.buffer.getChannelData(Math.min(1,A.buffer.numberOfChannels-1));
+    const off=Aprep?Aprep.off:a0;
+    plan=adaptRecoveryEnergy(plan,l,rr,off,Bclip.getChannelData(0),Bclip.getChannelData(1),sr);
+  }
   check();const tSep=performance.now(),decks=await makeDecks(ctx,engine,A,plan,Bclip,Aprep,opts.stems||null),sepMs=Math.round(performance.now()-tSep);
   if(decks.vox&&decks.vox!==plan.vox)plan={...plan,vox:decks.vox}; // moments de voix recalés sur les phrases
   const rend=async master=>{check();const b=await renderGraph({sr,plan,decks,master});check();return b};
@@ -1430,23 +1436,26 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   const loudTop=Math.max(Lstart,Lend)-12;
   const devOf=s=>s.map((v,i)=>{const d=v-ref(i);return inZ(i)?Math.max(0,v-Math.max(ref(i),loudTop)):d}),range=a=>a.slice(W,nn-W-1);
   let dev=devOf(sm),maxDev=Math.max(...range(dev).map(Math.abs)),maxDevAfter=maxDev,devCurve=null;
-  if(maxDev>CONFIG.loudnessComp.thresholdLU){
+  const recoveryFloor=plan.energyRecovery?Math.min(Lstart,Lend)-3:-Infinity;
+  const correctionOf=levels=>devOf(levels).map((d,i)=>i*hop<plan.Lo?Math.min(d,levels[i]-recoveryFloor):d);
+  if(maxDev>CONFIG.loudnessComp.thresholdLU||plan.energyRecovery&&range(sm).some(x=>x<recoveryFloor)){
     const nC=Math.ceil(T*50)+1,curve=new Float32Array(nC).fill(1);
     // Correction progressive et cumulative, bornée, en gardant uniquement les rendus améliorés.
-    for(let pass=0;pass<2;pass++){
-      const candidate=new Float32Array(nC);
+    for(let pass=0,levels=sm;pass<(plan.energyRecovery?3:2);pass++){
+      const correction=correctionOf(levels),candidate=new Float32Array(nC);
       for(let i=0;i<nC;i++){
         const t=i/50,j=clamp(t/hop,0,nn-1),k=Math.floor(j),q=j-k;
-        const d=dev[k]*(1-q)+dev[Math.min(k+1,nn-1)]*q;
+        const d=correction[k]*(1-q)+correction[Math.min(k+1,nn-1)]*q;
         const taper=clamp(Math.min(t/1,(T-t)/1.5));
-        const total=compensationDb(20*Math.log10(curve[i]),d,taper,inZ(k)||inZ(Math.min(k+1,nn-1)));
+        const total=compensationDb(20*Math.log10(curve[i]),d,taper,inZ(k)||inZ(Math.min(k+1,nn-1)),!!plan.energyRecovery);
         candidate[i]=10**(total/20);
       }
       const trial=await rend({curve:candidate,dur:T});
-      const l1=await ml(trial),dev1=devOf(smoothDb(l1.momentary,W)),err=Math.max(...range(dev1).map(Math.abs));
-      if(!Number.isFinite(err)||err>=maxDevAfter)break;
-      mixBuf=trial;curve.set(candidate);dev=dev1;maxDevAfter=err;devCurve=dev1.filter((_,i)=>i%10===0).map(v=>+v.toFixed(1));
-      if(err<=CONFIG.loudnessComp.thresholdLU)break;
+      const l1=await ml(trial),levels1=smoothDb(l1.momentary,W),dev1=devOf(levels1),err=Math.max(...range(dev1).map(Math.abs));
+      const deficit=x=>plan.energyRecovery?Math.max(0,...range(x).map(v=>recoveryFloor-v)):0;
+      if(!Number.isFinite(err)||err+deficit(levels1)>=maxDevAfter+deficit(levels))break;
+      mixBuf=trial;curve.set(candidate);dev=dev1;levels=levels1;maxDevAfter=err;devCurve=dev1.filter((_,i)=>i%10===0).map(v=>+v.toFixed(1));
+      if(err<=CONFIG.loudnessComp.thresholdLU&&deficit(levels)<=1)break;
     }
   }
   // limiteur : plafond −1 dBFS, puis mesure du pic réel
@@ -1457,7 +1466,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   // Mesuré sur un enregistrement de l'iPhone : un trou de 8 à 13 dB pendant 5 s faisait retomber toute l'énergie au milieu d'une transition ;
   // la relance (−4 à −5 dB pendant la partie batterie + voix) reste sous ce seuil.
   let holeDb=0,holeSec=0,holeAt=0;
-  if(natArr){const lf=await ml(mixBuf),sf=smoothDb(lf.momentary,W),n2=sf.length,base=Math.min(sf[Math.min(n2-1,W)],sf[Math.max(0,n2-W-2)]),lim=Math.min(n2-W-1,Math.ceil((plan.Lo+1.5)/hop));
+  if(natArr){const lf=await ml(mixBuf),sf=smoothDb(lf.momentary,W);maxDevAfter=Math.max(...range(devOf(sf)).map(Math.abs));const n2=sf.length,base=Math.min(sf[Math.min(n2-1,W)],sf[Math.max(0,n2-W-2)]),lim=Math.min(n2-W-1,Math.ceil((plan.Lo+1.5)/hop));
     const vw=[...(plan.cuts||[]).map(x=>[x.t0,x.t1]),...(plan.vox&&plan.vox.script==='drop'?[[plan.vox.tCut,plan.vox.Lo]]:[])].map(([a,b])=>[a-W*hop-0.1,b+W*hop+0.1]);
     let run=0;
     for(let i=W;i<lim;i++){const t=i*hop;if(vw.some(([a,b])=>t>=a&&t<=b)){run=0;continue}const d=base-sf[i];if(d>CONFIG.verify.maxHoleDb){run++;holeDb=Math.max(holeDb,d);if(run*hop>holeSec){holeSec=run*hop;holeAt=t-holeSec}}else run=0}}
@@ -1522,7 +1531,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
 /* Essaie les plans dans l'ordre et joue le premier qui passe la vérification.
    - un échec de calage ou de tempo tient au point de mix (même étirement pour toutes les techniques) : les autres plans au même point sont sautés ;
    - au-delà du budget de calcul, seuls les plans sans étirement (écho, cut…) sont encore essayés ;
-   - si rien ne passe, aucune transition n'est jouée (l'appelant enchaîne sans mélange). */
+   - si aucun rendu ne passe, conserver le meilleur raccord mesuré avec seules réserves de niveau ; sinon aucune transition n'est jouée (l'appelant enchaîne sans mélange). */
 function stemNote(P){
   const v=P.vox,f=x=>(x/1000).toFixed(1).replace('.',','),head='Séparation IA (expérimental) : voix, batterie, basse et autres instruments séparés en '+f(P.stemsMs)+' s ; ';
   if(v&&v.script==='vocal')return head+'voix de l\'entrant en avance : le sortant passe en instrumental (sa voix s\'éteint en fin de phrase), puis '+(v.bLead==='vocals'?'la voix de l\'entrant arrive seule sur l\'attaque réelle de sa phrase, ':'faute de voix à cet endroit, '+(v.bLead==='drums'?'sa batterie':'ses mélodies')+' s\'annoncent seules, ')+(v.clash?'par-dessus la seule batterie du sortant (mélodies et basse coupées, tonalités éloignées)':'par-dessus l\'instrumental du sortant')+' ; tout l\'entrant tombe sur le temps fort. Voix résiduelle atténuée par un égaliseur dynamique.';
@@ -1571,6 +1580,45 @@ export function energyRecoveryVariant(p){
     lead:null,djFx:null,djSequence:[],cuts:[],dynZone:null,refSwitch:null,allowBassOverlap:false,
     explanation:['Raccord BPM conservé : échange des graves sur un temps et fondu des autres fréquences à puissance constante, sans filtres cumulés.']};
 }
+// L'énergie est mesurée sur les extraits effectivement calés, avant les filtres.
+export function adaptRecoveryEnergy(p,aL,aR,offset,bL,bR,sr){
+  const L=p.Lo,beat=p.beatSec,n=100;
+  const power=(l,r,start,t,gain)=>{
+    const from=Math.max(0,start+Math.floor((t-.75)*sr)),to=Math.min(l.length,r.length,start+Math.ceil((t+.75)*sr));
+    let sum=0,count=0;
+    for(let i=from;i<to;i+=16){sum+=l[i]*l[i]+r[i]*r[i];count++}
+    return Math.max(1e-12,count?sum/count*.5*gain*gain:0);
+  };
+  const weights=Array.from({length:n+1},(_,i)=>{
+    const q=i/n,t=L*q,a=power(aL,aR,offset,t,p.gains?.A??1),b=power(bL,bR,0,t,p.gains?.B??1);
+    return clamp(q+clamp(10*Math.log10(b/a)/18,-.32,.32)*4*q*(1-q));
+  });
+  // Un seul mouvement de fader : pas de pompage sur les silences entre deux temps.
+  for(let i=1;i<=n;i++)weights[i]=Math.max(weights[i-1],weights[i]);
+  weights[0]=0;weights[n]=1;
+  const j=weights.findIndex(x=>x>=.5),swap=clamp(Math.round(L*j/n/beat)*beat,beat,L-beat),half=Math.min(.10,beat/4);
+  const automation=p.automation.map(o=>{
+    if(!/^[AB]\.g(Low|Mid|High)$/.test(o.target))return o;
+    const a=o.target.startsWith('A');
+    if(o.target.endsWith('gLow'))return {...o,points:[Pt(0,a?1:0),Pt(swap-half,a?1:0),Pt(swap+half,a?0:1),Pt(L,a?0:1)]};
+    return {...o,points:weights.map((q,i)=>Pt(L*i/n,Math.sqrt(a?1-q:q)))};
+  });
+  return {...p,automation,effects:p.effects.map(e=>e.type==='bass'?{...e,start:swap-half,end:swap+half}:e),
+    explanation:[...p.explanation,'Le transfert des fréquences suit le niveau mesuré sur les deux titres calés.']};
+}
+// Un défaut de qualité de niveau n'annule pas un calage réellement vérifié.
+// Ne jamais retenir un problème de tempo, de basses simultanées, de crête ou de signal invalide.
+export function synchronizedReserveScore(p){
+  const v=p?.verifier;
+  if(!p?.align||v?.passed||!v?.align?.measured||!v.violations?.length||
+    !v.violations.every(x=>/^(Creux d'énergie|Variation de volume)/.test(x))||
+    ![v.align.afterMs,v.align.firstHalfMs,v.align.secondHalfMs].every(x=>Number.isFinite(x)&&Math.abs(x)<=CONFIG.verify.maxAlignMs)||
+    !Number.isFinite(v.tempo?.errPct)||v.tempo.errPct>CONFIG.verify.maxTempoErrPct||
+    !Number.isFinite(v.truePeakDb)||v.truePeakDb>0||
+    !Number.isFinite(v.stems?.bassOverlapSec)||v.stems.bassOverlapSec>CONFIG.verify.maxBassOverlapSec||
+    !Number.isFinite(v.loudness?.maxDevAfterLU)||!Number.isFinite(v.energyHole?.sec)||!Number.isFinite(v.energyHole?.db))return Infinity;
+  return v.loudness.maxDevAfterLU+v.energyHole.sec*2+Math.max(0,v.energyHole.db-CONFIG.verify.maxHoleDb);
+}
 export function prioritizeMixAttempts(plans){
   const normal=plans.filter(p=>!p.fallback),fallback=plans.filter(p=>p.fallback);
   const aligned=normal.filter(p=>p.align),other=normal.filter(p=>!p.align);
@@ -1583,7 +1631,7 @@ export function prioritizeMixAttempts(plans){
 export function grandMixGrid(track,at,plan,preview=false){
   const g=track?.grid,b=g?.beats;
   if(!g||(g.confidence??1)>=.5||!plan?.align||!Number.isFinite(at)||!b?.length)return track;
-  if(!preview&&!(plan.verifier?.passed&&plan.verifier.align?.measured))return track;
+  if(!preview&&!((plan.verifier?.passed||plan.verifier?.acceptedWithWarnings)&&plan.verifier.align?.measured))return track;
   // Confiance locale réservée à l'annonce. Ne jamais modifier l'analyse enregistrée.
   const beat=60/g.beatBPM;
   if(!Number.isFinite(beat)||beat<=0)return track;
@@ -1616,7 +1664,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const ordered=prioritizeMixAttempts(opts.requireAligned?plans.filter(p=>p.align):plans);
   const variants=ordered.map(crossedSweepVariant).filter(Boolean).slice(0,3);
   const order=preferGrandMixWindows([...variants,...ordered],opts.grandMixFeasible);
-  const recovered=new Set();
+  const recovered=new Set();let reserve=null,reserveScore=Infinity;
   for(let i=0;i<order.length;i++){
     const p=order[i];
     check();if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
@@ -1645,11 +1693,27 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
         }catch(e){check();r.plan.explanation=[...(r.plan.explanation||[]),'Séparation IA indisponible : '+String(e&&e.message||e).slice(0,160)]}
       }
       return r}
+    const score=synchronizedReserveScore(r.plan);
+    if(score<reserveScore){
+      let safe=true;
+      for(let c=0;c<r.buffer.numberOfChannels&&safe;c++){
+        const samples=r.buffer.getChannelData(c);
+        for(let j=0;j<samples.length;j++)if(!Number.isFinite(samples[j])||Math.abs(samples[j])>1){safe=false;break}
+      }
+      if(safe){reserve=r;reserveScore=score;}
+    }
     if(v.violations.some(x=>/^Calage|^Tempo|^Réanalyse/.test(x)))badPoints.add(pointOf(p));
     else if(recovered.size<2&&!recovered.has(pointOf(p))&&v.violations.some(x=>/^(Creux d'énergie|Variation de volume|Deux basses)/.test(x))){
       const retry=energyRecoveryVariant(p);
       if(retry){recovered.add(pointOf(p));order.splice(i+1,0,retry);}
     }
+  }
+  if(reserve){
+    const p=reserve.plan;
+    p.verifier.acceptedWithWarnings=true;
+    p.attempts=log.filter(x=>!x.skipped).length;p.buildTotalMs=Math.round(performance.now()-t0);p.attemptLog=log;
+    p.explanation=[...(p.explanation||[]),'Raccord BPM vérifié et conservé : meilleur mélange disponible après correction. Réserve de niveau : '+p.verifier.violations.join(' ; ')+'.'];
+    return reserve;
   }
   const e=new Error('Aucune des '+log.filter(x=>!x.skipped).length+' transitions essayées n\'a passé la vérification audio.');e.attemptLog=log;throw e;
 }
