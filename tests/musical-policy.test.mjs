@@ -1,6 +1,9 @@
 import {test} from 'node:test';
+import {deckProcess} from '../dsp.js';
+import {loudness} from '../analysis.js';
+import {sampleCurve,autoOf} from '../engine.js';
 import assert from 'node:assert/strict';
-import {grandMixGrid,planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows,buildBest} from '../engine.js';
+import {energyRecoveryVariant,grandMixGrid,planTransition,autoIntensity,adaptiveDeckRates,prioritizeMixAttempts,crossedSweepVariant,preferGrandMixWindows,buildBest} from '../engine.js';
 import {incomingSourceAt} from '../mix-clock.js';
 import {grandMixHandoffEnd,gmWindow,incomingMelodyAnchor,joinedGrandMixWindow} from '../grandmix.js';
 import {setMaxGap,enhancementPolicy,localEvidence} from '../musical-policy.js';
@@ -45,10 +48,10 @@ test('octaves de tempo, écart extrême et mouvement variable',()=>{
   const p=plans(song('a'),b)[0];assert.equal(p.route.kind,'guarded');
   assert.ok(p.overlapBars<=p.route.maxBars&&p.policy.grandMix);
 });
-test('aucune grille utilisable ou écart non réalisable : aucun fondu natif',()=>{
+test('écarts de tempo adaptables, grille absente : aucun fondu natif',()=>{
   const a=song('a',180),b=song('b');b.grid.confidence=.3;
   const r=planTransition(a,b,'dj',{adaptive:true});
-  assert.equal(r.ok,false);assert.equal(r.code,'AUCUN_RACCORD');
+  assert.equal(r.ok,true);assert.ok(r.plans.every(p=>p.align&&!p.fallback));
   b.grid.downbeats=[];
   const missing=planTransition(a,b,'dj',{adaptive:true});
   assert.equal(missing.ok,false);assert.equal(missing.code,'GRILLE_INDISPONIBLE');
@@ -132,4 +135,34 @@ test('GrandMix 84.3 → 82 : confirmation locale après contrôle AutoMix',()=>{
   assert.equal(grandMixGrid(a,at,{...p,align:false}),a);
   a.grid.beats[p.exit.bar*4+1]+=.3;
   assert.equal(grandMixGrid(a,at,p),a);
+});
+
+test('106.1 vers 90 BPM et grille peu sure : raccord et repli energetique gardent les mesures',()=>{
+  const a=song('a',106.1),b=song('b',90);
+  b.grid.confidence=.18;b.grid.tempoStatus='uncertain';
+  const p=plans(a,b)[0],r=energyRecoveryVariant(p);
+  assert.ok(p.align&&r?.energyRecovery);
+  assert.deepEqual(r.rate,p.rate);assert.deepEqual(r.aRate,p.aRate);
+  assert.deepEqual(r.exit,p.exit);assert.deepEqual(r.entry,p.entry);
+  assert.equal(r.overlapBars,p.overlapBars);
+  assert.ok(Math.abs(p.tempo.tA*p.aRate.rA-p.tempo.tB*p.tempo.k*p.rate.overlap)<.02);
+  assert.ok(!r.automation.some(x=>/Hz|echoSend/.test(x.target)));
+  assert.ok(r.automation.every(x=>x.points.every(q=>q.v>=0&&q.v<=1)));
+  assert.equal(r.djSequence.length,0);
+  assert.equal(energyRecoveryVariant(r),null);
+});
+
+test('repli energetique : le DSP conserve le niveau et la reprise native sur un signal synthetique',()=>{
+  const sr=22050,T=24,Lo=20,p=energyRecoveryVariant({align:true,route:{kind:'guarded'},Lo,T,beatSec:.6,effects:[]});
+  const signal=f=>Float32Array.from({length:sr*T},(_,i)=>{const t=i/sr,q=t%.6;return .33*Math.sin(q*2*Math.PI*100)*Math.exp(-18*q)+.07*Math.sin(2*Math.PI*f*t)});
+  const A=signal(330),B=signal(440),render=(side,x)=>{
+    const cv={};for(const k of ['gain','gLow','gMid','gHigh'])cv[k]=sampleCurve(autoOf(p,side+'.'+k),T);
+    return deckProcess(x,x,sr,cv,200,1,true,p.bandsHz,false).L;
+  };
+  const a=render('A',A),b=render('B',B),m=a.map((v,i)=>v+b[i]);
+  const smooth=x=>x.map((_,i)=>{let sum=0,n=0;for(let j=Math.max(0,i-15);j<=Math.min(x.length-1,i+15);j++){sum+=10**(x[j]/10);n++}return 10*Math.log10(sum/n)});
+  const la=loudness(A,A,sr).momentary,lb=loudness(B,B,sr).momentary,lm=smooth(loudness(m,m,sr).momentary);
+  const ref=smooth(la.map((v,i)=>{const w=Math.min(1,i*.1/Lo);return 10*Math.log10((1-w)*10**(v/10)+w*10**(lb[i]/10))}));
+  assert.ok(Math.max(...lm.map((v,i)=>Math.abs(v-ref[i])).slice(15,-15))<2);
+  assert.equal(m.at(-1),B.at(-1));
 });

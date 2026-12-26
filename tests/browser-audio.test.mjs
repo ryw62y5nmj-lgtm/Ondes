@@ -10,7 +10,7 @@ import {once} from 'node:events';
 // Worker réel et OfflineAudioContext. Aucun fichier musical ni accès au cloud.
 const render=
 async()=>{
- const {planTransition,createEngine,buildBest}=await import('./engine.js');
+ const {planTransition,createEngine,buildBest,energyRecoveryVariant}=await import('./engine.js');
  const sr=22050,ctx=new OfflineAudioContext(2,sr,sr),worker=createEngine();
  const song=(id,bpm=120)=>{
   const bar=240/bpm,beats=Array.from({length:129},(_,i)=>i*bar/4),duration=bar*32;
@@ -28,14 +28,14 @@ async()=>{
     sections:[{label:'intro?',startBar:0,end:bar*8},{label:'body',startBar:8,end:duration}]}};
  };
  let results=[];
- for(const [x,y,weak] of [[120,120,false],[86,75.6,false],[120,120,'missing'],[120,89,false],[93.3,89.5,'low']]){
+ for(const [x,y,weak] of [[120,120,false],[86,75.6,false],[120,120,'missing'],[120,89,false],[93.3,89.5,'low'],[106.1,90,'recovery']]){
   const a=song('a',x),b=song('b',y);if(weak==='missing')b.analysis.grid.downbeats=[];
-  if(weak==='low'){a.analysis.grid.confidence=.18;a.analysis.grid.tempoStatus='uncertain';}
+  if(weak==='low'){a.analysis.grid.confidence=.18;a.analysis.grid.tempoStatus='uncertain';}if(weak==='recovery'){b.analysis.grid.confidence=.18;b.analysis.grid.tempoStatus='uncertain';}
   const opts={adaptive:true,grandMix:true,entryMode:'dj'};
   const proposal=planTransition(a.analysis,b.analysis,'equilibre',opts);
   if(weak==='missing'){results.push([x,y,'no-grid',proposal.ok,proposal.code,proposal.plans?.length??0]);continue;}
   if(!proposal.ok){results.push([x,y,'unexpected-plan-refusal',false,proposal.code,proposal.reason]);continue;}
-  const plans=proposal.plans;
+  const plans=weak==='recovery'?proposal.plans.map(energyRecoveryVariant).filter(Boolean):proposal.plans;
   try{
    const r=await buildBest(ctx,worker,a,b,plans,{requireAligned:true,requireMeasuredAlign:true,separate:()=>{throw Error('appel imprévu')}});
    const last=r.buffer.getChannelData(0).at(-1),ref=b.buffer.getChannelData(0)[Math.round(r.resume*sr)-1];
@@ -45,7 +45,7 @@ async()=>{
  worker.terminate();return results;
 }
 const chrome=process.env.ONDES_CHROME||(process.env.GITHUB_ACTIONS==='true'&&process.platform==='linux'?'google-chrome':null);
-test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre raccords et refus sans grille',
+test('Chrome • rendu audio, reprise native et amplitudes finies sur cinq raccords et refus sans grille',
  {skip:chrome?false:'Définir ONDES_CHROME pour tester Web Audio',timeout:110000},async()=>{
   const profile=await mkdtemp(join(tmpdir(),'ondes-'));
   let resolve,reject;
@@ -75,7 +75,7 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre rac
   try{
     const rows=await done;
     console.log('Rendus synthétiques',rows);
-    assert.ok(Array.isArray(rows),JSON.stringify(rows));assert.equal(rows.length,5);
+    assert.ok(Array.isArray(rows),JSON.stringify(rows));assert.equal(rows.length,6);
     assert.deepEqual(rows[2],[120,120,'no-grid',false,'GRILLE_INDISPONIBLE',0]);
     for(const row of rows.filter((_,i)=>i!==2)){
       assert.equal(row[3],true,JSON.stringify(row));assert.ok(row[6]<=0);
