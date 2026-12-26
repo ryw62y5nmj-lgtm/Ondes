@@ -1,22 +1,12 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="fr" data-theme="papier">
 <head>
 <meta charset="utf-8">
-<script>
-/* La V2 Canva s'applique une fois aux anciens comptes, puis le choix reste libre. */
-try{
-  if(localStorage.getItem('ondes-theme-canva-v2')!=='1'){
-    localStorage.setItem('ondes-theme','papier');
-    localStorage.setItem('ondes-theme-canva-v2','1');
-  }
-  document.documentElement.dataset.theme=localStorage.getItem('ondes-theme')||'papier';
-}catch{document.documentElement.dataset.theme='papier'}
-</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
 <title>Ondes</title>
 <meta name="ondes-build" content="2612261400">
-<meta name="theme-color" content="#f5f2e8">
+<meta name="theme-color" content="#f8f6ec">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="assets/icone-180.png">
 <link rel="icon" type="image/png" href="assets/icone-192.png">
@@ -24,9 +14,8 @@ try{
 <meta name="apple-mobile-web-app-title" content="Ondes">
 <link rel="stylesheet" href="style.css?v=2612241140">
 <link rel="stylesheet" href="sketch.css?v=2612261300">
-<link rel="stylesheet" href="theme.css?v=1">
+<link rel="stylesheet" href="theme.css?v=2">
 <link rel="stylesheet" href="v2.css?v=2612261900">
-<script defer src="theme.js?v=2"></script>
 </head>
 <body class="vue-client ondes-v2">
 <main inert>
@@ -193,15 +182,6 @@ try{
 
 <section class="ondes-settings ondes-view" id="view-settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0">
 <h2>Réglages</h2>
-<section class="theme-picker" aria-label="Apparence"><h3>Apparence</h3><div class="theme-swatches" role="radiogroup" aria-label="Thème">
-<button type="button" role="radio" aria-checked="true" tabindex="0" data-theme-value="papier" style="--sw1:#2e7893;--sw2:#b25840">Papier · Croquis</button>
-<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="menthe" style="--sw1:#87e2d4;--sw2:#c9adfc">Menthe</button>
-<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="cyan-corail" style="--sw1:#4fc9e8;--sw2:#ff7a5c">Cyan · Corail</button>
-<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="indigo-ambre" style="--sw1:#7b86ff;--sw2:#f5b544">Indigo · Ambre</button>
-<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="acide-magenta" style="--sw1:#b8f24a;--sw2:#ff5fa2">Acide · Magenta</button>
-<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="sable-terracotta" style="--sw1:#6fc9c0;--sw2:#e0805c">Sable · Terracotta</button>
-</div></section>
-
 <details style="margin:16px 0"><summary style="cursor:pointer;padding:10px">Apprentissage des transitions</summary><section id="learnPanel" class="cloud-panel learn-panel" aria-label="Apprentissage adaptatif">
 <h2>Apprentissage AutoMix et GrandMix</h2>
 <p class="learn-intro">Ondes utilise tes avis pour adapter les choix de transition sur cet appareil lorsque leur nombre permet une validation. Les contraintes audio restent prioritaires.</p>

@@ -4,43 +4,21 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 
-test('V2 charge le thème papier par défaut et conserve le logo et les cinq thèmes',()=>{
+test('Papier Croquis est le seul thème et le logo original est conservé',()=>{
   const html=read('index.html');
-  assert.match(html,/localStorage.getItem\('ondes-theme'\)\|\|'papier'/);
+  assert.match(html,/<html lang="fr" data-theme="papier">/);
   assert.equal((html.match(/src="assets\/ondes-transparent\.png"/g)||[]).length,2);
-  assert.deepEqual([...html.matchAll(/data-theme-value="([^"]+)"/g)].map(m=>m[1]),['papier','menthe','cyan-corail','indigo-ambre','acide-magenta','sable-terracotta']);
-  assert.match(html,/aria-checked="true" tabindex="0" data-theme-value="papier"/);
+  assert.doesNotMatch(html,/data-theme-value|theme-picker|theme-swatches|theme\.js|ondes-theme|dataset\.theme/);
+  assert.doesNotMatch(read('theme.css'),/data-theme|theme-swatches|theme-picker/);
   assert.ok(html.indexOf('theme.css?')<html.indexOf('v2.css?'));
   assert.ok(html.indexOf('ondes-tune.js?')<html.indexOf('app.js?'));
 });
 
-test('La mise à jour Canva restaure le papier une seule fois chez les anciens utilisateurs',()=>{
-  const html=read('index.html');
-  const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const state={'ondes-theme':'sable-terracotta'};
-  const root={dataset:{}};
-  const context={document:{documentElement:root},localStorage:{getItem:k=>state[k]??null,setItem:(k,v)=>state[k]=v}};
-  vm.runInNewContext(script,context);
-  assert.equal(root.dataset.theme,'papier');
-  assert.equal(state['ondes-theme'],'papier');
-  state['ondes-theme']='menthe';
-  vm.runInNewContext(script,context);
-  assert.equal(root.dataset.theme,'menthe');
-});
-
-test('V2 mémorise les six thèmes et respecte les flèches du groupe radio',()=>{
-  const themes=['papier','menthe','cyan-corail','indigo-ambre','acide-magenta','sable-terracotta'];
-  const buttons=themes.map(theme=>({dataset:{themeValue:theme},events:{},setAttribute(key,value){this[key]=value},addEventListener(key,fn){this.events[key]=fn},focus(){this.focused=true}}));
-  const root={dataset:{theme:'papier'}},meta={},store={};
-  vm.runInNewContext(read('theme.js'),{document:{documentElement:root,querySelectorAll:()=>buttons,querySelector:()=>meta},localStorage:{setItem:(k,v)=>store[k]=v},getComputedStyle:()=>({getPropertyValue:()=> '#f5f2e8'})});
-  assert.equal(buttons[0]['aria-checked'],'true');
-  buttons[0].events.keydown({key:'ArrowRight',preventDefault(){}});
-  assert.equal(root.dataset.theme,'menthe');
-  assert.equal(store['ondes-theme'],'menthe');
-  assert.equal(buttons.filter(b=>b.tabIndex===0).length,1);
-  buttons[5].events.click();
-  buttons[5].events.keydown({key:'ArrowRight',preventDefault(){}});
-  assert.equal(root.dataset.theme,'papier');
+test('Le thème système de l’application installée utilise le fond papier',()=>{
+  const manifest=JSON.parse(read('manifest.json'));
+  assert.equal(manifest.theme_color,'#f8f6ec');
+  assert.equal(manifest.background_color,'#f8f6ec');
+  assert.match(read('index.html'),/name="theme-color" content="#f8f6ec"/);
 });
 
 test('La file d’attente V2 reflète uniquement le titre effectivement choisi par le moteur',()=>{

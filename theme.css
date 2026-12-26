@@ -1,14 +1,3 @@
-html[data-theme="menthe"]{--bg:#141519;--panel:#1d1f24;--surface:#27292f;--deep:#111316;--line:#56585d;--text:#f5f0e5;--muted:#b0b0b8;--accent:#87e2d4;--second:#c9adfc;--deck-a:#87e2d4;--deck-b:#c9adfc;--ok:#7ee0b8;--warn:#f0c674}
-html[data-theme="cyan-corail"]{--bg:#101418;--panel:#191f26;--surface:#232b34;--deep:#0c1013;--line:#3d4b58;--text:#eef4f8;--muted:#93a3b0;--accent:#4fc9e8;--second:#ff7a5c;--deck-a:#4fc9e8;--deck-b:#ff7a5c;--ok:#5fd39f;--warn:#f2b544}
-html[data-theme="indigo-ambre"]{--bg:#12121c;--panel:#1a1a2a;--surface:#232338;--deep:#0e0e16;--line:#3b3b55;--text:#eeecf7;--muted:#9b98b5;--accent:#8b95ff;--second:#f5b544;--deck-a:#7b86ff;--deck-b:#f5b544;--ok:#63d6a4;--warn:#f5b544}
-html[data-theme="acide-magenta"]{--bg:#0f1210;--panel:#171c19;--surface:#1f2721;--deep:#0b0e0c;--line:#33413a;--text:#f2f7f0;--muted:#92a598;--accent:#b8f24a;--second:#ff5fa2;--deck-a:#b8f24a;--deck-b:#ff5fa2;--ok:#b8f24a;--warn:#ffd166}
-html[data-theme="sable-terracotta"]{--bg:#191410;--panel:#221b15;--surface:#2b221a;--deep:#120e0b;--line:#4d3f33;--text:#f4ece1;--muted:#b3a394;--accent:#6fc9c0;--second:#e0805c;--deck-a:#6fc9c0;--deck-b:#e0805c;--ok:#8ecf8a;--warn:#e6b45c}
-
-.theme-swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:10px}
-.theme-swatches button{display:flex;align-items:center;gap:12px;padding:12px;font-size:.88rem;text-align:left;background:var(--surface);color:var(--text)}
-.theme-swatches button::before{content:"";flex:none;width:14px;height:14px;border-radius:50%;background:var(--sw1);box-shadow:10px 0 var(--sw2);margin-right:6px}
-.theme-swatches [aria-checked=true]{border-color:var(--accent);outline:1px solid var(--accent)}
-
 #deckA,.wave-row:first-child{--deck-color:var(--deck-a)}
 #deckB,.wave-row.second{--deck-color:var(--deck-b)}
 .mixcols .deck{border:2px solid var(--deck-color);background:var(--panel)}
@@ -45,9 +34,7 @@ html[data-theme="sable-terracotta"]{--bg:#191410;--panel:#221b15;--surface:#2b22
 html{--raised:2px 3px 0 #0008;--inset:none;--sketch-outline:1.5px solid var(--line);--radius:11px 14px 11px 13px}
 body{background:var(--bg);color:var(--text)}
 .player::before{background:none}
-.player,.mixpanel,.library,.cloud-panel,.gate-card,.ondes-nav,.ondes-mini-player,.theme-picker,.gm-panel{background:var(--panel);border:var(--sketch-outline);border-radius:var(--radius);box-shadow:var(--raised)}
-.theme-picker{padding:16px}
-.theme-picker h3{margin:0 0 12px}
+.player,.mixpanel,.library,.cloud-panel,.gate-card,.ondes-nav,.ondes-mini-player,.gm-panel{background:var(--panel);border:var(--sketch-outline);border-radius:var(--radius);box-shadow:var(--raised)}
 .wave-well,.graph-well,#wave,#waveB,.meter{background:var(--deep);box-shadow:none;border-color:var(--line)}
 .mixcols .deck,button,select{box-shadow:var(--raised);border-radius:var(--radius)}
 button,select,input:not([type=checkbox],[type=range],[type=radio]){background:var(--surface);color:var(--text);border:var(--sketch-outline)}
@@ -65,18 +52,18 @@ a{color:var(--accent)}
 #gainA,#gainB{background:var(--deck-color);height:100%;transform:none}
 #clientPreview{position:static}
 .error,.gate-msg.error,.cloud-status.error,#status.notice.error{color:#ffb6ad!important;border-color:#ffb6ad}
-:focus-visible,.switch input:focus-visible+.switch-track,.theme-swatches button:focus-visible{outline:2px solid var(--accent)!important;outline-offset:3px!important}
+:focus-visible,.switch input:focus-visible+.switch-track{outline:2px solid var(--accent)!important;outline-offset:3px!important}
 @media(max-width:850px){
  main, .player{display:block}
  main .ondes-nav{position:fixed;inset:auto 0 0;width:100%;max-width:none;grid-template-columns:repeat(4,minmax(0,1fr));margin:0}
  button,select,summary,.switch,#seek,input:not([type=checkbox],[type=radio]){min-height:44px}
  button,select,.switch{min-width:44px}
- .player,.ondes-view,.theme-picker{min-width:0;max-width:100%;overflow-wrap:anywhere}
+ .player,.ondes-view{min-width:0;max-width:100%;overflow-wrap:anywhere}
  .ondes-nav button{flex-direction:column;padding:4px 1px;font-size:.7rem}
 }
 
 .gate{background:var(--bg)}
-.ondes-view:focus-visible,.theme-swatches [aria-checked=true]:focus-visible{outline-offset:3px}
+.ondes-view:focus-visible{outline-offset:3px}
 .ondes-nav button{box-shadow:none}
 .deck .disc-center:not(.has-artwork){background:color-mix(in srgb,var(--deck-color) 45%,var(--deep))}
 @media(min-width:851px){
