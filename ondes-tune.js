@@ -1,10 +1,10 @@
 // Applique les réglages GrandMix à l'exécution, sans modifier le moteur.
 // Les deux URL ci-dessous doivent rester identiques à celles importées par app.js et engine.js.
-import {GM} from './grandmix.js?v=2612261200';
+import {GM} from './grandmix.js?v=2612262300';
 import {setMaxGap} from './musical-policy.js?v=2612261500';
 
-GM.bars = [8, 4];
-GM.maxSec = 32;
+GM.bars = [8, 6, 4];
+GM.maxSec = 30;
 GM.maxShift = 3;
 
 const KEY = 'ondes-max-gap';

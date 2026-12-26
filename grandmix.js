@@ -49,7 +49,7 @@ export function beatAt(beats,x){ // instant du temps d'indice fractionnaire x (p
   if(x>=n-1)return beats[n-1]+(x-n+1)*(beats[n-1]-beats[n-2]);
   const i=Math.floor(x),f=x-i;return beats[i]+(beats[i+1]-beats[i])*f;
 }
-export function tempoFit(a,b){const tA=a.grid.beatBPM,tB=b.grid.beatBPM;if(!Number.isFinite(tA)||!Number.isFinite(tB)||tA<=0||tB<=0)return null;let best=null;for(const k of [1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}return best}
+export function tempoFit(a,b,plan){const tA=a.grid.beatBPM,tB=b.grid.beatBPM;if(!Number.isFinite(tA)||!Number.isFinite(tB)||tA<=0||tB<=0)return null;let best=null;for(const k of Number.isFinite(plan?.tempo?.k)&&plan.tempo.k>0?[plan.tempo.k]:[1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}return best}
 function phraseBars(a){const s=new Set();for(const x of a.sections||[])for(let b=x.startBar;b<x.endBar;b+=4)s.add(b);return s}
 const sectionOf=(a,b)=>(a.sections||[]).find(s=>b>=s.startBar&&b<s.endBar);
 const gridOk=a=>{const g=a?.grid;return !!(g&&Number.isFinite(g.beatBPM)&&g.beatBPM>0&&g.beats&&g.beats.length>=80&&g.pulsesPerBar&&g.pulsesPerBar%4===0&&g.downbeats&&g.downbeats.length>=24&&(g.confidence??1)>=0.5)};
@@ -88,14 +88,16 @@ export function drumRelay(plan,role='drums'){
     const fader=at('B.gain',t),bands=plan.bands?(role==='melody'?(.8*at('B.gMid',t)+.2*at('B.gHigh',t)):(.45*at('B.gLow',t)+.30*at('B.gMid',t)+.25*at('B.gHigh',t))):1;
     return Number.isFinite(fader*bands)?clamp(fader*bands,0,1):0;
   };
+  const ratio=1+(plan.tempo?.gap??0),wide=role==='drums'&&ratio>0&&Math.max(ratio,1/ratio)-1>=.15;
   let start=null,end=null,max=0;
   const values=[],n=Math.max(2,Math.ceil((Lo-delay)*40));
   for(let i=0;i<=n;i++){
     const t=delay+(Lo-delay)*i/n;max=Math.max(max,energy(t));values.push([t,max]);
     if(start===null&&max>=.30)start=t;
-    if(end===null&&max>=.84)end=t;
+    if(end===null&&max>=(wide?.98:.84))end=t;
   }
   if(start===null)return null;
+  if(wide&&max>=.65)end=Lo;
   if(end===null&&max>=.65)end=Lo;
   if(end===null)return null;
   // Au moins un temps de fondu, même si les basses basculent d'un coup.
@@ -106,8 +108,8 @@ export function drumRelay(plan,role='drums'){
   for(const [t,b] of values){
     if(t<=start||t>=end)continue;
     const timeProgress=clamp((t-start)/span,0,1);
-    const gainProgress=clamp((b-.30)/(.84-.30),0,1);
-    const progress=clamp(.65*gainProgress+.35*timeProgress,0,1);
+    const gainProgress=clamp((b-.30)/((wide?.98:.84)-.30),0,1);
+    const progress=clamp(wide?.30*gainProgress+.70*timeProgress:.65*gainProgress+.35*timeProgress,0,1);
     points.push([t,Math.min(points.at(-1)[1],1-smoothstep(progress))]);
   }
   points.push([end,0]);
@@ -117,7 +119,7 @@ export function grandMixHandoffEnd(plan){
   const rate=plan.aRate?.rA??1,relay=drumRelay(plan);
   return plan.exit.time+(relay?.end??((plan.bDelay||0)+releaseDuration(plan)))*rate;
 }
-export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,maxBars=8,shortWindows=false,relayBars=0){
+export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,maxBars=8,shortWindows=false,relayBars=0,minBars=0){
   if(!gridOk(a))return {ok:false,why:'grille des temps trop incertaine pour caler d\'autres titres'};
   const g=a.grid,beats=g.beats,db=g.downbeats,beat=60/g.beatBPM,bar=4*beat,ph=phraseBars(a),barLU=a.perBar?.barLUFS||[],body=median(barLU);
   const endMax=limitSec-GM.endGuardBars*bar-0.75;
@@ -125,8 +127,8 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,m
   const budget=8,extra=Math.max(0,Math.min(12,Math.ceil(relayBars)||0));
   const candidates=shortWindows?[...GM.bars.filter(n=>n<=budget),...Array.from({length:extra},(_,i)=>budget+i+1)]:GM.bars;
   for(const nb of [...new Set(candidates)]){
-    if(nb>budget+extra)continue;
-    if(nb*bar>GM.maxSec+0.01)continue;
+    if(nb<minBars||nb>budget+extra)continue;
+    if(nb*bar>Math.min(30,GM.maxSec)+0.01)continue;
     // Le temps de préparation dépend de la durée du passage. Il vaut mieux un GrandMix court,
     // correctement calé et vérifié, qu'un long passage qui ne sera jamais prêt à temps.
     const est=typeof estimateSec==='function'?estimateSec(nb,nb*bar):0;
@@ -142,7 +144,7 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,m
       const w0=beats[i0],beatT=Array.from({length:4*nb+1},(_,k)=>beats[i0+k]-w0);
       const window={ok:true,nb,i0,startBar:s,prepSec:prep,w0,w1:beats[i0+4*nb],T:beatT[4*nb],beatT,beat,bar,phrase:ph.has(s)};
       // Tester chaque placement, pas seulement le meilleur avant le test de raccord.
-      if(window.T>GM.maxSec||accept&&!accept(window))continue;
+      if(window.T>Math.min(30,GM.maxSec)||accept&&!accept(window))continue;
       if(!best||score>best.score)best={score,window};
     }
     if(best)return best.window;
@@ -539,7 +541,7 @@ function beatIndex(beats,t){
 }
 // Place la mélodie du prochain titre sur le même temps que son entrée réelle.
 export function incomingMelodyAnchor(master,incoming,W,plan){
-  const tf=tempoFit(master,incoming);
+  const tf=tempoFit(master,incoming,plan);
   if(!tf||!gridOk(incoming)||Math.abs(tf.gap)>GM.maxGap)return null;
   if(plan.align===false)return null;
   const q=1/tf.k,rate=(master.grid.beatBPM*(plan.aRate?.rA??1))/(tf.k*incoming.grid.beatBPM);
@@ -559,15 +561,20 @@ export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handof
   const relayBars=drumRelay(plan)?Math.ceil(Math.max(0,handoff-entry)/bar):0;
   const preludeBudget=8*bar;
   const timely=w=>Math.min(w.w0,plan.clipStart??w.w0)>=earliest+w.prepSec+GM.marginSec+1;
-  const normal=gmWindow(a,earliest,limit,estimateSec,handoff,w=>timely(w)&&w.w0>=entry-preludeBudget-.025&&w.w0<entry-.25*bar&&!!anchor(w),maxBars,true,relayBars);
-  if(normal.ok)return {...normal,overlapOnly:false};
-  if(melodyOnly)return normal;
-  const overlap=gmWindow(a,earliest,limit,estimateSec,handoff,w=>{
-    // Le début peut suivre l'entrée de B si une durée suffisante reste avant le relais.
-    // L'ancrage conserve la position réellement jouée par B pendant le fondu.
-    return timely(w)&&w.w0>=entry-.025&&handoff-w.w0>=.7*bar&&!!anchor(w);
-  },maxBars,true,relayBars);
-  return overlap.ok?{...overlap,overlapOnly:true}:normal.late?normal:overlap;
+  let failure=null;
+  for(const minimum of [8,4]){
+    const normal=gmWindow(a,earliest,limit,estimateSec,handoff,w=>timely(w)&&w.w0>=entry-preludeBudget-.025&&w.w0<entry-.25*bar&&!!anchor(w),maxBars,true,relayBars,minimum);
+    if(normal.ok)return {...normal,overlapOnly:false};
+    failure=failure?.late?failure:normal;
+    if(melodyOnly)continue;
+    const overlap=gmWindow(a,earliest,limit,estimateSec,handoff,w=>{
+      // Même horloge que B ; le passage peut se construire directement pendant AutoMix.
+      return timely(w)&&w.w0>=entry-.025&&handoff-w.w0>=.7*bar&&!!anchor(w);
+    },maxBars,true,relayBars,minimum);
+    if(overlap.ok)return {...overlap,overlapOnly:true};
+    failure=failure?.late?failure:overlap;
+  }
+  return failure;
 }
 // Un seul donneur et une seule famille d'instruments, sur toute la fenêtre.
 export function incomingStage(W,mode,release){
@@ -598,7 +605,7 @@ async function buildGrandMixAttempt(o){
   const now=()=>(typeof performance!=='undefined'?performance.now():Date.now()),T0=now(),sr=A.buffer.sampleRate,aa=A.analysis,info={sep:0,sepMs:0};
   const next=o.handoff&&o.incomingPlan?(o.cands||[]).find(c=>c.key!==A.key&&c.key===o.incomingKey&&c.isNext!==false):null;
   if(typeof o.position==='function'&&o.position()>=o.limit-GM.marginSec-1)return {ok:false,late:true,why:'GrandMix trop tard : passage non programmé',metrics:{sepCalls:0,sepMs:0,durationSec:0,ms:Math.round(now()-T0),partial:true}};
-  const fit=next&&gridOk(next.analysis)?tempoFit(aa,next.analysis):null;
+  const fit=next&&gridOk(next.analysis)?tempoFit(aa,next.analysis,o.incomingPlan):null;
   const canPreview=!!(fit&&Math.abs(fit.gap)<=GM.maxGap);
   if(!canPreview)return {ok:false,why:'aucun donneur compatible : titres trop courts ou tempo incompatible'};
   let W=joinedGrandMixWindow(aa,next.analysis,o.incomingPlan,{earliest:o.earliest,limit:o.limit,estimateSec:o.estimateSec,handoff:o.handoff,maxBars:o.maxBars,melodyOnly:o.incomingMelodyOnly});
@@ -626,7 +633,8 @@ async function buildGrandMixAttempt(o){
   if(!harmonicOk&&!rhythmOnly)return {ok:false,why:'accord insuffisant pour la mélodie anticipée du titre suivant'};
   const roles=grandMixRoleScores(aa,next.analysis,{harmony:W.overlapOnly?undefined:h.score,rhythm:fit?1-clamp(Math.abs(fit.gap)/GM.maxGap,0,1):undefined,melodyBias:preference('melody'),drumsBias:preference('drums'),bassBias:preference('bass')});
   const v3=roles.melody;
-  const preferGroove=rhythmOnly||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'))||(!o.incomingMelodyOnly&&(roles.preferGroove||v3.coverage>=.45&&v3.score<55));
+  const tempoRatio=1+(o.incomingPlan.tempo?.gap??0),wideTempo=tempoRatio>0&&Math.max(tempoRatio,1/tempoRatio)-1>=.15;
+  const preferGroove=rhythmOnly||!o.incomingMelodyOnly&&wideTempo||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'))||(!o.incomingMelodyOnly&&(roles.preferGroove||v3.coverage>=.45&&v3.score<55));
   const incoming={...next,tf:fit,q:anchor.q,start:anchor,best:{s:0,sc:h.score},shift:0,useA:0,useB:W.T};
   const donors=[incoming],entry=o.incomingPlan.exit.time+(o.incomingPlan.bDelay||0)*(o.incomingPlan.aRate?.rA??1);
   const releaseEnd=Math.min(W.w1,o.handoff)-W.w0;
@@ -641,8 +649,14 @@ async function buildGrandMixAttempt(o){
   const rhythmicRelay=(role='drums')=>{
     const r=drumRelay(o.incomingPlan,role);if(!r)return;
     const factor=o.incomingPlan.aRate?.rA??1,base=o.incomingPlan.exit.time-W.w0;
-    const points=r.points.map(([t,v])=>[base+t*factor,v]);
-    if(points[0][0]<0||points.at(-1)[0]>W.T+.012)return;
+    let points=r.points.map(([t,v])=>[base+t*factor,v]);
+    if(points.at(-1)[0]>W.T+.012||points.at(-1)[0]<=0)return;
+    if(points[0][0]<0){
+      const j=points.findIndex(([t])=>t>=0);
+      if(j<1)return;
+      const [x,a]=points[j-1],[y,b]=points[j];
+      points=[[0,a+(b-a)*(-x)/(y-x)],...points.slice(j).filter(([t])=>t>0)];
+    }
     gm.melodyRelease.relay=points;
     gm.melodyRelease.t=points[0][0];
     gm.melodyRelease.duration=points.at(-1)[0]-points[0][0];

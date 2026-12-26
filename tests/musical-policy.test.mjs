@@ -199,3 +199,33 @@ test('les reserves de niveau ne suppriment pas un raccord mesure, les defauts ry
   }
   assert.equal(synchronizedReserveScore({...p,align:false}),Infinity);
 });
+
+test('grands écarts BPM : recouvrement étendu, huit mesures GrandMix et relais jusqu’au transfert',async()=>{
+  const {GM,drumRelay}=await import('../grandmix.js');
+  const before={bars:GM.bars,maxSec:GM.maxSec,maxGap:GM.maxGap};
+  try{
+    Object.assign(GM,{bars:[8,6,4],maxSec:30,maxGap:.34});
+    for(const [x,y] of [[120,93],[93,120],[106.1,90],[90,106.1],[180,120],[120,180]]){
+      const a=song('a',x),b=song('b',y);
+      const window=p=>{
+        const end=grandMixHandoffEnd(p);
+        return joinedGrandMixWindow(a,b,p,{earliest:1,limit:Math.min(a.durationSec,end+240/x+1.25),estimateSec:()=>0,handoff:end});
+      };
+      const p=plans(a,b,{grandMixFeasible:window})[0],w=window(p);
+      assert.ok(p.align&&p.Lo>=22&&p.T<=30,`${x}→${y}: ${p.Lo}/${p.T}`);
+      assert.ok(p.policy.grandMix&&w.ok&&w.nb>=8&&w.T<=30,w.why);
+      const relay=drumRelay(p);
+      assert.ok(relay&&relay.end===p.Lo);
+      assert.equal(relay.points[0][1],1);
+      assert.equal(relay.points.at(-1)[1],0);
+      assert.ok(relay.points.at(-2)[1]>0);
+      assert.ok(relay.points.every((v,i)=>!i||v[1]<=relay.points[i-1][1]));
+    }
+  }finally{Object.assign(GM,before)}
+});
+
+test('GrandMix : huit mesures avant un relais court, sans supprimer AutoMix',()=>{
+  const short={align:true},long={align:true},fallback={fallback:true};
+  const result=preferGrandMixWindows([short,fallback,long],p=>p===short?{ok:true,nb:4}:p===long?{ok:true,nb:8}:{ok:false});
+  assert.deepEqual(result,[long,short,fallback]);
+});

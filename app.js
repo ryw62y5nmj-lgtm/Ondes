@@ -8,8 +8,8 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains} from './dsp.js?v=2612231600';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612261200';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612262100';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612262300';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612262300';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-11',DB_NAME='onde-v9';
@@ -727,7 +727,7 @@ async function buildMix(i,j,planOpts={},buildOpts={}){
   const A={analysis:S.tracks[i].analysis,buffer:bufA,name:S.tracks[i].name},B={analysis:S.tracks[j].analysis,buffer:bufB,name:S.tracks[j].name};
   const grandMixFeasible=gmOn()&&buildOpts.deferStems?p=>{
     const handoff=grandMixHandoffEnd(p),limit=Math.min(A.analysis.durationSec,handoff+240/A.analysis.grid.beatBPM+1.25);
-    return joinedGrandMixWindow(grandMixGrid(A.analysis,p.exit.time,p,true),grandMixGrid(B.analysis,p.entry.time,p,true),p,{earliest:curPos()+2,limit,handoff,estimateSec:(_nb,sec)=>gmEstimateSec(cloudQual(),sec)+CONFIG.buildBudgetMs/1000,maxBars:8,melodyOnly:melodyPreviewOn()&&ls('grandMix')!=='1'}).ok;
+    return joinedGrandMixWindow(grandMixGrid(A.analysis,p.exit.time,p,true),grandMixGrid(B.analysis,p.entry.time,p,true),p,{earliest:curPos()+2,limit,handoff,estimateSec:(_nb,sec)=>gmEstimateSec(cloudQual(),sec)+CONFIG.buildBudgetMs/1000,maxBars:8,melodyOnly:melodyPreviewOn()&&ls('grandMix')!=='1'});
   }:null;
   const inten=intensityFor(i,j),pl=planTransition(A.analysis,B.analysis,inten,{...planOpts,grandMixFeasible,adaptive:true,grandMix:gmOn(),djFxMode:ls('djFxMode')||'auto',stemsLikely:stemsEnabled(),recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(ctxOf(i,j)),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===ctxOf(i,j)).slice(-80):[],profileStats:profileStats(ctxOf(i,j)),recentProfiles:S.recentProfiles});
   if(!pl.ok)return {none:pl.reason||pl.code};

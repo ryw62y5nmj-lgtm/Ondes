@@ -187,10 +187,16 @@ export function transitionSectionProfile(a,b){
     outro:section(sa.at(-1),'outro?',a,a.audible?.start??0,a.audible?.end??a.durationSec)
   };
 }
+// Écart symétrique après résolution des octaves ; un aller et un retour ont la même cible.
+export function adaptiveMixRange(match){
+  const ratio=1/(1+match.gap),gap=Math.max(ratio,1/ratio)-1;
+  return gap>=.25?[28,30]:gap>=.15?[24,28]:gap>=.05?[18,24]:[10,18];
+}
 export function autoIntensity(a,b){
   const iA=barInfo(a),iB=barInfo(b);
   if(!iA||!iB)return {intensity:'equilibre',reason:'grille de mesures incomplète, réglage moyen'};
-  const tm=tempoMatch(a,b),H=harmony(a,b),gap=Math.abs(tm.gap)*100,f=v=>v.toFixed(0);
+  const tm=tempoMatch(a,b,undefined,undefined,false,true),H=harmony(a,b),gap=(Math.max(1+tm.gap,1/(1+tm.gap))-1)*100,f=v=>v.toFixed(0);
+  if(gap>=15)return {intensity:'long',reason:'Écart de tempo de '+f(gap)+' % : raccord progressif et zone de mix élargie'};
   if(tm.mode==='echo')return {intensity:'equilibre',reason:'tempos trop éloignés ('+f(gap)+' %) : sortie sans étirement de durée moyenne'};
   if(H.tier==='clash')return {intensity:'discret',reason:'tonalités éloignées ('+a.key.camelot+' → '+b.key.camelot+') : recouvrement court pour limiter la dissonance'};
   const profile=transitionSectionProfile(a,b);
@@ -198,7 +204,7 @@ export function autoIntensity(a,b){
   const outro=profile.outro.seconds||(a.fadeOut?Math.max(0,a.audible.end-a.fadeOut.start):0);
   const close=['identical','relative','adjacent'].includes(H.tier);
   if(tm.mode==='ramp'){
-    if(gap>15)return {intensity:'discret',reason:'écart de tempo de '+f(gap)+' % : étirement fort, recouvrement court'};
+    if(gap>15)return {intensity:'long',reason:'écart de tempo de '+f(gap)+' % : raccord progressif'};
     return {intensity:'equilibre',reason:'écart de tempo de '+f(gap)+' % : étirement modéré, recouvrement moyen'};
   }
   if(intro>=28&&(outro>=8||close))return {intensity:'long',reason:'intro calme de '+f(intro)+' s sur l\'entrant'+(close?', tonalités compatibles':'')+' : elle peut passer entièrement sous la fin du sortant'};
@@ -748,7 +754,9 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   if(!iA||!iB)return {ok:false,code:'GRILLE_INDISPONIBLE',reason:'Grille de mesures indisponible sur '+(!iA?'le titre sortant':'le titre entrant')+' : lecture sans mélange.'};
   const tm=tempoMatch(a,b,undefined,undefined,false,adaptive),H=harmony(a,b),barA=iA.barDur,nBarsA=iA.db.length;
   const Ea=a.audible.end,Eb=b.audible.end,seed=hash(a.id+'|'+b.id+'|'+intensity);
-  const center=(cfg.sec[0]+cfg.sec[1])/2;
+  const mixRange=adaptive?adaptiveMixRange(tm):cfg.sec;
+  const wideMix=adaptive&&mixRange[0]>=24;
+  const targetSec=wideMix?mixRange:cfg.sec,center=(targetSec[0]+targetSec[1])/2;
   const noveltyA=a.novelty||[],nvA=Math.max(1e-6,...noveltyA),noveltyB=b.novelty||[],nvB=Math.max(1e-6,...noveltyB);
   const barLA=a.perBar?.barLUFS||[],barLB=b.perBar?.barLUFS||[];
   // Phrases calées sur la musique : le découpage en blocs de 8 mesures suit les débuts de sections détectés (couplet, refrain…),
@@ -756,12 +764,17 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const phaseOf=x=>{const ss=(x.sections||[]).slice(1);if(ss.length<2)return 0;const w=new Array(8).fill(0);for(const q of ss)w[((q.startBar%8)+8)%8]+=1+(q.boundaryStrength||0);let k0=0;for(let k=1;k<8;k++)if(w[k]>w[k0])k0=k;return w[k0]>=2?k0:0};
   const phA=phaseOf(a),phB=phaseOf(b),PHA=x=>PHR(((x-phA)%8+8)%8),PHB=x=>PHR(((x-phB)%8+8)%8);
   const secA=new Set((a.sections||[]).slice(1).map(q=>q.startBar)),secB=new Set((b.sections||[]).map(q=>q.startBar));
-  const baseNs=CONFIG.barChoices.filter(n=>n*barA>=CONFIG.minTransitionSec-0.01).sort((x,y)=>{
-    const dx=Math.max(0,cfg.sec[0]-x*barA,x*barA-cfg.sec[1]),dy=Math.max(0,cfg.sec[0]-y*barA,y*barA-cfg.sec[1]);
-    return dx-dy||Math.abs(x*barA-center)-Math.abs(y*barA-center)||y-x});
+  const estimatedRate=wideMix?adaptiveDeckRates(tm,{masterTempo:opts.masterTempo,keyA:a.key?.conf??.5,keyB:b.key?.conf??.5}).rA:1;
+  const baseNs=(wideMix?Array.from({length:16},(_,i)=>2*(i+1)):CONFIG.barChoices).filter(n=>n*barA/estimatedRate>=CONFIG.minTransitionSec-0.01).sort((x,y)=>{
+    const tx=x*barA/estimatedRate,ty=y*barA/estimatedRate;
+    const dx=Math.max(0,targetSec[0]-tx,tx-targetSec[1]),dy=Math.max(0,targetSec[0]-ty,ty-targetSec[1]);
+    return dx-dy||Math.abs(tx-center)-Math.abs(ty-center)||y-x});
   const ordered=techniqueOrder(a,b,tm,H,intensity,seed,opts);
   const recent=opts.recentTechniques||[],forced=!!opts.technique;
-  const route=opts.adaptive&&!forced?musicalRoute(a,b,tm,H):null;
+  const baseRoute=opts.adaptive&&!forced?musicalRoute(a,b,tm,H):null;
+  // La dissonance conserve les techniques filtrées ; la durée est décidée par le rendu mesuré.
+  const route=wideMix&&baseRoute&&baseRoute.kind!=='blocked'?{...baseRoute,maxBars:32,
+    reason:baseRoute.kind==='separate'?'Tonalités éloignées : relais filtré et raccord tempo progressif':'Écart de tempo important : raccord progressif, recouvrement étendu et vérifié'}:baseRoute;
   const sectionProfile=transitionSectionProfile(a,b);
   const wantDouble=(!forced&&(opts.djFxMode==='double-drop'||(intensity==='dj'&&(!opts.djFxMode||opts.djFxMode==='auto')))&&
     (!route||route.kind==='natural')&&['identical','relative','adjacent'].includes(H.tier));
@@ -839,7 +852,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     let Ns=spec.fixedN?spec.fixedN.slice():baseNs.filter(n=>n>=(spec.minN||1)&&n<=(spec.maxN||64));
     if(spec.prefSec){const [p0,p1]=spec.prefSec,cen=(p0+p1)/2,d=n=>Math.max(0,p0-n*barA,n*barA-p1); // séparation dans le cloud : 40 s d'extrait au plus
       Ns=CONFIG.barChoices.filter(n=>n>=(spec.minN||1)&&n<=(spec.maxN||64)&&n*barA<=34).sort((x,y)=>d(x)-d(y)||Math.abs(x*barA-cen)-Math.abs(y*barA-cen))}
-    if(H.tier==='clash'&&sync&&!spec.drop&&!spec.vocal){const cap=Ns.filter(n=>n<=4);if(cap.length)Ns=cap}
+    if(!wideMix&&H.tier==='clash'&&sync&&!spec.drop&&!spec.vocal){const cap=Ns.filter(n=>n<=4);if(cap.length)Ns=cap}
     if(route&&route.kind!=='release')Ns=Ns.filter(n=>n<=route.maxBars);
     let cands=[];const byN=[];
     for(const N of Ns){
@@ -893,7 +906,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           // Pas de longue attente au tempo commun : une courte stabilisation suffit
           // quand B est déjà presque à son tempo natif. Préserver une rampe pour le trim mesuré.
           const hold=0,delta=Math.abs(Math.log(rTail));
-          const rampN=sync&&localMode!=='echo'?Math.max(.25,Math.min(cfg.rampBars,delta<.003?.25:delta<.015?.5:delta<.045?1:delta<.09?2:3)):0;
+          const rampN=sync&&localMode!=='echo'?Math.max(.25,Math.min(cfg.rampBars,delta<.003?.25:delta<.015?.5:delta<.045?1:delta<.09?2:wideMix?2:3)):0;
           const T=LoReal+(sync?Math.max(.65,CONFIG.bOpenBeats*bs/4+.12,rampN*bs+.12):(spec.tailBars||2)*bs) ;
           if(!Number.isFinite(T)||T>CONFIG.maxTransitionSec)continue;
           const tail=rateMap(localMode,rTail,LoReal,hold,rampN,bs,T);
@@ -940,7 +953,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     // durée la plus proche de la cible, plus un repli plus court (moins de dérive à tenir) si le contrôle échoue
     if(!byN.length)return [];
     if(route){
-      const merit=g=>g.cands[0].score-.06*Math.abs(Math.log2(g.N/byN[0].N));
+      const merit=g=>g.cands[0].score-(wideMix?.045*Math.max(0,center-g.cands[0].Lo):.06*Math.abs(Math.log2(g.N/byN[0].N)));
       const ranked=byN.map(g=>[g,merit(g)]).sort((a,b)=>b[1]-a[1]);
       byN.splice(0,byN.length,...ranked.map(([g])=>g));
     }
@@ -955,13 +968,16 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     // Search distinct musical anchors before the normal candidate shortlist discards them.
     const seen=new Set(sel.map(c=>[c.e,c.f,c.N].join('|'))),joint=[];
     for(const group of byN){
-      let checked=0;
+      let checked=0,shortGM=null;
       for(const c of group.cands){
         const key=[c.e,c.f,c.N].join('|');if(seen.has(key))continue;seen.add(key);
         if(++checked>24)break;
         const p=mk(tech,c);
-        if(p.align&&p.policy?.grandMix!==false&&opts.grandMixFeasible(p)){joint.push(p);break}
+        const priority=p.align&&p.policy?.grandMix!==false?grandMixPriority(opts.grandMixFeasible(p)):0;
+        if(priority===2){joint.push(p);shortGM=null;break}
+        if(priority===1&&!shortGM)shortGM=p;
       }
+      if(shortGM)joint.push(shortGM);
     }
     return preferGrandMixWindows([...normal,...joint],opts.grandMixFeasible).slice(0,5);
   };
@@ -1650,11 +1666,12 @@ export function grandMixGrid(track,at,plan,preview=false){
   if(Math.sqrt(variance/(end-start))>.065)return track;
   return {...track,grid:{...g,confidence:.5}};
 }
+export function grandMixPriority(window){return window===true?1:window?.ok?(window.nb>=8?2:1):0}
 export function preferGrandMixWindows(plans,feasible){
   if(typeof feasible!=='function')return plans;
-  const preferred=[],rest=[];
-  for(const p of plans)(p.align&&!p.fallback&&p.policy?.grandMix!==false&&feasible(p)?preferred:rest).push(p);
-  return [...preferred,...rest];
+  const buckets=[[],[],[]];
+  for(const p of plans)buckets[p.align&&!p.fallback&&p.policy?.grandMix!==false?grandMixPriority(feasible(p)):0].push(p);
+  return [...buckets[2],...buckets[1],...buckets[0]];
 }
 export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const check=opts.check||(()=>{});check();
