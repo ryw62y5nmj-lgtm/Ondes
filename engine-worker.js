@@ -1,7 +1,7 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612262500';
 import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612262500';
-import {gmOps} from './grandmix.js?v=2612262500';
+import {gmOps} from './grandmix.js?v=2612262700';
 import {rateIntegral} from './mix-clock.js?v=2612262500';
 import {applyDjEffect} from './effects.js?v=2612231800';
 
@@ -185,7 +185,7 @@ self.onmessage=e=>{
       self.postMessage({id:m.id,ok:true,L:st.L.slice(),R:st.R.slice()});
     }else if(Object.prototype.hasOwnProperty.call(gmOps,m.op)){ // GrandMix (grandmix.js)
       const r=gmOps[m.op](m),tr=r.transfer||[];delete r.transfer;
-      self.postMessage({id:m.id,ok:true,...r},tr);
+      self.postMessage(m.op==='gmRecovery'?{id:m.id,...r,recoveryOk:r.ok,ok:true}:{id:m.id,ok:true,...r},tr);
     }else{throw new Error('Opération audio inconnue')}
   }catch(err){self.postMessage({id:m.id,ok:false,error:String(err&&err.stack||err)})}
 };
