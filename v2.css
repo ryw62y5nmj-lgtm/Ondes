@@ -215,23 +215,3 @@ html[data-theme="papier"] .ondes-v2 #gmFeedback{order:12}
 html[data-theme="papier"] .ondes-v2 .v2-controls-heading{display:flex;align-items:center;gap:12px;justify-content:center;font-size:.88rem;font-weight:650;color:var(--ink);margin:0}
 html[data-theme="papier"] .ondes-v2 .v2-controls-heading::before,
 html[data-theme="papier"] .ondes-v2 .v2-controls-heading::after{content:"";flex:1;height:1px;background:var(--line)}
-
-/* Cartoon LED: decorative lighting only, no audio processing. */
-html .ondes-v2 #deckA{--led:#38cce8}
-html .ondes-v2 #deckB{--led:#a78bfa}
-html .ondes-v2 .deck .platter-holder{border-radius:50%;box-shadow:0 0 0 2px var(--led),0 0 14px -2px var(--led)}
-html .ondes-v2 .deck .meter{box-shadow:0 0 5px -1px var(--led)}
-html .ondes-v2 .wave-row:not(.second){box-shadow:inset 0 0 0 1px #38cce8,0 0 8px #38cce844}
-html .ondes-v2 .wave-row.second{box-shadow:inset 0 0 0 1px #a78bfa,0 0 8px #a78bfa44}
-html .ondes-v2 .ondes-nav button[aria-selected=true]{box-shadow:inset 0 -3px #38cce8,0 0 9px #38cce855}
-html .ondes-v2 #quickAutoMix[aria-pressed=true]>span::before{background:#35b987;box-shadow:0 0 7px #35b987}
-html .ondes-v2 #quickGrandMix[aria-pressed=true]>span::before{background:#e8a82c;box-shadow:0 0 8px #e8a82c}
-html .ondes-v2 #quickGrandMix[aria-pressed=true]{box-shadow:inset 0 0 0 1px #e8a82c,0 0 9px #e8a82c44}
-html .ondes-v2 #play:not(:disabled){box-shadow:inset 0 0 0 1px #35b987,0 0 8px #35b98744}
-@media(prefers-reduced-motion:no-preference){
- html .ondes-v2 .controls button:not(:disabled),html .ondes-v2 .ondes-mode-shortcut{transition:box-shadow .18s ease,scale .15s ease}
- html .ondes-v2 .controls button:active:not(:disabled),html .ondes-v2 .ondes-mode-shortcut:active{scale:.97}
-}
-@media(forced-colors:active){
- html .ondes-v2 .deck .platter-holder,html .ondes-v2 .wave-row,html .ondes-v2 .ondes-nav button[aria-selected=true]{box-shadow:none}
-}
