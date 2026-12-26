@@ -879,8 +879,14 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
             // Revenir aux ancrages de mesure si les vitesses oscillent trop.
             if(gridPts?.some(([,v],i,l)=>i&&Math.abs(v-l[i-1][1])>.045))
               gridPts=gridRatePoints({...a.grid,beats:null},{...b.grid,beats:null},e,f,N,local.k,rA);
-            const wideLimit=!opts.masterTempo&&Math.abs(Math.log(local.rate))<=.35&&(route.recovery||Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.8&&[a.grid,b.grid].every(g=>g.tempoStatus==='stable'))?.175:.13;
-            if(Math.abs(Math.log(baseRates.rB))>wideLimit+1e-8||gridPts?.some(([,v])=>Math.abs(Math.log(v))>wideLimit+1e-8))continue;
+            // Grille peu sûre : tolérance élargie plutôt qu'un refus sec.
+            const gmConf=Math.min(a.grid.confidence??0,b.grid.confidence??0);
+            const wideLimit=!opts.masterTempo&&Math.abs(Math.log(local.rate))<=.35?(route.recovery||gmConf<.75?.30:.175):.13;
+            if(Math.abs(Math.log(baseRates.rB))>wideLimit+1e-8)continue;
+            if(gridPts?.some(([,v])=>Math.abs(Math.log(v))>wideLimit+1e-8)){
+              const flat=gridRatePoints({...a.grid,beats:null},{...b.grid,beats:null},e,f,N,local.k,rA);
+              gridPts=flat&&flat.every(([,v])=>Math.abs(Math.log(v))<=wideLimit+1e-8)?flat:null;
+            }
           }
           const rTail=gridPts?gridPts.at(-1)[1]:local.rate*rA;
           // Pas de longue attente au tempo commun : une courte stabilisation suffit
