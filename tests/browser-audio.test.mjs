@@ -28,20 +28,24 @@ async()=>{
     sections:[{label:'intro?',startBar:0,end:bar*8},{label:'body',startBar:8,end:duration}]}};
  };
  let results=[];
- for(const [x,y,weak] of [[120,120,false],[86,75.6,false],[120,120,true],[120,89,false]]){
-  const a=song('a',x),b=song('b',y);if(weak)b.analysis.grid.downbeats=[];
+ for(const [x,y,weak] of [[120,120,false],[86,75.6,false],[120,120,'missing'],[120,89,false],[93.3,89.5,'low']]){
+  const a=song('a',x),b=song('b',y);if(weak==='missing')b.analysis.grid.downbeats=[];
+  if(weak==='low'){a.analysis.grid.confidence=.18;a.analysis.grid.tempoStatus='uncertain';}
   const opts={adaptive:true,grandMix:true,entryMode:'dj'};
-  const plans=planTransition(a.analysis,b.analysis,'equilibre',opts).plans;
+  const proposal=planTransition(a.analysis,b.analysis,'equilibre',opts);
+  if(weak==='missing'){results.push([x,y,'no-grid',proposal.ok,proposal.code,proposal.plans?.length??0]);continue;}
+  if(!proposal.ok){results.push([x,y,'unexpected-plan-refusal',false,proposal.code,proposal.reason]);continue;}
+  const plans=proposal.plans;
   try{
-   const r=await buildBest(ctx,worker,a,b,plans,{separate:()=>{throw Error('appel imprévu')}});
+   const r=await buildBest(ctx,worker,a,b,plans,{requireAligned:true,requireMeasuredAlign:true,separate:()=>{throw Error('appel imprévu')}});
    const last=r.buffer.getChannelData(0).at(-1),ref=b.buffer.getChannelData(0)[Math.round(r.resume*sr)-1];
-   results.push([x,y,r.plan.technique,r.plan.verifier.passed,r.plan.attempts,r.plan.verifier.align.afterMs,r.plan.verifier.truePeakDb,Math.abs(last-ref),r.buffer.getChannelData(0).every(Number.isFinite)]);
+   results.push([x,y,r.plan.technique,r.plan.verifier.passed,r.plan.attempts,r.plan.verifier.align.afterMs,r.plan.verifier.truePeakDb,Math.abs(last-ref),r.buffer.getChannelData(0).every(Number.isFinite),r.plan.align,r.plan.verifier.align.measured]);
   }catch(e){results.push([x,y,String(e),e.attemptLog?.slice(-2),e.stack])}
  }
  worker.terminate();return results;
 }
 const chrome=process.env.ONDES_CHROME||(process.env.GITHUB_ACTIONS==='true'&&process.platform==='linux'?'google-chrome':null);
-test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre raccords',
+test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre raccords et refus sans grille',
  {skip:chrome?false:'Définir ONDES_CHROME pour tester Web Audio',timeout:110000},async()=>{
   const profile=await mkdtemp(join(tmpdir(),'ondes-'));
   let resolve,reject;
@@ -71,12 +75,13 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur quatre rac
   try{
     const rows=await done;
     console.log('Rendus synthétiques',rows);
-    assert.ok(Array.isArray(rows),JSON.stringify(rows));assert.equal(rows.length,4);
-    for(const row of rows){
+    assert.ok(Array.isArray(rows),JSON.stringify(rows));assert.equal(rows.length,5);
+    assert.deepEqual(rows[2],[120,120,'no-grid',false,'GRILLE_INDISPONIBLE',0]);
+    for(const row of rows.filter((_,i)=>i!==2)){
       assert.equal(row[3],true,JSON.stringify(row));assert.ok(row[6]<=0);
-      assert.ok(row[7]<1e-5);assert.equal(row[8],true);
+      assert.ok(row[7]<1e-5);assert.equal(row[8],true);assert.equal(row[9],true);assert.equal(row[10],true);
     }
-    assert.ok(['filter-blend','highpass-release','percussion-bridge','filter-sweep','bass-down','clean-blend','bass-swap','blend-eq'].includes(rows[0][2]),JSON.stringify(rows[0]));assert.equal(rows[2][2],'crossfade');
+    assert.ok(['filter-blend','highpass-release','percussion-bridge','filter-sweep','bass-down','clean-blend','bass-swap','blend-eq'].includes(rows[0][2]),JSON.stringify(rows[0]));
   }finally{
     clearTimeout(timer);server.close();server.closeAllConnections();
     if(child.pid&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited}
