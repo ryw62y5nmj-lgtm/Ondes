@@ -4,10 +4,10 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const read=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 
-test('Papier Croquis est le seul thème et le logo original est conservé',()=>{
+test('Papier Croquis est le seul thème et le nouveau logo est utilisé',()=>{
   const html=read('index.html');
   assert.match(html,/<html lang="fr" data-theme="papier">/);
-  assert.equal((html.match(/src="assets\/ondes-transparent\.png"/g)||[]).length,2);
+  assert.equal((html.match(/src="assets\/ondes-papier-logo\.png"/g)||[]).length,2);
   assert.doesNotMatch(html,/data-theme-value|theme-picker|theme-swatches|theme\.js|ondes-theme|dataset\.theme/);
   assert.doesNotMatch(read('theme.css'),/data-theme|theme-swatches|theme-picker/);
   assert.ok(html.indexOf('theme.css?')<html.indexOf('v2.css?'));
@@ -42,4 +42,23 @@ test('Contrastes papier pour les textes et boutons (WCAG AA)',()=>{
   for(const [fg,bg] of [['29312d','fdfbf2'],['4e5950','fdfbf2'],['27647e','c9e6ef'],['9f4834','fbd8c6'],['19382e','bde7d7'],['513b0d','f5dd86'],['962b25','fffdf6']]){
     const a=lumi(fg),b=lumi(bg);assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5,[fg,bg].join('/'));
   }
+});
+
+test('Identite Papier Croquis : dimensions PNG, icones PWA et balises HTML coherentes',()=>{
+  const html=read('index.html'),manifest=JSON.parse(read('manifest.json'));
+  const dimensions=(name,w,h)=>{
+    const data=readFileSync(new URL('../assets/'+name,import.meta.url));
+    assert.equal(data.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+    assert.equal(data.subarray(12,16).toString(),'IHDR');
+    assert.equal(data.readUInt32BE(16),w);assert.equal(data.readUInt32BE(20),h);
+  };
+  dimensions('ondes-papier-logo.png',920,330);
+  for(const size of [32,180,192,512])dimensions('ondes-papier-'+size+'.png',size,size);
+  assert.match(html,/rel="apple-touch-icon" href="assets\/ondes-papier-180\.png" sizes="180x180"/);
+  assert.match(html,/rel="icon" type="image\/png" href="assets\/ondes-papier-32\.png" sizes="32x32"/);
+  assert.match(html,/href="manifest\.json\?v=2612262200"/);
+  assert.equal((html.match(/width="920" height="330"/g)||[]).length,2);
+  assert.deepEqual(manifest.icons.map(i=>[i.src,i.sizes,i.purpose]),[192,512].map(n=>['assets/ondes-papier-'+n+'.png',n+'x'+n,'any maskable']));
+  const source=read('assets/ondes-papier-logo.svg');
+  assert.doesNotMatch(source,/<text\b|<image\b/);
 });

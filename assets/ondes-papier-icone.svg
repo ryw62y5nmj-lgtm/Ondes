@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><title>Ondes — identité Papier Croquis</title><rect width="512" height="512" fill="#f8f6ec"/><g stroke-linecap="round" stroke-linejoin="round">
+ <path d="M253 88 C346 88 422 165 422 258 C422 351 350 423 258 424 C165 425 90 352 90 258 C89 165 160 88 253 88Z" fill="#cbd4cd" transform="translate(9 9)"/>
+ <path d="M253 88 C346 88 422 165 422 258 C422 351 350 423 258 424 C165 425 90 352 90 258 C89 165 160 88 253 88Z" fill="#29312d" stroke="#29312d" stroke-width="7"/>
+ <path d="M116 241 C124 177 169 132 228 118 M287 118 C344 129 389 175 397 222 M395 293 C383 353 336 390 283 398 M225 397 C163 386 121 341 116 279" fill="none" stroke="#637771" stroke-width="4.3"/>
+ <path d="M141 235 C151 188 184 154 229 144 M286 144 C332 154 367 190 374 228 M372 295 C356 338 326 365 286 372 M226 372 C181 361 150 329 141 285" fill="none" stroke="#637771" stroke-width="3.1"/>
+ <circle cx="256" cy="256" r="77" fill="#c9e6ef" stroke="#f8f6ec" stroke-width="4"/>
+ <path d="M256 179 A77 77 0 0 1 256 333 Z" fill="#fbd8c6"/>
+ <path d="M256 180 L256 332" stroke="#29312d" stroke-width="2.8" opacity=".8"/>
+ <path d="M107 256 L151 256 Q163 256 169 245 L181 223 L200 282 L223 210 L245 305 L268 201 L291 285 L310 233 L323 256 L402 256" fill="none" stroke="#29312d" stroke-width="20"/>
+ <path d="M107 256 L151 256 Q163 256 169 245 L181 223 L200 282 L223 210 L245 305 L268 201 L291 285 L310 233 L323 256 L402 256" fill="none" stroke="#f8f6ec" stroke-width="10"/>
+ <path d="M107 256 L151 256 Q163 256 169 245 L181 223 L200 282 L223 210 L245 305" fill="none" stroke="#c9e6ef" stroke-width="6"/>
+ <path d="M268 201 L291 285 L310 233 L323 256 L402 256" fill="none" stroke="#fbd8c6" stroke-width="6"/>
+</g></svg>

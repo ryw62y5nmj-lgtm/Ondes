@@ -9,8 +9,8 @@
   "background_color": "#f8f6ec",
   "theme_color": "#f8f6ec",
   "icons": [
-    { "src": "assets/icone-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "assets/icone-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "assets/ondes-papier-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/ondes-papier-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }
 
