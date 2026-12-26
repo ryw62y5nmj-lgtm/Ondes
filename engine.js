@@ -1485,7 +1485,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   if(stemBreakLU>V.maxStemBreakLU)viol.push('Pause des pistes trop creuse ('+stemBreakLU.toFixed(1)+' LU)');
   if(maxDevAfter>maxDevLU)viol.push('Variation de volume de '+maxDevAfter.toFixed(1)+' LU');
   if(tempoErrPct!=null&&tempoErrPct>V.maxTempoErrPct)viol.push('Tempo de B mesuré à '+tempoErrPct.toFixed(2)+' % de la cible');
-  if(reErrPct!=null&&spanSec>=18&&reErrPct>1.5)viol.push('Réanalyse du tempo de B : '+reErrPct.toFixed(2)+' % d’écart');
+  if(reErrPct!=null&&spanSec>=18&&reErrPct>1.5&&(!al.ok||!Number.isFinite(driftErrPct)||driftErrPct>V.maxTempoErrPct||!(tempoMeasured.conf<.55)))viol.push('Réanalyse du tempo de B : '+reErrPct.toFixed(2)+' % d’écart');
   v.passed=!viol.length;v.violations=viol;
   // rampe du sortant placée devant le clip vérifié (A seul, même gain que sa lecture native)
   if(Aprep&&Aprep.off>0){
@@ -1549,6 +1549,28 @@ export function prioritizeMixAttempts(plans){
   return [...first,...repeat,...other,...fallback];
 }
 // Stable priority: only verified rhythmic candidates with a feasible GrandMix window move forward.
+export function grandMixGrid(track,at,plan,preview=false){
+  const g=track?.grid,b=g?.beats;
+  if(!g||(g.confidence??1)>=.5||!plan?.align||!Number.isFinite(at)||!b?.length)return track;
+  if(!preview&&!(plan.verifier?.passed&&plan.verifier.align?.measured))return track;
+  // Confiance locale réservée à l'annonce. Ne jamais modifier l'analyse enregistrée.
+  const beat=60/g.beatBPM;
+  if(!Number.isFinite(beat)||beat<=0)return track;
+  const i=b.findIndex(x=>x>=at-beat*.1);
+  if(i<0||Math.abs(b[i]-at)>beat*.25)return track;
+  const start=Math.max(0,i-16),end=Math.min(b.length-1,i+16);
+  if(end-start<16)return track;
+  const mean=(b[end]-b[start])/(end-start);
+  if(!(Math.abs(mean/beat-1)<=.06))return track;
+  let variance=0;
+  for(let j=start;j<end;j++){
+    const d=(b[j+1]-b[j])/mean-1;
+    if(!Number.isFinite(d)||Math.abs(d)>.18)return track;
+    variance+=d*d;
+  }
+  if(Math.sqrt(variance/(end-start))>.065)return track;
+  return {...track,grid:{...g,confidence:.5}};
+}
 export function preferGrandMixWindows(plans,feasible){
   if(typeof feasible!=='function')return plans;
   const preferred=[],rest=[];
