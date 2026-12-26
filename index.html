@@ -298,5 +298,13 @@ window.addEventListener('error',function(e){
 <script defer src="v2-ui.js?v=2612261800"></script>
 <script type="module" src="ondes-tune.js?v=2"></script>
 <script type="module" src="app.js?v=2612262300"></script>
+<script>
+(()=>{if(!('mediaSession' in navigator)||typeof MediaMetadata==='undefined')return;
+const init=()=>{const title=document.getElementById('current'),play=document.getElementById('play');if(!title||!play)return;let last='';
+const sync=()=>{const name=title.textContent.trim();if(!name||name==='Ondes'){navigator.mediaSession.metadata=null;last='';return;}if(name!==last){try{navigator.mediaSession.metadata=new MediaMetadata({title:name,artist:'',album:'',artwork:[180,192,512].map(size=>({src:new URL('assets/ondes-papier-'+size+'.png',document.baseURI).href,sizes:size+'x'+size,type:'image/png'}))});last=name;}catch{}}};
+new MutationObserver(sync).observe(title,{childList:true,characterData:true,subtree:true});sync();play.addEventListener('click',sync);};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();
+</script>
 </body>
 </html>
