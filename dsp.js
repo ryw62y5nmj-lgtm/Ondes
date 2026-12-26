@@ -317,6 +317,29 @@ function slidingMin(a,w){ // minimum sur [i, i+w-1] (van Herk / Gil-Werman)
   for(let i=0;i<n;i++){const j=Math.min(n-1,i+w-1);out[i]=Math.min(b[i],f[j])}
   return out;
 }
+// Estimation 4× des crêtes inter-échantillons, Catmull-Rom (pas un compteur BS.1770 certifié).
+// Les extrémités et les données non finies sont aussi contrôlées.
+export const PEAK_CEILING=10**(-1/20);
+export function estimatedTruePeak(...channels){
+  let peak=0;
+  for(const x of channels){
+    for(let i=0;i<x.length;i++){
+      const b=x[i];if(!Number.isFinite(b))return Infinity;
+      peak=Math.max(peak,Math.abs(b));
+      if(i+1>=x.length)continue;
+      const a=x[Math.max(0,i-1)],c=x[i+1],d=x[Math.min(x.length-1,i+2)];
+      for(let k=1;k<4;k++){
+        const t=k*.25,v=b+.5*t*((c-a)+t*((2*a-5*b+4*c-d)+t*(-a+3*b-3*c+d)));
+        if(!Number.isFinite(v))return Infinity;
+        peak=Math.max(peak,Math.abs(v));
+      }
+    }
+  }
+  return peak;
+}
+export function bufferTruePeak(buffer){
+  return estimatedTruePeak(...Array.from({length:buffer.numberOfChannels},(_,c)=>buffer.getChannelData(c)));
+}
 // slowFrac : part de la réduction confiée à l'étage lent (0,5 pour les clips de transition ; 0 pour la mise à niveau d'un titre :
 // l'étage lent baisserait tout le passage et mangerait le gain voulu — mesuré : −16,1 LUFS au lieu de −14,8 pour +6 dB)
 export function limit(L,R,sr,ceil,slowFrac=0.5){
@@ -334,6 +357,9 @@ export function limit(L,R,sr,ceil,slowFrac=0.5){
   let g=1;for(let i=0;i<n;i++){g=Math.min(mnf[i],1-(1-g)*rel);r[i]=g}
   let acc=0,maxRed=1;const q=new Float32Array(w);for(let i=0;i<w;i++)q[i]=1;acc=w;
   for(let i=0;i<n;i++){acc+=r[i]-q[i%w];q[i%w]=r[i];const gf=Math.min(1,acc/w)*gs(i);L[i]*=gf;R[i]*=gf;if(gf<maxRed)maxRed=gf}
+  const peak=estimatedTruePeak(L,R);
+  if(!Number.isFinite(peak))throw new Error('Signal audio non fini');
+  if(peak>ceil){const g=ceil/peak;for(let i=0;i<n;i++){L[i]*=g;R[i]*=g}maxRed*=g}
   return maxRed;
 }
 

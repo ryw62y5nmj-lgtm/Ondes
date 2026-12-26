@@ -100,3 +100,32 @@ test('le plafond de déformation est symétrique et utilise les vitesses réelle
   assert.equal(grandMixTempoAllowed({gap:.4},{...p,aRate:{rA:1.4}},.34),false);
   assert.equal(grandMixTempoAllowed({gap:.4},{...p,aRate:{rA:1.4}},Infinity),true);
 });
+import {harmScore,grandMixHarmonyOk} from '../grandmix.js';
+test('une seule mesure harmonique commune ne valide pas les huit mesures',()=>{
+  const note=i=>Array.from({length:12},(_,p)=>p===i?1:0),silent=()=>Array(12).fill(0);
+  const a=Array.from({length:8},()=>note(2)),b=[note(2),...Array.from({length:7},silent)];
+  const weak=harmScore(a,b,0);
+  assert.equal(weak.coverage,.125);assert.equal(grandMixHarmonyOk(weak),false);
+  assert.equal(grandMixHarmonyOk(harmScore(a,a,0)),true);
+  assert.equal(grandMixHarmonyOk(harmScore(a,[...a.slice(0,4),...Array.from({length:4},()=>note(8))],0)),false);
+});
+test('la phase absolue du donneur distingue un retard constant d’une véritable synchronisation',()=>{
+  const a=track(),b=track(),w={w0:100,w1:116,beatT:W.beatT};
+  const base={exit:{time:100},entry:{time:20},align:true,barSec:2};
+  let anchor=incomingMelodyAnchor(a,b,w,{...base,advanceSec:.1});
+  assert.ok(anchor);assert.ok(anchor.phaseError<1e-8);assert.ok(Math.abs(anchor.phaseErrorMs-100)<1e-6);
+  anchor=incomingMelodyAnchor(a,b,w,{...base,advanceSec:.01});
+  assert.ok(anchor);assert.ok(anchor.phaseError<1e-8);assert.ok(Math.abs(anchor.phaseErrorMs-10)<1e-6);
+});
+test('la crête finale inclut les bords réinjectés et tient compte du gain natif de lecture',()=>{
+  const sr=8000,clipT0=-1,n=18*sr,original=new Float32Array(n).fill(.1),zero=new Float32Array(n);
+  original[0]=1; // Le limiteur ne peut pas modifier la jonction native.
+  const gm={v:2,...W,...incomingStage(W,'drums',13),variant:'drums',donors:[{}],melodyRelease:{roles:['drums'],t:13,duration:3,bar:2}};
+  const run=(o,playbackGain=1)=>gmOps.gmFinish({sr,clipT0,gm,IL:zero,IR:zero,VL:zero,VR:zero,oL:o,oR:o,playbackGain,ceil:.891/playbackGain});
+  const unsafe=run(original);
+  assert.equal(unsafe.L[0],1);assert.equal(unsafe.metrics.peakValid,false);
+  const safe=run(original,.7);
+  assert.equal(safe.L[0],1);assert.equal(safe.metrics.peakValid,true);assert.ok(safe.metrics.truePeakDb<-1);
+  const nan=original.slice();nan[0]=NaN;
+  assert.throws(()=>run(nan),/non fini/);
+});

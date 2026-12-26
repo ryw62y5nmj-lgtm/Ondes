@@ -2,17 +2,17 @@
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
 import {collectivePrior,personalEvidence} from './collective-learning.js?v=2612251320';
-import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition,grandMixSourceTime,grandMixAudioTime} from './mix-clock.js?v=2612262315';
-import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612210300';
+import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition,grandMixSourceTime,grandMixAudioTime} from './mix-clock.js?v=2612262500';
+import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612262500';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
-import {stemGains} from './dsp.js?v=2612231600';
-import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612262315';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612262315';
+import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612262500';
+import {buildGrandMix,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612262500';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612262500';
 
 const $=id=>document.getElementById(id);
-const CACHE_VER='v9-11',DB_NAME='onde-v9';
+const CACHE_VER='v9-12',DB_NAME='onde-v9';
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem('onde-v9-'+k);localStorage.setItem('onde-v9-'+k,v)}catch{return null}};
 const time=s=>{s=Math.max(0,isFinite(s)?s:0);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -38,7 +38,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612262315');
+  const worker=createEngine('engine-worker.js?v=2612262500');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -76,7 +76,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612262315'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612262500'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -134,7 +134,8 @@ async function flushTempo(){
       if(P.srcA||S.loading||S.importing){pendingTempo.set(hash,j);return}
       if(!S.tracks.some(t=>t.hash===hash)||await A.accessToken()!==j.token)continue;
       if(Math.abs(corrected.analysis.grid.beatBPM/j.ref-1)>=.035)continue;
-      Object.assign(j.r.analysis,corrected.analysis,{tempoConsensusReference:j.ref});
+      const runtime=Object.fromEntries(['preGain','levelLUFS','levelReductionDb','truePeak','peak'].filter(k=>j.r.analysis[k]!=null).map(k=>[k,j.r.analysis[k]]));
+      Object.assign(j.r.analysis,corrected.analysis,runtime,{tempoConsensusReference:j.ref});
       previewMemo.clear();autoMemo.clear();renderQueue();updatePairPick();deckInfo();
       await cachePut(j.key,j.r);
       await A.writeAnalysis(hash,{analysis:j.r.analysis,peaks:Array.from(j.r.peaks),duration:j.r.duration});
@@ -153,7 +154,8 @@ function queueMusicEnrichment(file,hash,key,r){
     if(Number.isFinite(ref)&&cloud.analysis.tempo_confidence>=2&&Math.abs(g.beatBPM/ref-1)>=.035&&!P.srcA){
       const corrected=await analyseFile(getEngine(),file,ref);
       if(Math.abs(corrected.analysis.grid.beatBPM/ref-1)<.035&&!P.srcA&&S.tracks.some(t=>t.hash===hash)&&await A.accessToken()===token){
-        Object.assign(r.analysis,corrected.analysis);previewMemo.clear();autoMemo.clear();
+        const runtime=Object.fromEntries(['preGain','levelLUFS','levelReductionDb','truePeak','peak'].filter(k=>r.analysis[k]!=null).map(k=>[k,r.analysis[k]]));
+        Object.assign(r.analysis,corrected.analysis,runtime);previewMemo.clear();autoMemo.clear();
       }
     }
     if(Number.isFinite(ref)&&cloud.analysis.tempo_confidence>=2&&Math.abs(r.analysis.grid.beatBPM/ref-1)>=.035&&(P.srcA||S.loading))deferTempo(file,hash,key,r,ref,token);
@@ -178,7 +180,7 @@ async function addFiles(list){
       if(S.tracks.some(x=>x.hash===hash)){dup.push(f.name);continue}
       t.hash=hash;t.tagBpm=readBpmTag(bytes);t.coverTags=localAudioTags(bytes,f.name);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}S.tracks.push(t);fresh.push(t);renderAll();
       let r=await cacheGet(key),from='analyse',previousCloud=null;
-      if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);previousCloud=c?.analysis?.musicIntelligence||null;if(c&&c.analysis?.version==='v9-tempo10'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
+      if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);previousCloud=c?.analysis?.musicIntelligence||null;if(c&&c.analysis?.version==='v9-tempo11'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
       if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f,previousCloud?.analysis?.tempo_confidence>=2?previousCloud.analysis.bpm:t.tagBpm);if(previousCloud)r.analysis.musicIntelligence=previousCloud;await cachePut(key,r)}
       if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
       const savedCloud=r.analysis.musicIntelligence,ref=savedCloud?.analysis?.bpm;
@@ -190,7 +192,7 @@ async function addFiles(list){
       }
       if((P.srcA||S.loading)&&Number.isFinite(ref)&&savedCloud.analysis.tempo_confidence>=2&&Math.abs(r.analysis.grid.beatBPM/ref-1)>=.035&&accountActive())deferTempo(f,hash,key,r,ref,await A.accessToken());
       if(!r.analysis.musicIntelligence)queueMusicEnrichment(f,hash,key,r);
-      t.analysis=r.analysis;t.coverTags={...(r.analysis.musicIntelligence?.tags||{}),...Object.fromEntries(Object.entries(t.coverTags||{}).filter(([k,v])=>v))};t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
+      t.analysis=r.analysis;delete t.analysis.preGain;delete t.analysis.levelLUFS;delete t.analysis.levelReductionDb;delete t.analysis.truePeak;t.coverTags={...(r.analysis.musicIntelligence?.tags||{}),...Object.fromEntries(Object.entries(t.coverTags||{}).filter(([k,v])=>v))};t.analysis.id=t.name;if(t.peak)t.analysis.peak=t.peak;t.peaks=r.peaks;t.duration=r.duration||r.analysis.durationSec;t.status='ok';t.from=from;
     }catch(e){console.error(e);t.status='err';t.err=String(e.message||e);bad.push(f.name);if(!S.tracks.includes(t)){S.tracks.push(t)}}
     renderAll();
   }
@@ -213,24 +215,25 @@ async function getBuffer(i){
 async function decodeTrackBuffer(t){
   const c=ensureCtx();diagnostic('decode-start',{id:t.id});let buf=await c.decodeAudioData(await t.file.arrayBuffer());if(!S.tracks.includes(t))throw new Error('Titre retiré');
   // crête d'échantillon : le gain de normalisation ne la fait jamais dépasser −1 dBFS (sinon le titre serait écrêté ou compressé en direct)
-  let pk=0;for(let ch=0;ch<buf.numberOfChannels;ch++){const x=buf.getChannelData(ch);for(let k=0;k<x.length;k++){const v=x[k]<0?-x[k]:x[k];if(v>pk)pk=v}}
+  let pk=bufferTruePeak(buf);if(!Number.isFinite(pk))throw new Error("Signal audio non fini");
   // Mise à niveau : tous les titres visent le même niveau (−14 LUFS). Un titre trop faible dont la crête bloque le gain (plus de 0,5 dB)
   // est remonté une fois pour toutes ici, et ses crêtes sont rabotées par le limiteur à anticipation (jusqu'à 8 dB au-delà de la crête).
   // La lecture et les transitions utilisent ensuite ce son tel quel (gain 1).
   const a=t.analysis;
-  if(a&&a.loudness&&SITE.leveling!==false){
-    const gT=Math.min(2,Math.max(0.25,10**((CONFIG.targetLUFS-a.loudness.integratedLUFS)/20))),cap=0.891/Math.max(pk,1e-6);
+  if(a){delete a.preGain;delete a.levelLUFS;delete a.levelReductionDb;}
+  if(a&&Number.isFinite(a.loudness?.integratedLUFS)&&SITE.leveling!==false){
+    const gT=Math.min(2,Math.max(0.01,10**((CONFIG.targetLUFS-a.loudness.integratedLUFS)/20))),cap=PEAK_CEILING/Math.max(pk,1e-6);
     if(gT>cap*1.06){
-      const gMax=Math.min(2,cap*10**(CONFIG.levelMaxDb/20)),g=Math.min(a.preGain||gT,gMax); // gain déjà trouvé : une seule passe au prochain décodage
+      const gMax=Math.min(2,cap*10**(CONFIG.levelMaxDb/20)),g=Math.min(gT,gMax); // gain déjà trouvé : une seule passe au prochain décodage
       try{const L=buf.getChannelData(0).slice(),R=(buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0)).slice();
-        const r=await getEngine().call({op:'level',sr:buf.sampleRate,L,R,g,gMax,target:CONFIG.targetLUFS,ceil:0.891},[L.buffer,R.buffer]);
+        const r=await getEngine().call({op:'level',sr:buf.sampleRate,L,R,g,gMax,target:CONFIG.targetLUFS,ceil:PEAK_CEILING},[L.buffer,R.buffer]);
         const nb=c.createBuffer(2,r.L.length,buf.sampleRate);nb.getChannelData(0).set(r.L);nb.getChannelData(1).set(r.R);buf=nb;
-        a.preGain=r.gain;a.levelLUFS=r.lufs;a.levelReductionDb=r.maxReductionDb;pk=0.891;
+        a.preGain=r.gain;a.levelLUFS=r.lufs;a.levelReductionDb=r.maxReductionDb;pk=bufferTruePeak(buf);
         prepLog('mise à niveau de « '+t.name+' » : '+frNum(a.loudness.integratedLUFS)+' → '+frNum(r.lufs)+' LUFS (crêtes rabotées de '+frNum(-r.maxReductionDb)+' dB au plus)');
       }catch(e){console.warn('mise à niveau impossible',e);delete a.preGain}
     }else delete a.preGain;
   }
-  if(a)a.peak=pk;t.peak=pk;
+  if(a){a.peak=pk;a.truePeak=pk;}t.peak=pk;
   const i=S.tracks.indexOf(t);if(i>=0&&[S.cur,S.nextIdx,P.sched?.j].includes(i))t.buffer=buf;
   diagnostic('decode-end',{id:t.id});return buf;
 }
@@ -1505,7 +1508,7 @@ function deckInfo(){
       window.ondesMediaKey=key;
     }catch{}}
   }
-  $('trackMeta').textContent=c?.analysis?(isAdminView()?bpmTxt(c)+(keyTxt(c)!=='—'?' · '+keyTxt(c):'')+' · '+frNum(c.analysis.loudness.integratedLUFS)+' LUFS · ':bpmTxt(c)+' · ')+time(c.duration):'Bibliothèque vide';
+  $('trackMeta').textContent=c?.analysis?(isAdminView()?bpmTxt(c)+(keyTxt(c)!=='—'?' · '+keyTxt(c):'')+' · '+(effectiveLUFS(c.analysis)==null?'—':frNum(effectiveLUFS(c.analysis)))+' LUFS · ':bpmTxt(c)+' · ')+time(c.duration):'Bibliothèque vide';
   const p=S.mix?.res?.plan;
   $('source').textContent=p?'Moteur local · clip vérifié':'Moteur local';
   $('state').textContent=S.loading?'Préparation':paused?'Pause':inMixSafe()?'AutoMix en cours':gmInside()?'GrandMix en cours':S.playing?'Lecture':'Prêt à mixer';
