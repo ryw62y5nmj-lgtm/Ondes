@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="style.css?v=2612241140">
 <link rel="stylesheet" href="sketch.css?v=2612261300">
 <link rel="stylesheet" href="theme.css?v=1">
+<script defer src="theme.js?v=1"></script>
 </head>
 <body class="vue-client">
 <main inert>
@@ -171,6 +172,13 @@
 
 <section class="ondes-settings ondes-view" id="view-settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0">
 <h2>Réglages</h2>
+<section class="theme-picker" aria-label="Apparence"><h3>Apparence</h3><div class="theme-swatches" role="radiogroup" aria-label="Thème">
+<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="menthe" style="--sw1:#87e2d4;--sw2:#c9adfc">Menthe</button>
+<button type="button" role="radio" aria-checked="true" tabindex="0" data-theme-value="cyan-corail" style="--sw1:#4fc9e8;--sw2:#ff7a5c">Cyan · Corail</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="indigo-ambre" style="--sw1:#7b86ff;--sw2:#f5b544">Indigo · Ambre</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="acide-magenta" style="--sw1:#b8f24a;--sw2:#ff5fa2">Acide · Magenta</button>
+<button type="button" role="radio" aria-checked="false" tabindex="-1" data-theme-value="sable-terracotta" style="--sw1:#6fc9c0;--sw2:#e0805c">Sable · Terracotta</button>
+</div></section>
 
 <details style="margin:16px 0"><summary style="cursor:pointer;padding:10px">Apprentissage des transitions</summary><section id="learnPanel" class="cloud-panel learn-panel" aria-label="Apprentissage adaptatif">
 <h2>Apprentissage AutoMix et GrandMix</h2>
