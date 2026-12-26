@@ -44,6 +44,15 @@ html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true]{backgr
 .ondes-enhanced .ondes-view:not([hidden]){animation:ondesPageSweep 350ms cubic-bezier(.2,.7,.25,1) both!important}
 @media(prefers-reduced-motion:reduce){.ondes-enhanced .ondes-view:not([hidden]),html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true]{animation:none!important}}
 </style>
+<style id="ondes-cartoon-bounce">
+@keyframes ondesCartoonPage{0%{opacity:0;transform:scale(.94) rotate(-.7deg)}70%{opacity:1;transform:scale(1.012) rotate(.2deg)}100%{opacity:1;transform:none}}
+@keyframes ondesCartoonIcon{0%{transform:scale(.82) rotate(-10deg)}65%{transform:scale(1.18) rotate(5deg)}100%{transform:scale(1.09) rotate(-6deg)}}
+@keyframes ondesCartoonTab{0%{background:#fbfaf4;transform:scale(.94)}65%{background:#dceef2;transform:scale(1.025)}100%{background:#dceef2;transform:scale(1)}}
+.ondes-enhanced .ondes-view:not([hidden]){transform-origin:50% 30px;animation:ondesCartoonPage 420ms cubic-bezier(.2,.8,.25,1) both!important}
+html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true]{animation:ondesCartoonTab 380ms ease-out both}
+html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCartoonIcon 420ms ease-out both}
+@media(prefers-reduced-motion:reduce){.ondes-enhanced .ondes-view:not([hidden]),html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true],html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:none!important}}
+</style>
 </head>
 <body class="vue-client ondes-v2">
 <main inert>
