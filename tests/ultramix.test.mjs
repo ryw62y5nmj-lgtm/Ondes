@@ -285,3 +285,70 @@ test('arrangement does not deliberately restore all native instruments during th
  assert.equal(p.blocks[0].donor,p.blocks[1].donor);
  for(const b of p.blocks.slice(2)){const t=b.out[0];assert.equal(ultraGains(p,t-.02).d.other,1);assert.equal(ultraGains(p,t+.02).d.other,1)}
 });
+
+test('incompatible harmony falls back to actual verified drums only, no donor voice bass or melody',async()=>{
+ const h=fixture();h.c.analysis.key={camelot:'12B',conf:.95};
+ const r=await buildUltraMix({...h.build,candidates:[h.c],chroma:new Map([['A',chroma(1)],['C',chroma(6)]])});
+ assert.ok(r.ok,r.why);assert.ok(r.plan.blocks.every(b=>b.roles.join(',')==='drums'));
+ assert.equal(r.plan.donors.length,1);assert.equal(r.metrics.phase.length,r.plan.blocks.length);
+ assert.ok(r.metrics.cloudCalls<=ULTRA.maxCalls&&r.metrics.requestSec<=ULTRA.maxCloudSec);
+ for(const b of r.plan.blocks){const g=ultraGains(r.plan,(b.out[0]+b.out.at(-1))/2);assert.equal(g.a.bass,1);assert.equal(g.a.other,1);assert.equal(g.d.bass,0);assert.equal(g.d.other,0)}
+});
+test('one rejected phrase does not destroy verified neighbours and native fallback is sample-exact',async()=>{
+ const h=fixture();let rejected;
+ const r=await buildUltraMix({...h.build,engine:{call:async m=>{
+  const result=ultraOps[m.op](m);
+  if(m.op==='ultraInit'&&!rejected&&result.resolved.length>1){
+   const x=result.resolved[0];rejected=x.start;
+   x.roles=[];x.reason='calage donneur non confirmé';
+  }
+  return result;
+ }}});
+ assert.ok(r.ok,r.why);assert.notEqual(rejected,undefined);
+ const b=r.plan.blocks.find(b=>b.out[0]===rejected);assert.equal(b.roles.length,0);
+ assert.equal(r.metrics.phase.length,r.plan.blocks.filter(b=>b.roles.length).length);
+ assert.ok(r.plan.verifiedSec<r.plan.T&&r.plan.verifiedSec>0);
+ const start=Math.round((r.plan.start+b.out[0]+.5)*4000),end=Math.round((r.plan.start+b.out.at(-1)-.5)*4000),off=Math.round(r.plan.start*4000);
+ assert.deepEqual(r.L.slice(start-off,end-off),h.a.x.slice(start,end));
+ assert.ok(r.plan.gestures.every(g=>g.start>=b.out.at(-1)||g.end<=b.out[0]));
+});
+test('if both first donors fail, an unused compatible donor can recover without increasing the budget',async()=>{
+ const h=fixture(),e={...h.c,key:'E',name:'E'},sep=h.build.separate;let calls=0;
+ const r=await buildUltraMix({...h.build,candidates:[h.c,h.d,e],chroma:new Map([['A',chroma(1)],['C',chroma(1)],['D',chroma(1)],['E',chroma(1)]]),
+  separate:async(...a)=>{const stems=await sep(...a);if(++calls<=2){stems.drums.L.fill(0);stems.drums.R.fill(0)}return stems}});
+ assert.ok(r.ok,r.why);assert.equal(r.plan.donors[0].key,'E');
+ assert.ok(calls<=ULTRA.maxCalls&&r.metrics.requestSec<=ULTRA.maxCloudSec);
+});
+test('provisional grid gets a rhythm-only chance, but actual attacks still must validate',async()=>{
+ const h=fixture();h.a.analysis.grid.confidence=.48;h.c.analysis.grid.confidence=.48;
+ const r=await buildUltraMix({...h.build,candidates:[h.c]});assert.ok(r.ok,r.why);
+ assert.ok(r.plan.blocks.every(b=>b.roles.join(',')==='drums'));assert.ok(r.metrics.phase.length);
+ h.a.analysis.grid.confidence=.1;
+ const refused=await buildUltraMix({...h.build,candidates:[h.c]});assert.equal(refused.ok,false);
+});
+test('native quiet passage is not an artificial hole; a newly created silence is refused',()=>{
+ const sr=4000,n=sr*4,L=Float32Array.from({length:n},(_,i)=>i>=sr&&i<2*sr?0:.1*Math.sin(2*Math.PI*180*i/sr)),R=L.slice();
+ const nativeHead={L:L.slice(0,480),R:R.slice(0,480)},nativeTail={L:L.slice(-480),R:R.slice(-480)};
+ const base={sr,nativeHead,nativeTail,nativeRms:[.0707,0,.0707,.0707],clickRef:100};
+ assert.equal(ultraOps.ultraVerify({...base,L:L.slice(),R:R.slice()}).valid,true);
+ L.fill(0,2*sr,3*sr);R.fill(0,2*sr,3*sr);
+ assert.equal(ultraOps.ultraVerify({...base,L,R}).valid,false);
+});
+test('a locally unconfirmable native grid restores that phrase without losing the remaining verified stems',async()=>{
+ const h=fixture();let rejected;
+ const r=await buildUltraMix({...h.build,engine:{call:async m=>{
+  if(m.op==='ultraChunk'&&rejected===undefined){
+   const b=m.plan.blocks.find(b=>b.out[0]>=m.from&&b.out.at(-1)<=m.to);
+   if(b){
+    rejected=b.out[0]; const lo=Math.round((m.plan.start+b.out[0]-m.offset)*m.sr),hi=Math.round((m.plan.start+b.out.at(-1)-m.offset)*m.sr);
+    // Neither separated drums nor the original excerpt can prove a pulse here.
+    for(const pcm of [m.stemPCM[2],m.stemPCM[3],...m.originalPCM])new Float32Array(pcm).fill(0,lo,hi);
+   }
+  }
+  return ultraOps[m.op](m);
+ }}});
+ assert.ok(r.ok,r.why);const b=r.plan.blocks.find(b=>b.out[0]===rejected);
+ assert.equal(b.roles.length,0);assert.match(b.reason,/grille de A/);
+ assert.equal(r.metrics.phase.length,r.plan.blocks.filter(b=>b.roles.length).length);
+ assert.ok(r.plan.verifiedSec>0);
+});

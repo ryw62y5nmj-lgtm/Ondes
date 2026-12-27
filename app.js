@@ -8,7 +8,7 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612271600';
+import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612271700';
 import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270500';
 import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270900';
 
@@ -48,7 +48,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612271600');
+  const worker=createEngine('engine-worker.js?v=2612271700');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -86,7 +86,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612271600'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612271700'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -974,7 +974,7 @@ async function prepareUltraMix(gen,signal,worker){
     if(gen!==P.gen||signal.aborted||P.sched!==sc||!ultraOn()||cacheUid()!==owner)return;
     if(!r.ok){const why=String(r.why||'préparation impossible');diagnostic('ultra-refused',{message:why.slice(0,160)});ultraInfo('UltraMix indisponible : '+why.split('\n')[0].replace(/\b\w+@https?:.*/, 'erreur de traitement des pistes')+' · AutoMix conservé');return}
     if(!scheduleUltra(r,sc)){ultraInfo('UltraMix prêt trop tard · AutoMix conservé');return}
-    ultraInfo('UltraMix prêt · '+Math.round(r.plan.T)+' s · '+r.plan.donors.map(d=>d.name).join(' + ')+' · retour à A à '+time(r.plan.resume));
+    ultraInfo('UltraMix prêt · '+Math.round(r.plan.verifiedSec??r.plan.T)+' s de stems calés · '+r.plan.donors.map(d=>d.name).join(' + ')+' · retour à A à '+time(r.plan.resume));
     prepLog('UltraMix · '+r.metrics.cloudCalls+' fenêtres · '+Math.round(r.metrics.requestSec)+' s traitées · AutoMix intact');renderAll();
   }catch(e){if(gen===P.gen&&!signal.aborted&&P.sched===sc&&ultraOn()&&cacheUid()===owner)ultraInfo('UltraMix indisponible : '+String(e.message||e).slice(0,100)+' · AutoMix conservé')}
 }
@@ -1720,7 +1720,7 @@ function frame(){
       const u=P.ultra,elapsed=ctx.currentTime-u.t0,block=u.plan.blocks.find(b=>elapsed>=b.out[0]&&elapsed<b.out.at(-1)),donor=u.plan.donors.find(d=>d.key===block?.donor);
       const scene={intro:'Introduction',montee:'Montée','temps-fort':'Temps fort',respiration:'Respiration',retour:'Retour à A'}[block?.scene]||'Retour à A';
       const fx=u.plan.gestures.find(g=>elapsed>=g.start&&elapsed<g.end);
-      const note='UltraMix · '+scene+' · '+(donor?.name||'A')+' · '+time(elapsed)+' / '+time(u.plan.T)+(block?.heldRoles?.includes('bass')?' · basse de A conservée':'')+(fx?' · '+fx.type:'')+' · AutoMix prêt';
+      const note='UltraMix · '+scene+' · '+(block?.roles?.length?(donor?.name||'A'):'A original · phrase non retenue')+' · '+time(elapsed)+' / '+time(u.plan.T)+(block?.heldRoles?.includes('bass')?' · basse de A conservée':'')+(fx?' · '+fx.type:'')+' · AutoMix prêt';
       if(ultraNote!==note)ultraInfo(note);
       label='UltraMix · '+bpmTxt(a)+' · voix de A';
     }else if(inside&&sc.plan){
