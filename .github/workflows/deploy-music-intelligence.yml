@@ -36,4 +36,4 @@ jobs:
       - run: curl --fail --retry 3 https://ryw62y5nmj-lgtm--ondes-music-intelligence-api.us-east.modal.run/api/v2/health
 
       - run: modal deploy backend/stems_modal.py
-      - run: curl --fail --retry 3 https://ryw62y5nmj-lgtm--ondes-stems-stems-api.us-east.modal.run/
+      - run: curl --fail --retry 3 https://ryw62y5nmj-lgtm--ondes-stems-stems-api.us-east.modal.run/ | python -c 'import json,sys; assert json.load(sys.stdin)["monthly_quota"] == "active"; print("Monthly stems quota active")'
