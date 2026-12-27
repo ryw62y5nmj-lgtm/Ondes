@@ -55,7 +55,7 @@ test('gestures are on a downbeat, bounded and non-repeating, with energy changin
  const history=p.gestures.map(g=>g.type),next=planUltraGestures({blocks:p.blocks,history,seed:'C|D'});
  assert.ok(next.every(g=>g.type!==history.at(-1)));assert.equal(new Set(next.map(g=>g.type)).size,next.length);
  const quiet=planUltraGestures({blocks:p.blocks.map(b=>({...b,metrics:{energy:.1}})),seed:'C|D'});
- assert.ok(quiet.every(g=>g.depth===.38&&!['scratch','spinback','brake'].includes(g.type)));
+ assert.ok(quiet.every(g=>g.depth===.58&&!['scratch','spinback','brake'].includes(g.type)));
 });
 test('one distinct motif does not imply drift, repeated displaced windows do',()=>{
  const beats=Array.from({length:17},(_,i)=>.5+i*.5),sr=4000;
@@ -150,6 +150,9 @@ test('real worker message protocol transports banks and chunks and returns clean
  });
  try{
   await assert.rejects(call({op:'ultraInit',stemPCM:Array.from({length:6},()=>new ArrayBuffer(4)),sampleCount:2}),e=>e.message==='Pistes donneur : drums incomplet (4 / 4 octets, attendu 8)');
+  const sr=8000,mono=Float32Array.from({length:24*sr},(_,i)=>{const q=(i/sr)%.5;return q<.05?.4*Math.exp(-q/.018)*Math.sin(2*Math.PI*100*q):0});
+  const grid=await call({op:'ultraRecoverGrid',pcm:mono.buffer,sr,offset:10,bpm:120,priorDownbeats:[],meterKnown:false},[mono.buffer]);
+  assert.ok(grid.grid?.verifiedCells>=2);assert.equal(mono.byteLength,0);
   const h=fixture();h.build.separate.ownsBuffers=true;
   const r=await buildUltraMix({...h.build,copyTransport:true,engine:{call}});
   assert.ok(r.ok,r.why);assert.equal(r.metrics.phase.length,r.plan.blocks.length);
@@ -324,7 +327,7 @@ test('provisional grid gets a rhythm-only chance, but actual attacks still must 
  const r=await buildUltraMix({...h.build,candidates:[h.c]});assert.ok(r.ok,r.why);
  assert.ok(r.plan.blocks.every(b=>b.roles.join(',')==='drums'));assert.ok(r.metrics.phase.length);
  h.a.analysis.grid.confidence=.1;
- const refused=await buildUltraMix({...h.build,candidates:[h.c]});assert.equal(refused.ok,false);
+ const recovered=await buildUltraMix({...h.build,candidates:[h.c]});assert.ok(recovered.ok,recovered.why);assert.ok(recovered.plan.blocks.every(b=>b.roles.join(',')==='drums'));assert.equal(h.a.analysis.grid.confidence,.1);
 });
 test('native quiet passage is not an artificial hole; a newly created silence is refused',()=>{
  const sr=4000,n=sr*4,L=Float32Array.from({length:n},(_,i)=>i>=sr&&i<2*sr?0:.1*Math.sin(2*Math.PI*180*i/sr)),R=L.slice();
@@ -351,4 +354,76 @@ test('a locally unconfirmable native grid restores that phrase without losing th
  assert.equal(b.roles.length,0);assert.match(b.reason,/grille de A/);
  assert.equal(r.metrics.phase.length,r.plan.blocks.filter(b=>b.roles.length).length);
  assert.ok(r.plan.verifiedSec>0);
+});
+test('93.3 BPM with missing meter and downbeats is locally rebuilt from real attacks, not from metadata alone',async()=>{
+ const {recoverUltraClock}=await import('../ultramix.js');
+ const sr=8000,bpm=93.3,period=60/bpm,duration=78,offset=40;
+ const hits=Int32Array.from(Array.from({length:Math.floor(duration/period)},(_,i)=>Math.round((.23+i*period+(i%4===2?.008:0))*sr)));
+ const grid=recoverUltraClock(hits,sr,{offset,duration,bpm,priorDownbeats:[],meterKnown:false});
+ assert.ok(grid);assert.ok(Math.abs(grid.beatBPM-bpm)<.3);assert.ok(grid.verifiedCells>=4);
+ assert.equal(grid.meterVerified,false);assert.ok(grid.beats[0]>=offset);assert.ok(grid.downbeats.every(t=>grid.beats.includes(t)));
+ assert.equal(recoverUltraClock(new Int32Array(0),sr,{offset,duration,bpm}),null);
+ const rng=Array.from({length:30},(_,i)=>Math.round((i*2.35+(i*i%7)*.053)*sr));
+ assert.equal(recoverUltraClock(Int32Array.from(rng),sr,{offset,duration,bpm}),null);
+});
+test('both A and donor with missing meter recover locally from PCM, no B access, no global grid overwrite, verified rhythmic insert',async()=>{
+ const h=fixture();let probes=0;
+ for(const t of [h.a,h.c])Object.assign(t.analysis.grid,{confidence:.15,pulsesPerBar:null,beats:[],downbeats:[]});
+ const r=await buildUltraMix({...h.build,candidates:[h.c,h.b],engine:{call:async m=>{if(m.op==='ultraRecoverGrid')probes++;return ultraOps[m.op](m)}}});
+ assert.ok(r.ok,r.why);assert.equal(probes,2);assert.equal(h.a.analysis.grid.pulsesPerBar,null);assert.equal(h.c.analysis.grid.pulsesPerBar,null);
+ assert.ok(r.plan.verifiedSec>=8);assert.ok(r.plan.blocks.every(b=>b.roles.join(',')==='drums'));assert.ok(r.plan.gestures.length>=1&&r.plan.gestures.every(g=>['filter-up','filter-down','echo'].includes(g.type)));
+ assert.ok(r.metrics.cloudCalls<=ULTRA.maxCalls&&r.metrics.requestSec<=ULTRA.maxCloudSec);
+ assert.equal(r.metrics.phase.length,r.plan.blocks.length);
+});
+test('unknown meter with silent PCM refuses before requesting any cloud separation',async()=>{
+ const h=fixture();Object.assign(h.a.analysis.grid,{confidence:.15,pulsesPerBar:null,beats:[],downbeats:[]});
+ h.a.x.fill(0);const r=await buildUltraMix({...h.build,candidates:[h.c]});
+ assert.equal(r.ok,false);assert.match(r.why,/aucune phrase rythmique mesurée/);assert.equal(h.calls.length,0);
+});
+test('full DSP recovery at the reported 93.3 BPM with a 96 BPM donor and unreported meter',async()=>{
+ const h=fixture(),sr=8000,secs=118;
+ const make=(key,bpm,delay)=>{
+  const t=track(key,bpm,secs),period=60/bpm;
+  const x=Float32Array.from({length:sr*secs},(_,i)=>{
+   const q=((i/sr-delay)%period+period)%period;
+   return .02*Math.sin(2*Math.PI*180*i/sr)+(q<.052?.40*Math.exp(-q/.016)*Math.sin(2*Math.PI*105*q):0);
+  });
+  const buffer={length:x.length,duration:secs,sampleRate:sr,numberOfChannels:1,getChannelData:()=>x};return {...t,buffer,load:async()=>buffer};
+ };
+ const a=make('A',93.3,.07),c=make('C',96,-.02);Object.assign(a.analysis.grid,{confidence:.15,pulsesPerBar:null,beats:[],downbeats:[]});
+ const r=await buildUltraMix({...h.build,A:a,candidates:[c],exitLimit:109,earliest:30});
+ assert.ok(r.ok,r.why);assert.ok(r.plan.verifiedSec>=30);assert.ok(Math.abs(r.plan.tempoA-93.3)<.5);
+ assert.ok(r.plan.blocks.every(b=>b.roles.join(',')==='drums'));assert.ok(r.metrics.phase.every(p=>Math.abs(p.native.center-p.warped.center)<=18));
+ assert.equal(a.analysis.grid.pulsesPerBar,null);
+});
+test('UltraMix is placed as late as the measured downbeat allows with a two-second AutoMix guard',()=>{
+ const p=plan(1);assert.ok(p.ok,p.why);
+ assert.ok(155-p.end>=ULTRA.margin&&155-p.end<=ULTRA.margin+2);assert.ok(p.T>=60&&p.T<=68);
+ assert.equal(p.resume,p.end);assert.equal(p.gestures.length,2);
+ assert.ok(p.gestures.some(g=>['cut','roll','gater','scratch','spinback','brake'].includes(g.type)));
+ assert.ok(p.gestures.some(g=>['echo','filter-up','filter-down'].includes(g.type)));
+ assert.notEqual(p.gestures[0].type,p.gestures[1].type);
+});
+test('provisional meter uses two audible safe gestures instead of uncertain cuts; verified meter varies impact and colour',()=>{
+ const p=plan(1);const safe=planUltraGestures({blocks:p.blocks,safeOnly:true,seed:'safe'});
+ assert.equal(safe.length,2);assert.ok(safe.every(g=>['echo','filter-up','filter-down'].includes(g.type)&&g.depth>=.58));
+ assert.notEqual(safe[0].type,safe[1].type);
+ const cut=planUltraGestures({blocks:p.blocks,seed:'cut',excluded:['roll','gater','scratch','spinback','brake']})[0];
+ assert.equal(cut.type,'cut');assert.equal(cut.division,2);assert.ok(cut.duty<=.58&&cut.depth>=.58);
+});
+test('actual rendered UltraMix gestures change the instrumental audio and report only what is applied',async()=>{
+ const h=fixture();const wet=await buildUltraMix(h.build);assert.ok(wet.ok,wet.why);assert.equal(wet.plan.gestures.length,2);
+ const dry=await buildUltraMix({...h.build,engine:{call:async m=>ultraOps[m.op](m.op==='ultraChunk'?{...m,gestureLimit:0}:m)}});
+ assert.ok(dry.ok,dry.why);assert.equal(dry.plan.gestures.length,0);assert.equal(wet.plan.start,dry.plan.start);
+ let difference=0;for(let i=0;i<wet.L.length;i++)difference+=Math.abs(wet.L[i]-dry.L[i]);
+ assert.ok(difference>1);
+ assert.ok(wet.plan.gestures.every(g=>wet.plan.blocks.some(b=>b.roles.length&&g.start>=b.out[0]&&g.end<=b.out.at(-1))));
+});
+test('a late short arrangement is preferred to an early long one, and an excessive gap is not scheduled',()=>{
+ const a=track('A'),c=track('C'),ranked=rankUltraDonors(a,B,[c]);
+ const short=planUltraMix(a,B,ranked,{...opts,earliest:112,exitLimit:155,count:1,short:true,maxEndGap:ULTRA.maxEndGap});
+ assert.ok(short.ok,short.why);assert.ok(155-short.end<=ULTRA.margin+ULTRA.maxEndGap);
+ const early=track('A');early.analysis.audible.end=115;
+ const refuse=planUltraMix(early,B,ranked,{...opts,exitLimit:155,count:1,short:true,maxEndGap:ULTRA.maxEndGap});
+ assert.equal(refuse.ok,false);
 });
