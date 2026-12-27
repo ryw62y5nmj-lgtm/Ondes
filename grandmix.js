@@ -328,6 +328,7 @@ export function gmCut(gm,t){let c=0;for(const x of gm.cuts){if(t<=x.t0||t>=x.t1)
 // quatre temps environ, la basse et la batterie restent plus précisément calées.
 const roleFade=(gm,r)=>r==='other'?clamp(gm.beat*2,0.48,1.25):r==='bass'?clamp(gm.beat,0.24,0.65):clamp(gm.beat*0.65,0.16,0.42);
 function originalWeight(gm,t){
+  if(gm.vocalRelay)return 1-vocalRelayAmount(gm,t);
   if(gm.v===2){
     const m=gm.melodyRelease;
     // Le signal d'origine est intact avant l'annonce et après le relais.
@@ -354,6 +355,16 @@ export function gmGains(gm,t){
     for(const r of ROLES)g.A[r]=1;
     const fade=gm.integrated?Math.min(1.2,gm.T/3):Math.min(gm.bar||2,gm.T/3);
     g.D[0].drums=(gm.amount??.25)*smoothstep(t/fade)*smoothstep((gm.T-t)/fade);
+    return g;
+  }
+  if(gm.vocalRelay){
+    const v=gm.vocalRelay,amount=vocalRelayAmount(gm,t);
+    g.cut=t<v.downbeat?amount:0;
+    for(const r of ROLES){
+      g.A[r]=1-amount;
+      const start=v.entries[r],fade=Math.min(.09,gm.beat*.16);
+      g.D[0][r]=amount*smoothstep((t-start)/fade);
+    }
     return g;
   }
   if(gm.v===2){
@@ -397,6 +408,12 @@ export function gmScene(gm,t){
   if(gm.recovery)return t<0||t>=gm.T?'Morceau original':'Annonce rythmique filtrée de '+(gm.donors[0]?.name||'titre suivant')+' · titre en cours conservé';
   const k=gmStage(gm,t),c=gmCut(gm,t)>0.5,nm=i=>gm.donors[i]?.name||'?';
   if(k<0)return 'Morceau original';if(k>=gm.stages.length)return 'Retour du morceau original';
+  if(gm.vocalRelay){
+    const v=gm.vocalRelay;
+    if(t<v.start)return 'Morceau original';
+    if(t<v.downbeat)return 'Cut '+v.label+' · voix seule';
+    return 'Relais vocal · '+v.order.filter(r=>t>=v.entries[r]).map(r=>({drums:'batterie',bass:'basse',other:'instruments'})[r]).join(' + ');
+  }
   if(gm.v===2&&c)return 'Cut de l’annonce · titre original maintenu';
   if(gm.v===2&&originalWeight(gm,t)===1)return 'Morceau original';
   if(c){const x=gm.cuts.find(x=>t>x.t0&&t<x.t1);return x&&x.kind==='chop'?'Hachures : la voix continue':'Cut : voix seule'}
@@ -718,9 +735,27 @@ export const gmOps={
     const lev=m.lev||{},stats={};
     // niveau : chaque piste d'un donneur est mise au niveau de la piste qu'elle remplace (blocs actifs, ±9 dB au plus), une fois pour tout le passage
     for(let d=0;d<nd;d++)for(const r of ROLES){const key=d+'.'+r,DS=m.D[d]&&m.D[d][r];if(!DS||lev[key]!=null)continue;
-      const gate=G.D[d][r];let on=0;for(const v of gate)if(v>0.5)on++;if(on<((gm.overlapOnly||gm.nb<=4)?.55:2)*hz)continue; // courte fenêtre : mesurer au moins 550 ms de niveau actif
+      const gate=G.D[d][r];let on=0;for(const v of gate)if(v>0.5)on++;if(on<((gm.vocalRelay||gm.overlapOnly||gm.nb<=4)?.55:2)*hz)continue; // courte fenêtre : mesurer au moins 550 ms de niveau actif
       const ra=activeRms(m.A[r].L,m.A[r].R,gate,sr),rd=activeRms(DS.L,DS.R,gate,sr);
       lev[key]=rd<1e-5?1:ra<1e-4?clamp(0.5*activeRms(m.oL,m.oR,gate,sr)/rd,0.35,2.8):clamp(ra/rd,0.35,2.8);stats[key]={aDb:+DB(ra).toFixed(1),dDb:+DB(rd).toFixed(1),gainDb:+DB(lev[key]).toFixed(1)}}
+    if(gm.vocalRelay){
+      // Crossfade the original residual out with the accompaniment, preserving
+      // the separated voice itself. No donor vocal enters this bus.
+      const L=m.oL.slice(),R=m.oR.slice(),VL=new Float32Array(len),VR=new Float32Array(len);
+      if(!m.A.vocals)throw Error('Voix séparée indisponible');
+      for(const role of ROLES)if(!m.A[role]||!m.D[0]?.[role])throw Error('Piste de relais indisponible');
+      for(let i=0;i<len;i++){
+        const q=i/sr*hz,j=Math.floor(q),f=q-j,ip=x=>x[j]+(x[j+1]-x[j])*f;
+        const a=ip(G.A.drums);
+        L[i]=a*m.oL[i]+(1-a)*m.A.vocals.L[i];
+        R[i]=a*m.oR[i]+(1-a)*m.A.vocals.R[i];
+        for(const role of ROLES){
+          const b=m.D[0][role],g=ip(G.D[0][role]),lv=clamp(lev['0.'+role]??1,.5,1.6);
+          L[i]+=g*b.L[i]*lv;R[i]+=g*b.R[i]*lv;
+        }
+      }
+      return {L,R,VL,VR,lev,stats,vocShare:0,transfer:[L.buffer,R.buffer,VL.buffer,VR.buffer]};
+    }
     if(gm.v===2){
       // Remplacer uniquement la différence B−A. Une séparation imparfaite
       // des autres instruments ne peut plus altérer leur reconstruction.
@@ -897,13 +932,13 @@ export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handof
 export const GM_VARIANTS=Object.freeze({
   percussion:Object.freeze(['drums']),drums:Object.freeze(['drums']),
   groove:Object.freeze(['drums','bass']),melody:Object.freeze(['other']),
-  hybrid:Object.freeze(['other','drums','bass'])
+  hybrid:Object.freeze(['other','drums','bass']),vocalRelay:Object.freeze(['other','drums','bass'])
 });
-export function eligibleGrandMixVariants({harmonicOk=false,aligned=false,melodyOnly=false,wideTempo=false}={}){
+export function eligibleGrandMixVariants({harmonicOk=false,aligned=false,melodyOnly=false,wideTempo=false,vocalRelayOk=false}={}){
   if(melodyOnly)return harmonicOk?['melody']:[];
   const eligible=[];
   if(aligned)eligible.push('percussion','drums');
-  if(harmonicOk){eligible.push('melody');if(aligned){eligible.push('groove');if(!wideTempo)eligible.push('hybrid')}}
+  if(harmonicOk){eligible.push('melody');if(aligned){eligible.push('groove');if(!wideTempo){eligible.push('hybrid');if(vocalRelayOk)eligible.push('vocalRelay')}}}
   return eligible;
 }
 // Après la seule séparation du donneur, tester les pistes réellement présentes.
@@ -915,8 +950,8 @@ export function chooseAudibleGrandMixVariant(preferred,eligible,stems){
   const valid=v=>eligible.includes(v)&&GM_VARIANTS[v].every(r=>Number.isFinite(energy[r])&&energy[r]>=Math.max(10**(-55/20),top*.04));
   return [preferred,'groove','drums','percussion','melody','hybrid'].find(valid)||null;
 }
-export function chooseGrandMixVariant({harmonicOk=false,aligned=false,melodyOnly=false,wideTempo=false,overlapOnly=false,preferGroove=false,history=[],comboHistory=[],technique='',bias=()=>0}={}){
-  const eligible=eligibleGrandMixVariants({harmonicOk,aligned,melodyOnly,wideTempo});
+export function chooseGrandMixVariant({harmonicOk=false,aligned=false,melodyOnly=false,wideTempo=false,vocalRelayOk=false,overlapOnly=false,preferGroove=false,history=[],comboHistory=[],technique='',bias=()=>0}={}){
+  const eligible=eligibleGrandMixVariants({harmonicOk,aligned,melodyOnly,wideTempo,vocalRelayOk});
   if(!eligible.length)return null;
   const recent=history.slice(-5);
   const score=v=>{
@@ -926,6 +961,59 @@ export function chooseGrandMixVariant({harmonicOk=false,aligned=false,melodyOnly
     return (v===(preferGroove?'groove':'melody')?.2:0)+learn*.25-repeat-frequency*.6-combined*.65-(recent.at(-1)===v?3:0);
   };
   return eligible.sort((a,b)=>score(b)-score(a))[0];
+}
+// The cut belongs to A's measured downbeat, not a synthetic/shifted
+// four-beat window. All three profiles end on the same musical boundary.
+const VOCAL_CUTS=[
+  {id:'vocal-court',label:'demi-temps',beats:.5,order:['drums','bass','other'],offsets:[0,1,2]},
+  {id:'vocal-long',label:'temps entier',beats:1,order:['drums','other','bass'],offsets:[0,1,2]},
+  {id:'vocal-suspendu',label:'suspension',beats:1.5,order:['other','drums','bass'],offsets:[0,.5,1.5]}
+];
+export function vocalRelayPlan(W,grid,transitionStart,releaseEnd,recent=[]){
+  if(W.overlapOnly||W.beatPhase||!(grid?.confidence>=.5)||!grid.downbeats?.length||!grid.beats?.length)return null;
+  const profiles=[...VOCAL_CUTS].sort((a,b)=>{
+    const score=p=>recent.filter(x=>x===p.id).length+(recent.at(-1)===p.id?10:0);
+    return score(a)-score(b);
+  });
+  const startOfTransition=transitionStart-W.w0;
+  // At least the final half beat is before the transition; the downbeat
+  // itself may coincide with its start. Never infer a new measure phase.
+  for(const p of profiles){
+    const downbeats=Array.from(grid.downbeats).filter(t=>t<=transitionStart+1e-6&&t>=W.w0).reverse();
+    for(const absolute of downbeats){
+      const k=nearestIdx(grid.beats,absolute);
+      if(k<2||Math.abs(grid.beats[k]-absolute)>.015||k+3>=grid.beats.length)continue;
+      const downbeat=absolute-W.w0,start=beatAt(grid.beats,k-p.beats)-W.w0;
+      if(start<.08||startOfTransition-downbeat>W.bar*1.5)continue;
+      const entries=Object.fromEntries(p.order.map((r,i)=>[r,beatAt(grid.beats,k+p.offsets[i])-W.w0]));
+      if(Math.max(...Object.values(entries))+Math.max(.7,W.beat)>releaseEnd||downbeat>W.T-.7)continue;
+      return {...p,start,downbeat,entries,edge:Math.min(.035,(downbeat-start)*.15)};
+    }
+  }
+  return null;
+}
+function vocalRelayAmount(gm,t){
+  const v=gm.vocalRelay,m=gm.melodyRelease;
+  const rise=smoothstep((t-v.start)/v.edge);
+  let hold=1;
+  if(m.relay?.length){
+    const pts=m.relay;
+    if(t>=pts.at(-1)[0])hold=0;
+    else if(t>pts[0][0])for(let i=1;i<pts.length;i++){
+      const [a,x]=pts[i-1],[b,y]=pts[i];
+      if(t<=b){hold=x+(y-x)*clamp((t-a)/Math.max(.0001,b-a),0,1);break}
+    }
+  }else hold=1-smoothstep((t-m.t)/Math.max(.1,m.duration));
+  return rise*clamp(hold,0,1)*(1-smoothstep((t-(gm.T-.15))/.15));
+}
+export function vocalRelayAudible(stems,original,sr,start,end){
+  const v=stems?.vocals;
+  if(!v?.L||!v?.R||!original?.L||!original?.R)return false;
+  const lo=Math.max(0,Math.ceil(start*sr)),hi=Math.min(v.L.length,v.R.length,original.L.length,original.R.length,Math.floor(end*sr));
+  if(hi-lo<Math.max(1,.08*sr))return false;
+  let a=0,b=0,n=0;
+  for(let i=lo;i<hi;i+=4){a+=v.L[i]**2+v.R[i]**2;b+=original.L[i]**2+original.R[i]**2;n+=2}
+  return Number.isFinite(a+b)&&Math.sqrt(a/n)>=.006&&a>=b*.025;
 }
 export function incomingStage(W,mode,release){
   const variant=mode===true?'melody':mode===false?'groove':mode;
@@ -993,6 +1081,8 @@ async function buildGrandMixAttempt(o){
   const fadeTime=W.overlapOnly?Math.min(.5*W.bar,releaseEnd*.45):releaseDuration(o.incomingPlan)*(o.incomingPlan.aRate?.rA??1);
   const release=W.overlapOnly?releaseEnd-fadeTime:entry-W.w0;
   if(release<=0)return {ok:false,why:'aucun préambule avant le titre suivant'};
+  const relayClock=drumRelay(o.incomingPlan),relayStart=relayClock?o.incomingPlan.exit.time-W.w0+relayClock.start*(o.incomingPlan.aRate?.rA??1):release;
+  const vocalPlan=o.recoverVariants&&!o.incomingMelodyOnly?vocalRelayPlan(W,o.originalGrid||aa.grid,o.incomingPlan.exit.time,relayStart,o.recentPatterns||[]):null;
   const {stages,cuts}=incomingStage(W,rhythmOnly?'drums':true,release);
   const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.85,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
   const gm={v:2,mathematicalScore:v3,roleScores:roles,dominanceProfile:o.incomingPlan.dominanceProfile,overlapOnly:W.overlapOnly,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
@@ -1026,14 +1116,18 @@ async function buildGrandMixAttempt(o){
   const DS=[];
   let eligibleVariants=[];
   const setVariant=variant=>{
-    gm.variant=variant;
-    gm.donors[0].note=variant==='percussion'?'percussions filtrées, grosse caisse originale préservée':variant==='hybrid'?'relais instrumental hybride':variant==='groove'?'batterie et basse':variant==='melody'?'mélodie':'batterie';
+    gm.variant=variant;delete gm.vocalRelay;delete gm.pattern;
+    gm.donors[0].note=variant==='vocalRelay'?'relais vocal, instruments entrants progressifs':variant==='percussion'?'percussions filtrées, grosse caisse originale préservée':variant==='hybrid'?'relais instrumental hybride':variant==='groove'?'batterie et basse':variant==='melody'?'mélodie':'batterie';
     const stage=incomingStage(W,variant,release);
     stages[0].src=stage.stages[0].src;gm.cuts=stage.cuts;
     gm.melodyRelease={...gm.melodyRelease,roles:[...GM_VARIANTS[variant]],t:release,duration:fadeTime};
     delete gm.melodyRelease.relay;
     if(GM_VARIANTS[variant].includes('drums'))rhythmicRelay();
     else if(Number.isInteger(o.incomingPlan.dominanceProfile))rhythmicRelay('melody');
+    if(variant==='vocalRelay'){
+      gm.vocalRelay=vocalPlan;gm.pattern=vocalPlan.id;
+      gm.cuts=[{t0:vocalPlan.start,t1:vocalPlan.downbeat,kind:'vocal-relay'}];
+    }
     if(DS[0]){DS[0].roles=[...GM_VARIANTS[variant]];gm.donors[0].roles=DS[0].roles;}
   };
   for(const [i,c] of donors.entries()){
@@ -1053,10 +1147,10 @@ async function buildGrandMixAttempt(o){
     if(o.incomingMelodyOnly&&!melodicPhaseOk)
       return {ok:false,why:'phase du titre entrant non vérifiable'};
     const variant=Array.isArray(o.recentVariants)?chooseGrandMixVariant({harmonicOk:harmonicOk&&melodicPhaseOk,aligned,melodyOnly:o.incomingMelodyOnly,
-      wideTempo,overlapOnly:W.overlapOnly,preferGroove,history:o.recentVariants,comboHistory:o.recentCombinations||[],technique:o.incomingPlan?.technique,bias:preference}):
+      wideTempo,vocalRelayOk:!!vocalPlan,overlapOnly:W.overlapOnly,preferGroove,history:o.recentVariants,comboHistory:o.recentCombinations||[],technique:o.incomingPlan?.technique,bias:preference}):
       rhythmOnly?'drums':preferGroove&&!o.incomingMelodyOnly&&aligned?'groove':'melody';
     if(!variant)return {ok:false,why:'aucune combinaison de pistes compatible avec le calage mesuré'};
-    eligibleVariants=eligibleGrandMixVariants({harmonicOk:harmonicOk&&melodicPhaseOk,aligned,melodyOnly:o.incomingMelodyOnly,wideTempo});
+    eligibleVariants=eligibleGrandMixVariants({harmonicOk:harmonicOk&&melodicPhaseOk,aligned,melodyOnly:o.incomingMelodyOnly,wideTempo,vocalRelayOk:!!vocalPlan});
     setVariant(variant);
     DS.push({L:r.L,R:r.R,i0:r.i0,align:r.align,roles:ROLES.filter(rr=>stages.some(s=>s.src[rr]===i))});gm.donors[i].align=r.align;gm.donors[i].phaseVerified=melodicPhaseOk;gm.donors[i].phaseErrorBeats=anchor.phaseError;gm.donors[i].phaseErrorMs=anchor.phaseErrorMs;gm.donors[i].harmonicCoverage=h.coverage??null;gm.donors[i].clicksIn=r.clicksIn;gm.donors[i].roles=DS[i].roles;
     const activeBeats=W.beatT.map(dt=>[dt,incomingSourceAt(o.incomingPlan,W.w0+dt,anchor.rate)]).filter(p=>p[0]>=c.useA&&p[0]<=c.useB);
@@ -1096,7 +1190,18 @@ async function buildGrandMixAttempt(o){
       }
       DD.push(cut(st,w[0],w[1],d.roles));stop()
     }
-    const AS=cut(await sepTimed(oL.slice(s0,s1),oR.slice(s0,s1),sr),s0,s1,gm.melodyRelease.roles);stop();
+    const separatedA=await sepTimed(oL.slice(s0,s1),oR.slice(s0,s1),sr);stop();
+    if(gm.vocalRelay){
+      const v=gm.vocalRelay,cutStart=idx(v.start),cutEnd=idx(v.downbeat);
+      if(cutStart>=s0&&cutEnd<=s1&&!gm.vocalChecked){
+        if(!vocalRelayAudible(separatedA,{L:oL.subarray(s0,s1),R:oR.subarray(s0,s1)},sr,(cutStart-s0)/sr,(cutEnd-s0)/sr)){
+          if(k!==0)return {ok:false,why:'Relais vocal : aucune voix audible au cut',metrics:timing(true)};
+          log('GrandMix : voix absente au cut, relais instrumental sans séparation supplémentaire');setVariant('hybrid');
+        }else gm.vocalChecked=true;
+      }
+      if(gm.vocalRelay&&cutStart<r1&&!gm.vocalChecked)return {ok:false,why:'Relais vocal : voix non vérifiable au cut',metrics:timing(true)};
+    }
+    const AS=cut(separatedA,s0,s1,gm.vocalRelay?['vocals',...ROLES]:gm.melodyRelease.roles);
     const tr=[];for(const s of [AS,...DD.filter(Boolean)])for(const v of Object.values(s))tr.push(v.L.buffer,v.R.buffer);
     const r=await engine.call({op:'gmRender',sr,clipT0,i0:r0,len:r1-r0,gm,lev,A:AS,D:DD,oL:oL.slice(r0,r1),oR:oR.slice(r0,r1)},tr);stop();
     lev=r.lev;Object.assign(stats,r.stats);vs+=r.vocShare*(i1-i0);vn+=i1-i0;
