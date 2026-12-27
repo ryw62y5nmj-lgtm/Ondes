@@ -1,9 +1,10 @@
+import {tempoRelation,phaseEvidence,localPhraseHarmony} from './intelligence-v4.js';
 import {mathematicalScore,acousticCompatibility,contextualCompatibility} from './mathematical-intelligence.js?v=2612262500';
 import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612262500';
 /* Onde V9 — moteur de transition (fil principal) : planificateur, rendu hors ligne, vérificateur sur le clip réellement rendu.
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
-import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612262500';
+import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612272000';
 import {stemGains,zpf,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
 import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612270400';
@@ -62,7 +63,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612270400'){
+export function createEngine(url='engine-worker.js?v=2612272000'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -128,8 +129,8 @@ export function effectiveLUFS(a){
 }
 
 function tempoMatch(a,b,localA,localB,recovery=false,adaptive=false){
-  const tA=localA??a.grid.beatBPM,tB=localB??b.grid.beatBPM;let best=null;
-  for(const k of adaptive?[2**Math.round(Math.log2(tA/tB))]:[1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}
+  const tA=localA??a.grid.beatBPM,tB=localB??b.grid.beatBPM;
+  const best=tempoRelation(tA,tB,{adaptive});
   const g=Math.abs(best.gap),wide=Math.min(a.grid.confidence??0,b.grid.confidence??0)>=.8&&[a.grid,b.grid].every(g=>g.tempoStatus==='stable')&&Math.abs(Math.log(1+best.gap))<=.35;
   const mode=g<=CONFIG.gap.direct?'direct':g<=CONFIG.gap.ramp||wide||adaptive||(recovery&&Math.abs(Math.log(1+best.gap))<=.35)?'ramp':'echo';
   return {tA,tB,k:best.k,gap:best.gap,mode,rate:mode==='echo'?1:tA/(best.k*tB)};
@@ -1097,6 +1098,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const sVoc=spec.vocal?(secB.has(f+1)?1:secB.has(f+2)?0.8:0.5*PHB(f+1)):null;
           const score=spec.vocal?0.38*sExit+0.15*sEntry+0.37*sVoc+0.1*lvl+jitter:spec.drop?0.3*sExit+0.12*sEntry+0.33*sDrop+0.17*aLive+0.08*lvl+jitter:0.5*sExit+0.3*sEntry+0.2*lvl+jitter;
           const evidence=route?localEvidence(a,b,e,f,N,local.k):null;
+          const phraseHarmony=localPhraseHarmony(a,b,e,f,N,local.k);
           // Une annonce ne doit pas faire sauter un couplet. Seule une intro détectée est admissible.
           if(route&&f>fFirst&&(!sectionProfile.intro.seconds||f-fFirst>8||tf-b.audible.start>24))continue;
           const preview=route&&opts.grandMix&&['natural','guarded','separate'].includes(route.kind)&&f>fFirst&&tf-b.audible.start>=1.9*iB.barDur/local.k ? .105:0;
@@ -1106,7 +1108,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
             (introSection&&tf<=introSection.end+0.1?0.035*sectionProfile.intro.confidence:0);
           const doubleHint=tech==='blend-eq'&&[...dropsA].some(d=>d-e>=2&&d-e<=N-2&&
             dropsB.has(f+(d-e)/local.k))?0.25:0;
-          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,score:score+(evidence?.bonus||0)+preview+roleBonus+doubleHint-.22*energyPenalty-(fixedTiming?.score||0)*.9,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts&&gridPts.length>2,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
+          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,score:score+(evidence?.bonus||0)+(phraseHarmony?(phraseHarmony.score-.5)*phraseHarmony.coverage*.12:0)+preview+roleBonus+doubleHint-.22*energyPenalty-(fixedTiming?.score||0)*.9,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts&&gridPts.length>2,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
         }
       }
       if(cands.length){cands.sort((x,y)=>y.score-x.score);byN.push({N,cands});if(byN.length>=(fixed?8:typeof opts.grandMixFeasible==='function'&&sync?8:4))break}
@@ -1530,7 +1532,7 @@ export function rhythmicResidual(align){
   // Les petites zones très peu percussives ne donnent pas de phase fiable ;
   // exploiter les zones mesurables sans inventer des valeurs dans le silence.
   const values=[align?.afterMs,align?.afterFirstMs??align?.firstHalfMs,align?.afterSecondMs??align?.secondHalfMs,
-    ...(align?.windows||[]).filter(w=>Number.isFinite(w.r)&&w.r>=.35).map(w=>w.ms)].filter(Number.isFinite);
+    ...phaseEvidence((align?.windows||[]).filter(w=>Number.isFinite(w.r)&&w.r>=.35).sort((a,b)=>a.t-b.t)).map(w=>w.ms)].filter(Number.isFinite);
   return values.length?Math.max(...values.map(Math.abs)):0;
 }
 
@@ -1540,7 +1542,7 @@ export function rhythmicResidual(align){
 // vitesses restent continues et la rampe de sortie initiale reste intacte.
 export function phaseCorrectionPoints(base,windows,overlap,{strength=1,maxRateDelta=.08,advance=0}={}){
   if(!Array.isArray(base)||base.length<2||!(overlap>0))return null;
-  const evidence=(windows||[]).map(w=>({...w,t:w.t+advance})).filter(w=>Number.isFinite(w.t)&&w.t>0&&w.t<overlap&&Number.isFinite(w.ms)&&Math.abs(w.ms)<=150&&w.r>=.35).sort((a,b)=>a.t-b.t);
+  const evidence=phaseEvidence((windows||[]).map(w=>({...w,t:w.t+advance})).filter(w=>Number.isFinite(w.t)&&w.t>0&&w.t<overlap&&Number.isFinite(w.ms)&&Math.abs(w.ms)<=150&&w.r>=.35).sort((a,b)=>a.t-b.t));
   if(evidence.length<3||Math.max(...evidence.map(w=>w.ms))-Math.min(...evidence.map(w=>w.ms))<3)return null;
   const at=(points,t)=>{
     if(t<=points[0][0])return points[0][1];

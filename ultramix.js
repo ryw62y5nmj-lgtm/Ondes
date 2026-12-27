@@ -1,7 +1,8 @@
+import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
 import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612270500';
+import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612272000';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
 import {planUltraGestures} from './dj-fx-plan.js?v=2612271800';
 import {applyDjEffect} from './effects.js?v=2612270400';
@@ -129,7 +130,7 @@ export function ultraMetrics(a,b,{factor,history=[],key,fromA=0,toA=Infinity,fro
 }
 const identity=t=>t?.key;
 function bestFactor(a,b){
- return [1,2,.5].map(factor=>({factor,error:Math.abs(Math.log2(b.bpm/a.bpm/factor))})).sort((x,y)=>x.error-y.error)[0];
+ const fit=tempoRelation(a.bpm,b.bpm,{factors:[1,.5,2]});return {factor:1/fit.k,error:fit.error};
 }
 export function rankUltraDonors(A,B,candidates,{recent=[],log=()=>{},rhythmOnly=false}={}){
  const a=grid(A.analysis,rhythmOnly),seen=new Set([identity(A),identity(B)]),ranked=[];
@@ -149,7 +150,7 @@ export function rankUltraDonors(A,B,candidates,{recent=[],log=()=>{},rhythmOnly=
   ranked.push({track:t,factor:fit.factor,metrics,rhythmOnly,...score});
   log('UltraMix · candidat '+name+' : '+score.score.toFixed(1)+' / 100 · couverture '+Math.round(score.coverage*100)+' % · '+JSON.stringify(metrics));
  }
- ranked.sort((x,y)=>y.score-x.score);
+ ranked.sort((x,y)=>evidenceRank(y.score,y.coverage)-evidenceRank(x.score,x.coverage));
  for(const x of ranked.slice(ULTRA.maxCandidates))log('UltraMix · refus '+(x.track.name||x.track.key)+' : hors présélection bornée');
  return ranked.slice(0,ULTRA.maxCandidates);
 }

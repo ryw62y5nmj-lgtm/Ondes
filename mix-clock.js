@@ -58,3 +58,15 @@ export function grandMixAudioTime(plan,clip,source,skipStart,tG0){
   if(source<leadStart)return tG0+source-skipStart;
   return clip.tStart+leadElapsedAtSource(plan.preSec??0,rate,source-leadStart);
 }
+
+// Inverse source clock for diagnostics and seeking, using the same positive
+// piecewise-linear rate law as the rendered PCM.
+export function elapsedAtSource(points,source){
+ if(!points?.length||!Number.isFinite(source)||points.some(([t,r],i)=>!Number.isFinite(t)||!Number.isFinite(r)||r<=0||(i&&t<=points[i-1][0])))return NaN;
+ if(source<=rateIntegral(points,points[0][0]))return source/points[0][1];
+ const end=points.at(-1),last=rateIntegral(points,end[0]);
+ if(source>=last)return end[0]+(source-last)/end[1];
+ let lo=points[0][0],hi=end[0];
+ for(let i=0;i<48;i++){const m=(lo+hi)/2;if(rateIntegral(points,m)<source)lo=m;else hi=m}
+ return (lo+hi)/2;
+}

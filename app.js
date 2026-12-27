@@ -1,16 +1,17 @@
+import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
-import {collectivePrior,personalEvidence} from './collective-learning.js?v=2612251320';
-import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition,grandMixSourceTime,grandMixAudioTime} from './mix-clock.js?v=2612262500';
+import {collectivePrior} from './collective-learning.js?v=2612251320';
+import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition,grandMixSourceTime,grandMixAudioTime} from './mix-clock.js?v=2612272000';
 import {fitRanker,scoreRanker,personalVoteBias} from './transition-ranker.js?v=2612271200';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612271800';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270500';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270900';
+import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612272000';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612272000';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612272000';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-12',DB_NAME='onde-v9';
@@ -48,7 +49,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612271800');
+  const worker=createEngine('engine-worker.js?v=2612272000');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -86,7 +87,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612271800'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612272000'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -336,7 +337,7 @@ function serverBiasV3(ctx,tech){
   if(!learn.enabled||!learningUid()||ACC.statsUid!==learningUid())return 0;
   const r=ACC.statsV3.find(x=>x.ctx===ctx&&x.tech===tech);if(!r)return 0;
   const n=Math.max(0,Number(r.measured)||0),ok=Math.max(0,Math.min(n,Number(r.successes)||0));
-  const measured=personalEvidence(r,ownEvents(learn.obs).filter(x=>!x.sent&&x.ctx===ctx&&x.tech===tech)).score;
+  const measured=technicalBias(ownEvents(learn.obs),ctx,tech);
   const rating=r.rating==null?0:Math.max(-1,Math.min(1,Number(r.rating)||0));
   const pending=ownEvents(learn.fb).filter(f=>!f.sent&&f.ctx===ctx&&f.tech===tech&&f.kind==='avis');
   const recent=pending.length?pending.reduce((a,f)=>a+f.v,0)/pending.length:0;
@@ -372,9 +373,9 @@ const ctxText=k=>k.split('|').map(x=>CTX_TXT[x]||x).join(', ');
 function learnBias(ctx){
   if(!learn.enabled||!ctx)return null;
   const bias={},add=(t,v)=>{bias[t]=(bias[t]||0)+v};
-  for(const f of ownEvents(learn.fb).filter(f=>f.kind==='auto'))add(f.tech,(f.ctx===ctx?1:0.25)*(f.v>0?1:-1.5)*0.5); // avis automatiques : moitié du poids
+  // Les interruptions et la durée d’écoute ne sont pas des avis musicaux.
   const by={};for(const o of ownEvents(learn.obs))if(o.ctx===ctx)(by[o.tech]=by[o.tech]||[]).push(o.passed?1:0);
-  for(const [t,a] of Object.entries(by))if(a.length>=3)add(t,2*(a.reduce((x,y)=>x+y,0)/a.length-0.5));
+  for(const t of Object.keys(by))add(t,technicalBias(ownEvents(learn.obs),ctx,t));
   const trained=localRanker();
   const votes=ownEvents(learn.fb);
   const preference=t=>trained.ready?2*scoreRanker(trained,ctx,t):personalVoteBias(votes,ctx,t);
@@ -398,7 +399,7 @@ function recordAttempts(i,j,log){
   // Une seule observation par technique et par préparation, même après plusieurs essais.
   const attempts=new Map();
   for(const x of log)if(!x.skipped&&x.technique&&(!attempts.has(x.technique)||x.passed))attempts.set(x.technique,x);
-  for(const x of attempts.values())learn.obs.push({id:uuid(),kind:'mesure',owner:learningUid(),ctx,tech:x.technique,dominanceProfile:x.dominanceProfile,sweepProfile:x.sweepProfile,passed:!!x.passed,t:Date.now(),pair});
+  for(const x of attempts.values())learn.obs.push({id:uuid(),kind:'mesure',version:EVIDENCE_VERSION,owner:learningUid(),ctx,tech:x.technique,dominanceProfile:x.dominanceProfile,sweepProfile:x.sweepProfile,passed:!!x.passed,t:Date.now(),pair});
   learn.obs=learn.obs.slice(-400);saveLearn();renderLearn();queueFlush();
 }
 function renderLearn(){

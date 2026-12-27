@@ -1,4 +1,4 @@
-import {makeFFT} from './analysis.js?v=2612262500';
+import {makeFFT} from './analysis.js?v=2612272000';
 /* Ondes — traitements audio du worker, identiques sur tous les navigateurs (aucun nœud WebAudio automatisé) :
    étirement WSOLA avec verrouillage des attaques, filtres à variable d'état, platines A/B, limiteur à anticipation. Aucun Math.random. */
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));

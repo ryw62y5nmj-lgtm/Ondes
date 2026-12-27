@@ -31,11 +31,11 @@ test('le fondu filtré conserve ses extrémités',()=>{
 });
 
 test('GrandMix couvre le recouvrement entier, même avec tempo modifié',()=>{
- assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10}),110.3);
- assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10,aRate:{rA:1.05}}),110.8);
+ assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10,spectralSweep:true}),110);
+ assert.equal(grandMixHandoffEnd({exit:{time:100},Lo:10,spectralSweep:true,aRate:{rA:1.05}}),110.5);
  const beats=Array.from({length:801},(_,i)=>i*.5);
  const a={grid:{beatBPM:120,confidence:1,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}};
- const end=grandMixHandoffEnd({exit:{time:300},Lo:10});
+ const end=grandMixHandoffEnd({exit:{time:300},Lo:10,spectralSweep:true});
  const w=gmWindow(a,30,end+5,()=>0,end);
  assert.equal(w.ok,true);assert.ok(w.w1>=end);
 });
@@ -49,12 +49,12 @@ import {incomingMelodyAnchor} from './grandmix.js';
 test('la mélodie entrante rejoint son point de lecture sur la grille',()=>{
  const beats=Array.from({length:801},(_,i)=>i*.5);
  const song={durationSec:400,audible:{start:0,end:400},grid:{beatBPM:120,confidence:1,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}};
- const a=incomingMelodyAnchor(song,song,{i0:80,nb:8},{exit:{time:50},entry:{time:30}});
+ const a=incomingMelodyAnchor(song,song,{i0:80,nb:8,w0:40,w1:56},{exit:{time:50},entry:{time:30}});
  assert.equal(a.j,40);assert.equal(a.q,1);
- assert.equal(incomingMelodyAnchor(song,song,{i0:0,nb:8},{exit:{time:50},entry:{time:0}}),null);
+ assert.equal(incomingMelodyAnchor(song,song,{i0:0,nb:8,w0:0,w1:16},{exit:{time:50},entry:{time:0}}),null);
 });
 test('la mélodie annoncée s’efface au relais',()=>{
- const m={...gm,melodyRelease:{donor:0,t:8,bar:2}};
- assert.equal(gmGains(m,8).D.reduce((s,d)=>s+d.other,0),0.5);
+ const m={...gm,melodyRelease:{donor:1,t:8,bar:2}};
+ assert.equal(gmGains(m,8).D.reduce((s,d)=>s+d.other,0),0.75);
  assert.equal(gmGains(m,9).D[1].other,0);
 });

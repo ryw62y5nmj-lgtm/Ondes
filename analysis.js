@@ -329,12 +329,12 @@ const KK_MAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],KK_MI
 const TP_MAJ=[0.748,0.060,0.488,0.082,0.670,0.460,0.096,0.715,0.104,0.366,0.057,0.400],TP_MIN=[0.712,0.084,0.474,0.618,0.049,0.460,0.105,0.747,0.404,0.067,0.133,0.330]; // Temperley (Kostka-Payne)
 const NOTES_FR=['Do','Do♯','Ré','Mi♭','Mi','Fa','Fa♯','Sol','La♭','La','Si♭','Si'];
 export const camelotOf=(pc,minor)=>{const rel=minor?(pc+3)%12:pc;return (((rel*7)+7)%12+1)+(minor?'A':'B')};
-export function keyOf(mono){
+export function keyOf(mono,bars=[],localChroma=null){
   // 1) pics spectraux interpolés (fenêtre 4096 à 22 050 Hz, 40 Hz – 3,5 kHz : les basses portent souvent la tonique en rap) ; 2) accordage estimé (beaucoup de samples ne sont pas en La 440) ;
   // 3) chroma pondéré (chaque pic réparti sur les deux demi-tons voisins, sous-harmoniques 2 à 4 ajoutées) ; 4) profils Krumhansl-Kessler et Temperley combinés.
   const N=4096,hop=2048,fft=makeFFT(N),re=new Float64Array(N),im=new Float64Array(N),win=new Float64Array(N);
   for(let i=0;i<N;i++)win[i]=0.5-0.5*Math.cos(2*Math.PI*i/N);
-  const k0=Math.ceil(40*N/SR),k1=Math.floor(3500*N/SR),peaks=[];let frames=0;
+  const k0=Math.ceil(40*N/SR),k1=Math.floor(3500*N/SR),peaks=[],frameBars=[];let frames=0,bar=-1;
   for(let st=0;st+N<=mono.length;st+=hop){
     let e=0;for(let i=0;i<N;i++){const v=mono[st+i]*win[i];re[i]=v;im[i]=0;e+=v*v}
     if(e<1e-6)continue;
@@ -344,20 +344,23 @@ export function keyOf(mono){
     for(let k=k0;k<=k1;k++){const m=mag[k];if(m>mag[k-1]&&m>=mag[k+1]&&m>mx*0.03){
       const a=Math.log(mag[k-1]+1e-12),b=Math.log(m),c=Math.log(mag[k+1]+1e-12),d=0.5*(a-c)/(a-2*b+c||1e-12);
       fr.push((k+clamp(d,-0.5,0.5))*SR/N,Math.log(m/(mx*0.03)))}}
-    peaks.push(Float32Array.from(fr));frames++;
+    while(bar+1<bars.length&&bars[bar+1]<=(st+N/2)/SR)bar++;
+    peaks.push(Float32Array.from(fr));frameBars.push(bar);frames++;
   }
   if(!frames)return null;
   // accordage : écart moyen (circulaire) des pics au demi-ton tempéré le plus proche
   let cx=0,cy=0;for(const fr of peaks)for(let i=0;i<fr.length;i+=2){const m=12*Math.log2(fr[i]/440),ph=2*Math.PI*(m-Math.round(m));cx+=fr[i+1]*Math.cos(ph);cy+=fr[i+1]*Math.sin(ph)}
   const tune=Math.atan2(cy,cx)/(2*Math.PI); // en demi-tons, entre −0,5 et 0,5
   const chroma=new Float64Array(12);
-  for(const fr of peaks){const f=new Float64Array(12);let sum=0;
+  const barChroma=bars.map(()=>new Float64Array(12));
+  for(let pi=0;pi<peaks.length;pi++){const fr=peaks[pi],f=new Float64Array(12);let sum=0;
     for(let i=0;i<fr.length;i+=2){
       for(const [h,wh] of [[1,1],[2,0.6],[3,0.36],[4,0.22]]){
         const m=12*Math.log2(fr[i]/h/440)-tune+69,base=Math.floor(m),q=m-base,w=fr[i+1]*wh;
         if(fr[i]/h<38)continue;
         const c0=((base%12)+12)%12,c1=(c0+1)%12,w0=Math.cos(q*Math.PI/2)**2;f[c0]+=w*w0;f[c1]+=w*(1-w0);sum+=w}}
-    if(sum>0){let mf=0;for(let c=0;c<12;c++)if(f[c]>mf)mf=f[c];for(let c=0;c<12;c++)chroma[c]+=f[c]/mf}}
+    if(sum>0){let mf=0;for(let c=0;c<12;c++)if(f[c]>mf)mf=f[c];for(let c=0;c<12;c++){chroma[c]+=f[c]/mf;if(frameBars[pi]>=0)barChroma[frameBars[pi]][c]+=f[c]/mf}}}
+  if(localChroma)for(const row of barChroma){const total=row.reduce((a,b)=>a+b,0);localChroma.push(total>0?Array.from(row,v=>+(v/total).toFixed(5)):null)}
   const cs=Array.from(chroma,v=>v/frames),corr=(a,b)=>{const ma=mean(a),mb=mean(b);let x=0,y=0,z=0;for(let i=0;i<12;i++){x+=(a[i]-ma)*(b[i]-mb);y+=(a[i]-ma)**2;z+=(b[i]-mb)**2}return y>0&&z>0?x/Math.sqrt(y*z):0};
   const rot=(p,pc)=>p.map((_,i)=>p[(i-pc+12)%12]);
   const sc=[];for(let pc=0;pc<12;pc++)for(const minor of [false,true]){
@@ -499,6 +502,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   const octaveMargin=octaveRival?best.score-octaveRival.score:1;
   const conf=clamp(Math.min(clamp(maxEnh/0.55),0.20*hit+0.15*clamp(1-cv*20)+0.20*meter.confidence+0.25*best.observed+0.20*clamp(margin/0.2)));
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
+  const chroma=[],key=keyOf(mono,bars,chroma);
   return {
     version:'v9-tempo11',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
@@ -508,10 +512,10 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
       beats,downbeats,extrapolatedBeats,downbeatShift:dbShift,tempoCurve:curve.map(c=>({t:+c.t.toFixed(2),bpm:+(c.bpm*(ppb?4/ppb:1)).toFixed(2)})),stabilityCV:+cv.toFixed(5),hitRate:+hit.toFixed(3),
       tempoMargin:+(best.score-(alt?alt.score:0)).toFixed(3),tempoAltPulseBPM:alt?+(60/alt.mi).toFixed(2):null,octaveCandidates:octave,trials:trials.map(t=>({pulseBPM:+(60/t.mi).toFixed(2),hit:+t.hit.toFixed(3),cv:+t.cv.toFixed(4),meterConf:t.meter.confidence,acfSupport:+t.support.toFixed(2),ppb:t.meter.pulsesPerBar,score:+t.score.toFixed(3)})),acfTop:cands.slice().sort((a,b)=>b.acf-a.acf).filter((c,i,all)=>all.every((d,j)=>j>=i||Math.abs(d.bpm-c.bpm)>3||d.acf<c.acf)).slice(0,5),
       meter,confidence:+conf.toFixed(3),tempoStatus,octaveMargin:+octaveMargin.toFixed(3),observedPulseRate:+best.observed.toFixed(3)},
-    perBar:{barLUFS:sec.barLU,...local},
+    perBar:{barLUFS:sec.barLU,...local,chroma},
     sections:sec.sections,novelty:sec.novelty,
     mixPoints:{exits:top(exits),entries:top(entries)},
-    key:keyOf(mono),stems:{status:'none'},profile:{percussive:null,gridStable:cv<0.01&&hit>0.9,speech:false,liveLike:cv>=0.01}
+    key,stems:{status:'none'},profile:{percussive:null,gridStable:cv<0.01&&hit>0.9,speech:false,liveLike:cv>=0.01}
   };
 }
 
