@@ -3,17 +3,17 @@
 import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612270600';
 import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612270500';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
-import {planUltraGestures} from './dj-fx-plan.js?v=2612271100';
+import {planUltraGestures} from './dj-fx-plan.js?v=2612271800';
 import {applyDjEffect} from './effects.js?v=2612270400';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
 const ROLES=['drums','bass','other'];
 
-export const ULTRA=Object.freeze({minSec:60,maxSec:90,shortMinSec:40,protectedStretch:1.45,maxRequestSec:30,maxCloudSec:120,maxCalls:5,pad:.65,overlap:.045,maxStretch:1.28,minListen:30,margin:4,maxCandidates:5,maxBankSec:18,maxSamples:4.8e6});
+export const ULTRA=Object.freeze({minSec:60,maxSec:90,shortMinSec:40,protectedStretch:1.45,maxRequestSec:30,maxCloudSec:120,maxCalls:5,pad:.65,overlap:.045,maxStretch:1.28,minListen:30,margin:2,maxEndGap:12,maxCandidates:5,maxBankSec:18,maxSamples:4.8e6});
 const nearest=(a,t)=>{let l=0,r=a.length-1;while(r-l>1){let m=(l+r)>>1;if(a[m]<t)l=m;else r=m}return Math.abs(a[l]-t)<=Math.abs(a[r]-t)?l:r};
 function grid(a,provisional=false){
  const g=a?.grid,b=g?.beats,d=g?.downbeats;
- if(!g||!(g.confidence>=(provisional?.42:.55))||![4,8].includes(g.pulsesPerBar)||!b||!d||b.length<17||d.length<5||!(g.beatBPM>=40&&g.beatBPM<=240))return null;
+ if(!g||(!provisional&&g.source==='ultra-local')||!(g.confidence>=(provisional?.42:.55))||![4,8].includes(g.pulsesPerBar)||!b||!d||b.length<17||d.length<5||!(g.beatBPM>=40&&g.beatBPM<=240))return null;
  const bs=Array.from(b),db=Array.from(d).map(t=>nearest(bs,t)).filter((i,k,l)=>Math.abs(bs[i]-d[k])<.018&&(!k||i>l[k-1]));
  if(db.length<5||bs.some((t,i)=>!Number.isFinite(t)||(i&&t<=bs[i-1])))return null;
  return {beats:bs,db,bpm:g.beatBPM};
@@ -161,9 +161,9 @@ function placements(A,{earliest,exitLimit,sr,minSec=ULTRA.shortMinSec,minBlocks=
  for(let e=0;e<a.db.length;e+=1){
   const end=a.db[e],endSec=a.beats[end];
   if(endSec>endLimit)break;
-  // Phrase ends are four-bar boundaries relative to the measured section
-  // origin. Strong detected phrase boundaries take priority over regular ones.
-  if(e%4!==0&&!A.analysis.sections?.some(s=>s.endBar===e))continue;
+  // Any measured downbeat can end a four-bar arrangement. This avoids
+  // a needless gap of up to four bars before the scheduled AutoMix.
+  const phraseEnd=e%4===0||A.analysis.sections?.some(s=>s.endBar===e);
   for(let n=minBlocks;n<=16;n++){
    const start=end-16*n;if(start<0||!fourBars(a,start,n*4)||!validBeats(a.beats,start,end))continue;
    const startSec=a.beats[start],T=endSec-startSec;
@@ -173,11 +173,11 @@ function placements(A,{earliest,exitLimit,sr,minSec=ULTRA.shortMinSec,minBlocks=
    const chunks=makeChunks(times,startSec,T);
    const requestSec=chunks.reduce((n,c)=>n+c.to-c.from+2*ULTRA.pad,0);
    const phrase=A.analysis.perBar?.phraseStrength?.[e]??.5;
-   const score=mathematicalScore({rhythm:1,energy:clamp(1-Math.abs(T-64)/64,0,1),diversity:phrase}).score;
-   out.push({start:startSec,end:endSec,T,span:T,resume:endSec,times,chunks,requestSec,cloudCalls:chunks.length,barCount:4*n,score:score-(T<ULTRA.minSec?20:0),startBar:a.db.indexOf(start),tempoA:a.bpm});
+   const score=mathematicalScore({rhythm:1,energy:clamp(1-Math.abs(T-60)/60,0,1),diversity:phrase}).score;
+   out.push({start:startSec,end:endSec,T,span:T,resume:endSec,times,chunks,requestSec,cloudCalls:chunks.length,barCount:4*n,score:score+(phraseEnd?1:0)-(T<ULTRA.minSec?20:0),endGap:exitLimit-ULTRA.margin-endSec,phraseEnd,startBar:a.db.indexOf(start),tempoA:a.bpm,provisionalMeter:A.analysis.grid.source==='ultra-local'&&!A.analysis.grid.meterVerified});
   }
  }
- return out.sort((a,b)=>b.score-a.score||b.start-a.start);
+ return out.sort((a,b)=>(a.endGap+(a.phraseEnd?0:1.2))-(b.endGap+(b.phraseEnd?0:1.2))||Math.abs(a.T-60)-Math.abs(b.T-60)||b.score-a.score||b.start-a.start);
 }
 function bankOptions(A,w,row,aChroma,bChroma,fixed=null){
  const B=row.track,b=grid(B.analysis,row.rhythmOnly),factor=row.factor,opts=[];
@@ -243,13 +243,13 @@ function arrange(w,banks,recent){
  }
  const p={...w,ok:true,mode:'recomposition',donors:banks.map(({blocks,...b})=>b),blocks,phrases};
  p.cloudCalls+=banks.length;p.requestSec+=banks.reduce((s,b)=>s+b.cost,0);
- p.gestures=planUltraGestures({blocks,history:recent,seed:banks.map(b=>b.key).join('|')});
+ p.gestures=planUltraGestures({blocks,history:recent,seed:banks.map(b=>b.key).join('|'),safeOnly:w.provisionalMeter});
  return p;
 }
-export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,chromas=new Map(),recent=[],budget={calls:ULTRA.maxCalls,sec:ULTRA.maxCloudSec},count=2,onlyKeys=null,short=false}={}){
+export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,chromas=new Map(),recent=[],budget={calls:ULTRA.maxCalls,sec:ULTRA.maxCloudSec},count=2,onlyKeys=null,short=false,maxEndGap=Infinity}={}){
  const all=placements(A,{earliest,exitLimit,sr,...(short?{minSec:0,minBlocks:1}:{})});
- const eligible=all.filter(w=>w.cloudCalls+count<=budget.calls&&w.requestSec<budget.sec);
- const opts=[...eligible.filter(w=>w.T>=ULTRA.minSec).slice(0,12),...eligible.filter(w=>w.T>=ULTRA.shortMinSec&&w.T<ULTRA.minSec).slice(0,12),...(short?eligible.filter(w=>w.T<ULTRA.shortMinSec).slice(0,24):[])];
+ const eligible=all.filter(w=>w.endGap<=maxEndGap&&w.cloudCalls+count<=budget.calls&&w.requestSec<budget.sec);
+ const opts=eligible.slice(0,short?48:24);
  for(const w of opts){
   if(w.cloudCalls+count>budget.calls)continue;
   const rows=ranked.filter(r=>r.track.key!==A.key&&r.track.key!==B.key&&!r.track.noMix&&(!onlyKeys||onlyKeys.includes(r.track.key))).map(r=>bankOptions(A,w,r,aChroma,chromas.get(r.track.key))).filter(x=>x.length);
@@ -266,15 +266,15 @@ export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,c
 // A failed second bank must never cause us to buy the first bank again.
  // Re-evaluate the exact retained source range, not a truncated ranked list.
  // Search complete/native phrase boundaries, longest useful durations first.
-export function recoveryUltraPlans(A,ranked,retained,original,{earliest,exitLimit,sr,aChroma,chromas,recent=[],budget}){
+export function recoveryUltraPlans(A,ranked,retained,original,{earliest,exitLimit,sr,aChroma,chromas,recent=[],budget,maxEndGap=Infinity}){
  const row=ranked.find(r=>r.track.key===retained.key);
  if(!row||!budget||budget.calls<=0||budget.sec<=0)return {plans:[],why:'budget de séparation épuisé'};
  const all=placements(A,{earliest,exitLimit,sr,minSec:0,minBlocks:1});
- const affordable=all.filter(w=>w.cloudCalls<=budget.calls&&w.requestSec<=budget.sec);
+ const affordable=all.filter(w=>w.endGap<=maxEndGap&&w.cloudCalls<=budget.calls&&w.requestSec<=budget.sec);
  if(!affordable.length)return {plans:[],why:all.length?'budget restant insuffisant pour une phrase':'aucune fin de phrase disponible avant AutoMix'};
  // Favor the original slot, then the longest affordable phrase; shorter
  // alternatives are useful when the surviving donor only matches locally.
- affordable.sort((a,b)=>Number(b.start===original.start&&b.end===original.end)-Number(a.start===original.start&&a.end===original.end)||Math.min(60,b.T)-Math.min(60,a.T)||b.score-a.score);
+ affordable.sort((a,b)=>Number(b.start===original.start&&b.end===original.end)-Number(a.start===original.start&&a.end===original.end)||a.endGap-b.endGap||Math.min(60,b.T)-Math.min(60,a.T)||b.score-a.score);
  const plans=[],lengths=new Set();
  for(const w of affordable){
   const cells=w.times.length;if(lengths.has(cells))continue;
@@ -345,6 +345,76 @@ export function ultraAttackClock(onsets,beats,sr){
  }).filter(x=>x.support>=3&&beats.every(t=>Math.abs(x.at(t))<=95)).sort((a,b)=>b.support-a.support||a.loss-b.loss);
  return models[0]||null;
 }
+// Local recovery uses the displayed tempo only as a hypothesis. The
+// audio must independently support a full four-bar cell. No global
+// analysis, BPM or AutoMix plan is overwritten.
+export function recoverUltraClock(onsets,sr,{offset=0,duration,bpm,priorDownbeats=[],meterKnown=false,preferLate=false}={}){
+ if(!(bpm>=40&&bpm<=240&&duration>0)||onsets.length<12)return null;
+ const hits=Array.from(onsets,x=>x/sr).filter(t=>t>=0&&t<duration);
+ if(hits.length<12)return null;
+ let best=null;
+ const search=(start,end,hint,radius=12)=>{
+  const segment=hits.filter(t=>t>=start&&t<end);
+  if(segment.length<12)return;
+  for(let k=-radius;k<=radius;k++){
+   const period=60/(hint*(1+k*.0025)),bins=Math.max(24,Math.round(period/.009)),hist=new Float64Array(bins);
+   for(const t of segment){const q=Math.round(((t-start)%period)/period*bins)%bins;hist[q]++}
+   const peaks=Array.from({length:bins},(_,i)=>i).sort((a,b)=>
+    (hist[(b+bins-1)%bins]+hist[b]+hist[(b+1)%bins])-(hist[(a+bins-1)%bins]+hist[a]+hist[(a+1)%bins])).slice(0,3);
+   for(const q of peaks){
+    const first=start+q/bins*period;
+    const obs=[],all=[];
+    for(let n=0,t=first;t<end;n++,t=first+n*period){
+     if(t<start+.08||t>end-.08)continue;
+     const h=segment[nearest(segment,t)],e=h-t;
+     all.push(t);if(Math.abs(e)<=.052)obs.push({n,t:h,e});
+    }
+    if(all.length<17||obs.length<Math.max(12,all.length*.57))continue;
+    const shift=median(obs.map(x=>x.e)),err=median(obs.map(x=>Math.abs(x.e-shift)));
+    if(err>.025)continue;
+    // Locate a continuous run of independently verified four-bar cells.
+    const beats=all.map(t=>t+shift);let downbeatResidue=null,meterVerified=false;
+    const votes=[0,0,0,0];
+    for(const d of priorDownbeats){const t=d-offset;if(t<beats[0]||t>beats.at(-1))continue;const i=nearest(beats,t);if(Math.abs(beats[i]-t)<.065)votes[i%4]++}
+    const order=[0,1,2,3].sort((a,b)=>votes[b]-votes[a]);
+    if(votes[order[0]]>=3&&votes[order[0]]>=votes[order[1]]*2){downbeatResidue=order[0];meterVerified=!!meterKnown}
+    const phases=downbeatResidue!==null?[downbeatResidue]:[0,1,2,3];
+    for(const phase of phases){
+     let run=null;
+     const save=()=>{
+      if(!run)return;
+      const count=run.end-run.start,score=(preferLate?Math.min(count,60/period)-Math.max(0,duration-beats[run.end])*1.5:count)+(obs.length/all.length)*.8-err*8-Math.abs(k)*.01;
+      if(!best||score>best.score){
+       const local=beats.slice(run.start,run.end+1).map(t=>t+offset);
+       best={score,grid:{source:'ultra-local',confidence:clamp(obs.length/all.length*.55,.42,.54),pulsesPerBar:4,beatBPM:60/period,beats:local,downbeats:local.filter((_,i)=>i%4===0),meterVerified,tempoStatus:'uncertain',measuredPulseRate:obs.length/all.length,verifiedCells:count/16}};
+      }
+     };
+     for(let i=phase;i+16<beats.length;i+=16){
+      const cell=beats.slice(i,i+17);
+      const ev=ultraPhaseEvidence(onsets,cell,sr);
+      if(ev.valid){if(!run)run={start:i,end:i+16};else run.end=i+16}
+      else{save();run=null}
+     }
+     save();
+    }
+   }
+  }
+ };
+ // Prefer the reported tempo; only try octave alternatives if no cell
+ // can be proved. Short local windows handle changing tempo / breakdowns.
+ const scan=(hint,radius=12)=>{
+  search(0,duration,hint,radius);
+  if(!best||best.grid.verifiedCells<2)for(let start=0;start+16*60/hint<duration;start+=18)search(start,Math.min(duration,start+36),hint,radius);
+ };
+ scan(bpm);
+ if(!best)scan(bpm,24);
+ if(!best)for(const factor of [.5,2])if(bpm*factor>=40&&bpm*factor<=240){scan(bpm*factor);if(best)break}
+ return best?.grid??null;
+}
+function recoverGridPCM(m){
+ const mono=new Float32Array(m.pcm);
+ return {grid:recoverUltraClock(strongOnsets(mono,mono,m.sr),m.sr,{offset:m.offset,duration:mono.length/m.sr,bpm:m.bpm,priorDownbeats:m.priorDownbeats,meterKnown:m.meterKnown,preferLate:m.preferLate})};
+}
 function donorAnchors(bank,b,sr,native=null){
  const source=b.warpSource.map(t=>t-bank.offset),clock=ultraAttackClock(bank.onsets,source,sr);
  if(!clock)throw Error('attaques donneur insuffisamment stables');
@@ -372,7 +442,7 @@ function gestureBus(L,R,sr,g){
  if(g.type!=='echo')return applyDjEffect(L,R,sr,g);
  const a=Math.round(g.start*sr),n=Math.round(g.duration*sr),delay=Math.max(1,Math.round(g.beat*.5*sr)),l=L.slice(),r=R.slice();
  for(let i=0;i<n&&a+i<L.length;i++){
-  const k=a+i,j=k-delay,w=g.depth*.38*Math.sin(Math.PI*i/Math.max(1,n-1))**2;
+  const k=a+i,j=k-delay,w=g.depth*.55*Math.sin(Math.PI*i/Math.max(1,n-1))**2;
   if(j>=0){l[k]=L[k]+w*L[j];r[k]=R[k]+w*R[j]}
  }
  return {L:l,R:r};
@@ -477,10 +547,22 @@ function renderChunk(m,banks){
   }
   }catch(e){if(!musicalFailure(e))throw e;const i=phase.findIndex(x=>x.start===b.out[0]);if(i>=0)phase.splice(i,1);keepNative(e.message)}
  }
- let bus={L,R};
- for(const g of p.gestures){if(g.start>=from&&g.end<=to&&p.blocks.some(b=>b.roles.length&&g.start>=b.out[0]&&g.end<=b.out.at(-1)))bus=gestureBus(bus.L,bus.R,sr,{...g,start:g.start-from})}
+ let bus={L,R};const used=new Set(m.usedGestures||[]),history=m.gestureHistory||[],appliedGestures=[],limit=m.gestureLimit??2;
+ const validBlocks=p.blocks.filter(b=>b.roles.length&&phase.some(x=>x.start===b.out[0]));
+ const fits=g=>validBlocks.some(b=>g.start>=b.out[0]&&g.end<=b.out.at(-1));
+ const selected=p.gestures.filter(g=>fits(g)&&!used.has(g.type)&&g.type!==history.at(-1));
+ // Late phrase rejection must not silently erase the whole DJ performance.
+ // One replacement on a verified cell is allowed, under the same global cap.
+ if(limit>0&&!selected.length&&validBlocks.length&&(!used.size||p.gestures.some(g=>g.start>=from&&g.end<=to))){
+  const backup=planUltraGestures({blocks:validBlocks,history,seed:p.donors?.map(d=>d.key).join('|')||'ultra',safeOnly:p.provisionalMeter,excluded:[...used]});
+  if(backup.length)selected.push(backup[0]);
+ }
+ for(const g of selected.slice(0,limit)){
+  if(used.has(g.type)||g.type===(appliedGestures.at(-1)?.type||history.at(-1)))continue;
+  bus=gestureBus(bus.L,bus.R,sr,{...g,start:g.start-from});appliedGestures.push(g);used.add(g.type);
+ }
  for(let i=0;i<n;i++){bus.L[i]+=A.vocals.L[base+i]*gainA+BL[i];bus.R[i]+=A.vocals.R[base+i]*gainA+BR[i]}
- return {...bus,phase,resolved,transfer:[bus.L.buffer,bus.R.buffer]};
+ return {...bus,phase,resolved,appliedGestures,transfer:[bus.L.buffer,bus.R.buffer]};
 }
 const activeBanks=new Map();
 const musicalFailure=e=>/calage|attaques donneur|grille de A|étirement local|dérive du réarrangement|batterie.*inaudible/i.test(e.message||'');
@@ -498,6 +580,7 @@ function verifyBankBlocks(bank,blocks,sr){
  return roles;
 }
 export const ultraOps={
+ ultraRecoverGrid:recoverGridPCM,
  ultraInit(m){
   const bank=stemBank(m);
   const resolved=verifyBankBlocks(bank,m.blocks,m.sr);
@@ -542,18 +625,57 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
  const budget=()=>({calls:ULTRA.maxCalls-usedCalls,sec:ULTRA.maxCloudSec-usedSec});
  try{
   check();if(!A?.key||!B?.key||A.key===B.key||A.noMix||B.noMix)return bad('identités ou autorisation invalides');
-  const sr=A.buffer.sampleRate;let ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log});
-  if(!grid(A.analysis,true))return bad('grille de A insuffisamment mesurée');
-  if(!placements(A,{earliest:Math.max(earliest,position()+3),exitLimit,sr,minSec:0,minBlocks:1}).length)return bad('pas assez de place avant AutoMix');
+  const sr=A.buffer.sampleRate;
+  // Decode no additional full tracks concurrently. Downsample only a
+  // bounded segment into an owned 8 kHz mono buffer for the worker.
+  const localGrid=async(track,buffer,start,end,preferLate=false)=>{
+   const g=track.analysis?.grid,bpm=g?.beatBPM;if(!(bpm>=40&&bpm<=240)||end-start<16*60/bpm)return null;
+   const sourceRate=buffer.sampleRate,rate=Math.min(sourceRate,8000),ratio=sourceRate/rate,lo=Math.max(0,Math.round(start*sourceRate)),hi=Math.min(buffer.length,Math.round(end*sourceRate));
+   const L=buffer.getChannelData(0),R=buffer.getChannelData(Math.min(1,buffer.numberOfChannels-1)),mono=new Float32Array(Math.max(0,Math.floor((hi-lo)/ratio)));
+   for(let i=0;i<mono.length;i++){const a=lo+Math.floor(i*ratio),z=Math.min(hi,lo+Math.floor((i+1)*ratio));let v=0;for(let j=a;j<z;j++)v+=(L[j]+R[j])*.5;mono[i]=v/Math.max(1,z-a)}
+   check();const r=await engine.call({op:'ultraRecoverGrid',pcm:mono.buffer,sr:rate,offset:lo/sourceRate,bpm,preferLate,priorDownbeats:Array.from(g.downbeats||[]),meterKnown:[4,8].includes(g.pulsesPerBar)&&(g.meter?.confidence??g.confidence)>=.55},copyTransport?[]:[mono.buffer]);check();
+   if(!r.grid)return null;
+   log('UltraMix · grille locale mesurée : '+r.grid.beatBPM.toFixed(1)+' BPM · '+r.grid.verifiedCells+' phrases');
+   return {...track,analysis:{...track.analysis,grid:r.grid,perBar:{},sections:[]}};
+  };
+  const hasPlacement=()=>placements(A,{earliest:Math.max(earliest,position()+3),exitLimit,sr,minSec:0,minBlocks:1}).some(w=>w.endGap<=ULTRA.maxEndGap);
+  if(!grid(A.analysis,true)||!hasPlacement()){
+   const end=Math.min(A.analysis?.audible?.end??A.buffer.duration,exitLimit-ULTRA.margin),start=Math.max(earliest,(A.analysis?.audible?.start??0)+ULTRA.minListen,end-92);
+   if(end-start<16*60/(A.analysis?.grid?.beatBPM||120))return bad('pas assez de place avant AutoMix');
+   const repaired=await localGrid(A,A.buffer,start,end,true);
+   if(!repaired)return bad('grille de A : aucune phrase rythmique mesurée localement');
+   A=repaired;
+  }
+  let ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log});
+  const recoverDonors=async()=>{
+   const base=grid(A.analysis,true),seen=new Set([A.key,B.key]),probes=candidates.filter(t=>{
+    if(!t?.key||seen.has(t.key)||t.noMix)return false;seen.add(t.key);
+    const bpm=t.analysis?.grid?.beatBPM;return !grid(t.analysis,true)&&bpm>=40&&bpm<=240&&bestFactor(base,{bpm}).error<=Math.log2(ULTRA.protectedStretch);
+   }).sort((a,b)=>bestFactor(base,{bpm:a.analysis.grid.beatBPM}).error-bestFactor(base,{bpm:b.analysis.grid.beatBPM}).error).slice(0,ULTRA.maxCandidates);
+   const recovered=new Map();
+   for(const t of probes){
+    check();let buffer;
+    try{buffer=t.buffer||await t.load();check();const start=t.analysis.audible?.start??0,end=Math.min(t.analysis.audible?.end??buffer.duration,start+88);const r=await localGrid(t,buffer,start,end);if(r)recovered.set(t.key,r)}
+    catch(e){check();log('UltraMix · grille donneur non récupérée : '+t.key)}
+    finally{t.release?.()}
+   }
+   candidates=candidates.map(t=>recovered.get(t.key)||t);
+  };
+  if(!hasPlacement())return bad('aucune phrase calée assez proche de la transition AutoMix');
   const get=async t=>{try{return await precomputeGrandMixChroma(t,engine,chroma,{cancelled,loadChroma,saveChroma})}catch(e){check();log('UltraMix · refus '+t.key+' : chroma indisponible');return null}};
   const aChroma=ranked.length?await get(A):null,chromas=new Map();check();
   if(aChroma)for(const row of ranked){const c=await get(row.track);check();if(c?.length)chromas.set(row.track.key,c)}
-  const plan=(count,b=budget(),onlyKeys=null,short=false)=>planUltraMix(A,B,ranked,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:b,count,onlyKeys,short});
+  const plan=(count,b=budget(),onlyKeys=null,short=false)=>planUltraMix(A,B,ranked,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:b,count,onlyKeys,short,maxEndGap:ULTRA.maxEndGap});
   let p=plan(2);if(!p.ok)p=plan(1);if(!p.ok)p=plan(1,budget(),null,true);
   if(!p.ok){
    ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log,rhythmOnly:true});
-   if(!ranked.length)return bad('aucun autre titre avec grille et tempo compatibles (A et B exclus)');
-   p=plan(1);if(!p.ok)p=plan(1,budget(),null,true);if(!p.ok)return p;
+   p=ranked.length?plan(1):bad('aucun donneur compatible');if(!p.ok&&ranked.length)p=plan(1,budget(),null,true);
+   if(!p.ok){
+    await recoverDonors();
+    ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log,rhythmOnly:true});
+    if(!ranked.length)return bad('aucun autre titre avec grille et tempo compatibles (A et B exclus)');
+    p=plan(1);if(!p.ok)p=plan(1,budget(),null,true);if(!p.ok)return p;
+   }
    log('UltraMix · variante percussions seules · harmonie de A conservée');
   }
   const sep=async(x,label,deadline)=>{
@@ -602,7 +724,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const banks=p.donors.filter(b=>loaded.has(b.key));
    if(!banks.length)return bad('aucun donneur séparé : '+lastError);
    const bank=banks[0],original=p,remaining=budget();
-   const recovery=recoveryUltraPlans(A,ranked,bank,original,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:remaining});
+   const recovery=recoveryUltraPlans(A,ranked,bank,original,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:remaining,maxEndGap:ULTRA.maxEndGap});
    p=null;let failure=recovery.why;
    for(const candidate of recovery.plans){
     check();if(position()>candidate.start-2)continue;
@@ -618,9 +740,10 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
 
   }
   for(const row of ranked)log('UltraMix · '+(loaded.has(row.track.key)?'retenu ':'non retenu ')+(row.track.name||row.track.key)+' · '+(loaded.has(row.track.key)?'banque vérifiée':'classement / harmonie / budget'));
+  p.gestures=planUltraGestures({blocks:p.blocks.filter(b=>b.roles.length),history:recent,seed:p.donors.map(d=>d.key).join('|'),safeOnly:p.provisionalMeter});
   // Chunk rendering avoids a full separated A track. The output alone is
   // contiguous, bounded to 4.8M samples/channel, to preserve a native clock.
-  const startSample=Math.round(p.start*sr),endSample=Math.round(p.end*sr),N=endSample-startSample,pPhase=[];
+  const startSample=Math.round(p.start*sr),endSample=Math.round(p.end*sr),N=endSample-startSample,pPhase=[],appliedGestures=[];
   p.start=startSample/sr;p.end=endSample/sr;p.resume=p.end;p.T=N/sr;
   let L=new Float32Array(N),R=new Float32Array(N);
   for(const [i,c] of p.chunks.entries()){
@@ -629,7 +752,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const sampleCount=x.L.length;
    if(!validStems(stems,sampleCount))throw Error('Pistes A incomplètes avant rendu');
    const stemPCM=packStems(stems,ALL_ROLES),originalPCM=[pcmBuffer(x.L),pcmBuffer(x.R)];
-   const r=await engine.call({op:'ultraChunk',sr,plan:p,stemPCM,originalPCM,sampleCount,offset:x.offset,from:c.from,to:c.to,gainA},copyTransport?[]:[...new Set([...originalPCM,...transferPCM(stemPCM,separate.ownsBuffers)])]);check(p.start);pPhase.push(...r.phase);resolveRoles(p.blocks,r.resolved);
+   const r=await engine.call({op:'ultraChunk',sr,plan:p,gestureLimit:Math.max(0,2-appliedGestures.length),gestureHistory:[...recent,...appliedGestures.map(g=>g.type)],usedGestures:appliedGestures.map(g=>g.type),stemPCM,originalPCM,sampleCount,offset:x.offset,from:c.from,to:c.to,gainA},copyTransport?[]:[...new Set([...originalPCM,...transferPCM(stemPCM,separate.ownsBuffers)])]);check(p.start);pPhase.push(...r.phase);appliedGestures.push(...(r.appliedGestures||[]));resolveRoles(p.blocks,r.resolved);
    const off=Math.round(c.from*sr),end=Math.min(N,off+r.L.length);
    for(let j=off;j<end;j++){
     const t=j/sr,w=i&&t<c.coreFrom+ULTRA.overlap?smooth((t-c.from)/Math.max(.001,c.coreFrom+ULTRA.overlap-c.from)):1;
@@ -648,7 +771,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
     L[j]=L[j]*(1-w)+rawL[startSample+j]*gainA*w;R[j]=R[j]*(1-w)+rawR[startSample+j]*gainA*w;
    }
   }
-  p.gestures=p.gestures.filter(g=>active.some(b=>g.start>=b.out[0]&&g.end<=b.out.at(-1)));
+  p.gestures=appliedGestures.filter(g=>active.some(b=>g.start>=b.out[0]&&g.end<=b.out.at(-1)));
   p.donors=p.donors.filter(d=>active.some(b=>b.donor===d.key));
   p.verifiedSec=active.reduce((sum,b)=>sum+b.out.at(-1)-b.out[0],0);
   const head=nativeRange(A.buffer,p.start,p.start+.12),last=nativeRange(A.buffer,p.resume-.12,p.resume);
