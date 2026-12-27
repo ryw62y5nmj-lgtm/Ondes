@@ -59,7 +59,23 @@ function interp(x,y,t){
 }
 const rms=(x,r,lo=0,hi=x.length)=>{let s=0,n=0;for(let i=lo;i<hi;i+=8){s+=x[i]**2+r[i]**2;n+=2}return Math.sqrt(s/Math.max(1,n))};
 const nativeRange=(b,start,end)=>{const sr=b.sampleRate,i=Math.max(0,Math.round(start*sr)),j=Math.min(b.length,Math.round(end*sr));return {L:b.getChannelData(0).slice(i,j),R:b.getChannelData(Math.min(1,b.numberOfChannels-1)).slice(i,j),offset:i/sr}};
-function validStems(s,n){return ['vocals',...ROLES].every(k=>s?.[k]?.L?.length===n&&s[k].R?.length===n)}
+const ALL_ROLES=['vocals',...ROLES];
+function validStems(s,n){return Number.isSafeInteger(n)&&n>0&&ALL_ROLES.every(k=>s?.[k]?.L instanceof Float32Array&&s[k].R instanceof Float32Array&&s[k].L.length===n&&s[k].R.length===n)}
+// WebKit: do not rely on nested typed-array views surviving a transferable
+// structured clone. Use explicit, exact-size buffers and a sample count.
+// For Safari the bounded input windows are cloned, not detached.
+const pcmBuffer=x=>x.byteOffset===0&&x.byteLength===x.buffer.byteLength?x.buffer:x.slice().buffer;
+function packStems(stems,roles){return roles.flatMap(k=>[pcmBuffer(stems[k].L),pcmBuffer(stems[k].R)])}
+function unpackStems(pcm,n,roles,label){
+ if(!Number.isSafeInteger(n)||n<=0||!Array.isArray(pcm)||pcm.length!==roles.length*2)throw Error(label+' : format PCM invalide');
+ const bytes=n*Float32Array.BYTES_PER_ELEMENT;
+ return Object.fromEntries(roles.map((k,i)=>{
+  const l=pcm[2*i],r=pcm[2*i+1];
+  if(!(l instanceof ArrayBuffer)||!(r instanceof ArrayBuffer)||l.byteLength!==bytes||r.byteLength!==bytes)throw Error(label+' : '+k+' incomplet ('+String(l?.byteLength??0)+' / '+String(r?.byteLength??0)+' octets, attendu '+bytes+')');
+  return [k,{L:new Float32Array(l),R:new Float32Array(r)}];
+ }));
+}
+const safariTransport=()=>typeof navigator!=='undefined'&&/AppleWebKit/i.test(navigator.userAgent||'')&&(!/Chrome|Chromium|Edg|OPR/i.test(navigator.userAgent||'')||/iPhone|iPad|iPod/i.test(navigator.userAgent||''));
 // Replay the same WSOLA windows on all stems, so bass, drums and
 // instruments cannot drift independently. Mapping is anchored every beat.
 function replay(x,trace,n,sr){
@@ -281,8 +297,8 @@ export function ultraPhaseEvidence(onsets,beats,sr){
  return {windows,center,valid:reliable.length>=3&&Math.abs(center)<=30&&bad.length<=1&&drift.length<=1};
 }
 function stemBank(m){
- const {stems,length,sr,offset,gain}=m;
- if(!ROLES.every(k=>stems?.[k]?.L?.length===length&&stems[k].R?.length===length))throw Error('pistes donneur incomplètes');
+ const {sampleCount,sr,offset,gain}=m;
+ const stems=unpackStems(m.stemPCM,sampleCount,ROLES,'Pistes donneur');
  if(rms(stems.drums.L,stems.drums.R)<.003)throw Error('batterie donneur inaudible');
  // Only instrumental roles survive the worker call; no donor vocals or raw PCM.
  const ref={L:stems.drums.L,R:stems.drums.R};
@@ -298,8 +314,9 @@ function gestureBus(L,R,sr,g){
  return {L:l,R:r};
 }
 function renderChunk(m,banks){
- const {sr,plan:p,stems:A,original,from,to,offset,gainA}=m,n=Math.round(to*sr)-Math.round(from*sr);
- if(!validStems(A,original.L.length))throw Error('pistes A incomplètes');
+ const {sr,plan:p,from,to,offset,gainA,sampleCount}=m,n=Math.round(to*sr)-Math.round(from*sr);
+ const A=unpackStems(m.stemPCM,sampleCount,ALL_ROLES,'Pistes A');
+ const original=unpackStems(m.originalPCM,sampleCount,['native'],'Signal original').native;
  const L=new Float32Array(n),R=new Float32Array(n),BL=new Float32Array(n),BR=new Float32Array(n),clip0=Math.round(from*sr),base=Math.round(p.start*sr)-Math.round(offset*sr)+clip0;
  // Raw residual is only used on native edges. During recomposition it
  // is suppressed to avoid a hidden original bass in the instrumental bus.
@@ -376,9 +393,10 @@ export const ultraOps={
   return {valid:true,L,R,peak,refPeak,clicks,maxJump,transfer:[L.buffer,R.buffer]};
  }
 };
-export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=0,exitLimit,recent=[],recentDonors=[],gainA=1,cancelled=()=>false,position=()=>0,chroma,loadChroma,saveChroma,log=()=>{}}){
+export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=0,exitLimit,recent=[],recentDonors=[],gainA=1,cancelled=()=>false,position=()=>0,chroma,loadChroma,saveChroma,log=()=>{},copyTransport=safariTransport()}){
  let usedSec=0,usedCalls=0;const loaded=new Set();
- const transferStems=stems=>separate.ownsBuffers?[...new Set(Object.values(stems).flatMap(s=>[s.L.buffer,s.R.buffer]))]:[];
+ const transferPCM=(pcm,owns)=>copyTransport?[]:[...new Set(owns?pcm:[])];
+
  const check=deadline=>{if(cancelled())throw Error('UltraMix remplacé');if(Number.isFinite(deadline)&&position()>deadline-2)throw Error('UltraMix prêt trop tard')};
  const budget=()=>({calls:ULTRA.maxCalls-usedCalls,sec:ULTRA.maxCloudSec-usedSec});
  try{
@@ -406,8 +424,8 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    clickRef=Math.max(clickRef,clickRate(x.L,x.R,sr));
    const stems=await sep(x,'UltraMix · donneur '+bank.name,p.start);
    if(!validStems(stems,x.L.length))throw Error('pistes donneur incomplètes');
-   const instrumental=Object.fromEntries(ROLES.map(k=>[k,stems[k]]));
-   await engine.call({op:'ultraInit',sr,bank,blocks:p.blocks.filter(b=>b.donor===bank.key),stems:instrumental,length:x.L.length,offset:x.offset,gain:t.gain?.()??1},transferStems(instrumental));check(p.start);loaded.add(bank.key);
+   const sampleCount=x.L.length,stemPCM=packStems(stems,ROLES);
+   await engine.call({op:'ultraInit',sr,bank,blocks:p.blocks.filter(b=>b.donor===bank.key),stemPCM,sampleCount,offset:x.offset,gain:t.gain?.()??1},transferPCM(stemPCM,separate.ownsBuffers));check(p.start);loaded.add(bank.key);
   };
   // If D fails, keep C's already prepared exact bank. No fresh cloud budget
   // on retries; no repeated A separation.
@@ -433,7 +451,10 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
   for(const [i,c] of p.chunks.entries()){
    const x=nativeRange(A.buffer,p.start+c.from-ULTRA.pad,p.start+c.to+ULTRA.pad);clickRef=Math.max(clickRef,clickRate(x.L,x.R,sr));
    const stems=await sep(x,'UltraMix · phrase '+(i+1)+'/'+p.chunks.length,p.start);
-   const r=await engine.call({op:'ultraChunk',sr,plan:p,stems,original:{L:x.L,R:x.R},offset:x.offset,from:c.from,to:c.to,gainA},[x.L.buffer,x.R.buffer,...transferStems(stems)]);check(p.start);pPhase.push(...r.phase);
+   const sampleCount=x.L.length;
+   if(!validStems(stems,sampleCount))throw Error('Pistes A incomplètes avant rendu');
+   const stemPCM=packStems(stems,ALL_ROLES),originalPCM=[pcmBuffer(x.L),pcmBuffer(x.R)];
+   const r=await engine.call({op:'ultraChunk',sr,plan:p,stemPCM,originalPCM,sampleCount,offset:x.offset,from:c.from,to:c.to,gainA},copyTransport?[]:[...new Set([...originalPCM,...transferPCM(stemPCM,separate.ownsBuffers)])]);check(p.start);pPhase.push(...r.phase);
    const off=Math.round(c.from*sr),end=Math.min(N,off+r.L.length);
    for(let j=off;j<end;j++){
     const t=j/sr,w=i&&t<c.coreFrom+ULTRA.overlap?smooth((t-c.from)/Math.max(.001,c.coreFrom+ULTRA.overlap-c.from)):1;
