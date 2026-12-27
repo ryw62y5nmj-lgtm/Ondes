@@ -8,7 +8,7 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {buildUltraMix,ultraGains,ultraSourceAt} from './ultramix.js?v=2612270800';
+import {buildUltraMix,ultraGains,ultraSourceAt} from './ultramix.js?v=2612271000';
 import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270500';
 import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270900';
 
@@ -48,7 +48,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612270800');
+  const worker=createEngine('engine-worker.js?v=2612271000');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -86,7 +86,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612270800'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612271000'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -541,7 +541,7 @@ function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&
   if(!cloudUrl())melodyInfo.textContent='Option indisponible : le serveur de séparation audio n’est pas configuré.';
   else melodyInfo.textContent='Variante de GrandMix : annonce exclusivement la mélodie du titre suivant, calée sur le tempo. Nécessite GrandMix activé et utilise Modal.';
   if(typeof renderAll==='function')try{renderAll()}catch{}
-  try{if(typeof gmOn==='function'&&!gmOn())gmKill()}catch{}}
+  try{if(typeof gmOn==='function'&&!gmOn()&&GMS.sched)gmKill()}catch{}}
 function renderAccount(){
   const a=ACC.access,u=ACC.user;
   $('adminPanel').hidden=!(a&&a.is_admin);applyView();$('logout').disabled=!u;
@@ -827,16 +827,26 @@ function gmKill(advance=true){
   if(g.gate)try{g.gate.gain.cancelScheduledValues(t);g.gate.gain.setValueAtTime(g.gate.gain.value,t);g.gate.gain.linearRampToValueAtTime(1,t+0.02)}catch{}
   setTimeout(()=>{try{g.src.disconnect();g.g.disconnect()}catch{}},300);renderGm(true);
 }
-// séparation des passages du GrandMix : uniquement dans le cloud (le téléphone ne calcule rien)
-const gmSepFor=(gen,signal,quality)=>{let tokenPromise;const url=cloudUrl();return async(L,R,sr,remaining=120)=>{
-  const check=()=>{if(gen!==GMS.gen||signal.aborted||(!gmOn()&&!ultraOn()))throw new Error('Mode avancé remplacé ou désactivé')};check();
-  const ticket=cacheTicket(),fp=await stemFp(L,R,sr,cloudStemBackend(url,quality));check();
-  const hit=await stemLookup(fp,L.length,ticket);check();if(hit){diagnostic('gm-stems-cache-hit');return hit}
-  const m=await loadStems(),tok=await (tokenPromise??=(A&&A.accessToken?A.accessToken():Promise.resolve(null))),t0=performance.now();
-  check();const r=await m.cloudSeparate(L,R,sr,null,{url,token:tok,qual:quality,timeoutMs:Math.min(120000,Math.max(1000,remaining*1000)),signal});
-  check();stemStore(fp,r,ticket);
-  const c=m.info.cloud||{};cloudMB+=((c.up||0)+(c.down||0))/1e6;stemsRuns++;stemsSec+=(performance.now()-t0)/1000;stemsAudioSec+=L.length/sr;
-  return r}};
+// Séparation cloud réservée au propriétaire de la préparation (mode, session et génération).
+// Une actualisation du compte ne change pas la génération UltraMix ; un vrai changement
+// de titre, compte, mode ou une annulation arrête immédiatement les nouvelles requêtes.
+const advancedSepFor=(mode,cancelled,signal,quality)=>{
+  const url=cloudUrl(),owner=cacheUid(),active=mode==='UltraMix'?ultraOn:gmOn;
+  const check=()=>{if(cancelled()||signal.aborted||!active()||!owner||cacheUid()!==owner)throw new Error(mode+' remplacé ou désactivé')};
+  return async(L,R,sr,remaining=120)=>{
+    check();
+    const ticket=cacheTicket(),fp=await stemFp(L,R,sr,cloudStemBackend(url,quality));check();
+    const hit=await stemLookup(fp,L.length,ticket);check();if(hit){diagnostic('advanced-stems-cache-hit',{mode});return hit}
+    const m=await loadStems();check();
+    // Lire le jeton actuel à chaque fenêtre : ne pas conserver un jeton expiré pendant un long rendu.
+    const tok=await (A&&A.accessToken?A.accessToken():Promise.resolve(null)),t0=performance.now();
+    check();
+    const r=await m.cloudSeparate(L,R,sr,null,{url,token:tok,qual:quality,timeoutMs:Math.min(120000,Math.max(1000,remaining*1000)),signal});
+    check();stemStore(fp,r,ticket);
+    const c=m.info.cloud||{};cloudMB+=((c.up||0)+(c.down||0))/1e6;stemsRuns++;stemsSec+=(performance.now()-t0)/1000;stemsAudioSec+=L.length/sr;
+    return r;
+  };
+};
 // Le repli est un clip natif synchronisé à A, terminé AVANT AutoMix.
 // Il ne peut ni remplacer ni chevaucher le clip AutoMix validé.
 function scheduleGrandMixRecovery(res,sc,i){
@@ -877,7 +887,7 @@ function scheduleJoinedRecovery(r,sc,i){
   GMS.sched=slot;GMS.note='';prepLog('GrandMix · annonce intégrée '+(gm.placement==='before'?'avant et pendant':'pendant')+' AutoMix · 0 séparation cloud');renderGm(true);
   return true;
 }
-let ultraNote='';
+let ultraNote='',ultraGeneration=0;
 function ultraInfo(note){ultraNote=note;const el=$('ultraStatus');if(el)el.textContent=note;}
 function makeUltraResult(r){
   const u=r.plan,sr=ctx.sampleRate,buffer=ctx.createBuffer(2,r.L.length,sr);
@@ -892,33 +902,34 @@ function makeUltraResult(r){
   return {plan,buffer,resume:u.resume};
 }
 async function calculateUltra(i,j,gen,signal,worker,position){
-  const tr=S.tracks[i],next=S.tracks[j],g=++GMS.gen;
-  const cancelled=()=>gen!==P.gen||signal.aborted||g!==GMS.gen||!ultraOn();
-  const a=await getBuffer(i),b=await getBuffer(j);checkGeneration(gen,signal);
+  const tr=S.tracks[i],next=S.tracks[j],g=++ultraGeneration,owner=cacheUid();
+  const cancelled=()=>gen!==P.gen||signal.aborted||g!==ultraGeneration||!ultraOn()||!owner||cacheUid()!==owner;
+  const a=await getBuffer(i);if(cancelled())throw Error('UltraMix remplacé');
+  const b=await getBuffer(j);if(cancelled())throw Error('UltraMix remplacé');
   const kind=cloudQual();
   return buildUltraMix({engine:worker,A:{key:gmTrackKey(tr),analysis:tr.analysis,buffer:a},B:{key:gmTrackKey(next),analysis:next.analysis,buffer:b},
-    separate:gmSepFor(g,signal,kind),earliest:position()+5,position,recent:GMS.recentUltraProfiles,gainA:normGain(tr.analysis),gainB:normGain(next.analysis),
+    separate:advancedSepFor('UltraMix',cancelled,signal,kind),earliest:position()+5,position,recent:GMS.recentUltraProfiles,gainA:normGain(tr.analysis),gainB:normGain(next.analysis),
     cancelled,chroma:GMS.chroma,loadChroma,saveChroma,log:note=>{if(!cancelled()){ultraInfo(note);prepLog(note)}}});
 }
 async function prepareUltraMix(gen,signal,worker){
-  const sc=P.sched,i=S.cur,j=sc?.j;
+  const sc=P.sched,i=S.cur,j=sc?.j,owner=cacheUid();
   if(!ultraOn()||!sc||!ready(j)||!mixAllowed(i,j))return;
   ultraInfo('UltraMix · préparation du réarrangement…');
   try{
     const r=await calculateUltra(i,j,gen,signal,worker,curPos);
-    if(gen!==P.gen||signal.aborted||P.sched!==sc||!ultraOn())return;
+    if(gen!==P.gen||signal.aborted||P.sched!==sc||!ultraOn()||cacheUid()!==owner)return;
     if(!r.ok){ultraInfo('UltraMix indisponible : '+r.why+' · '+(sc.kind==='mix'?'AutoMix conservé':'lecture native conservée'));return}
     const old=S.mix;
     S.mix={i,j,res:makeUltraResult(r),inten:intensityFor(i,j)};
     if(!scheduleMix()){S.mix=old;ultraInfo('UltraMix prêt trop tard · raccord précédent conservé');return}
     ultraInfo('UltraMix prêt · '+Math.round(r.plan.span)+' s · '+(r.plan.mode==='protected'?'relais rythmique protégé':'recomposition harmonique')+' · relais vers '+time(r.plan.resume));
     prepLog('UltraMix · '+r.metrics.cloudCalls+' fenêtres de séparation · '+Math.round(r.metrics.requestSec)+' s maximum traitées');renderAll();
-  }catch(e){if(gen===P.gen&&!signal.aborted)ultraInfo('UltraMix indisponible : '+String(e.message||e).slice(0,100)+' · raccord précédent conservé')}
+  }catch(e){if(gen===P.gen&&!signal.aborted&&P.sched===sc&&ultraOn()&&cacheUid()===owner)ultraInfo('UltraMix indisponible : '+String(e.message||e).slice(0,100)+' · raccord précédent conservé')}
 }
 async function prepareGrandMix(why,signal,worker){
   if(!gmOn()||S.cur<0||!P.srcA||!ctx||!P.gateA)return;
   const gen=++GMS.gen,pgen=P.gen,i=S.cur,tr=S.tracks[i];if(!tr?.analysis||!tr.buffer)return;
-  const cancelled=()=>signal.aborted||gen!==GMS.gen||pgen!==P.gen||S.cur!==i;
+  const owner=cacheUid(),cancelled=()=>signal.aborted||gen!==GMS.gen||pgen!==P.gen||S.cur!==i||!gmOn()||!owner||cacheUid()!==owner;
   let sc=P.sched;const join=sc?.kind==='mix'&&sc.plan,full=!melodyPreviewOn();
   if(!sc||!S.tracks[sc.j]?.analysis){GMS.note='Aucun titre suivant disponible';renderGm(true);return}
   if(tr.noMix||S.tracks[sc.j].noMix){GMS.note='Annonce désactivée pour ce titre (lecture originale choisie)';renderGm(true);return}
@@ -960,7 +971,7 @@ async function prepareGrandMix(why,signal,worker){
   if(reserve&&at+gmEstimateSec(quality,Math.min(16,Math.max(4,handoff-sc.plan.exit.time)))+2>=reserveDeadline){keep('délai de calcul cloud insuffisant');return}
   diagnostic('gm-start',{availableSec:Math.max(0,Math.round(limit-at)),quality});
   prepLog('GrandMix · préparation avancée ('+(why||'titre en cours')+')');
-  const common={engine:worker,maxBars,allowShort:full,recoverVariants:full,deadline:reserveDeadline,recentVariants:GMS.recentVariants,recentCombinations:GMS.recentCombinations,recentPatterns:GMS.recentVocalCuts,originalGrid:tr.analysis.grid,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn(),A:{key:keyOf(tr),name:tr.name,analysis:grandMixGrid(tr.analysis,sc.plan.exit.time,sc.plan),buffer:tr.buffer},cands, separate:gmSepFor(gen,signal,quality),
+  const common={engine:worker,maxBars,allowShort:full,recoverVariants:full,deadline:reserveDeadline,recentVariants:GMS.recentVariants,recentCombinations:GMS.recentCombinations,recentPatterns:GMS.recentVocalCuts,originalGrid:tr.analysis.grid,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn(),A:{key:keyOf(tr),name:tr.name,analysis:grandMixGrid(tr.analysis,sc.plan.exit.time,sc.plan),buffer:tr.buffer},cands, separate:advancedSepFor('GrandMix',cancelled,signal,quality),
     estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
   let res;
   try{
