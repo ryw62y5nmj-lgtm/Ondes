@@ -64,7 +64,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612280010'){
+export function createEngine(url='engine-worker.js?v=2612280040'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){

@@ -767,7 +767,10 @@ export const gmOps={
   gmStretch(m){
     const sr=m.sr,p=2**(m.shift/12),n=m.n,iA=clamp(Math.round((m.tA-m.clipT0)*sr),0,n),iB=clamp(Math.round((m.tB-m.clipT0)*sr),0,n),len=iB-iA;
     const wt0=m.clipT0+iA/sr,startIn=(mapAt(m.map,wt0).d-m.segT0)*sr,nS=Math.ceil(len*p)+8;
-    const st=stretch(m.L,m.R,sr,startIn,nS,u=>mapAt(m.map,wt0+u/p).sl/p,strongOnsets(m.L,m.R,sr));
+    const st=stretch(m.L,m.R,sr,startIn,nS,u=>mapAt(m.map,wt0+u/p).sl/p,strongOnsets(m.L,m.R,sr),{
+      // Même repère absolu que le fondu, même après un changement de pente.
+      positionAt:u=>(mapAt(m.map,wt0+u/p).d-m.segT0)*sr,maxShiftSec:.007
+    });
     let L,R;if(Math.abs(p-1)<1e-5){L=st.L.slice(0,len);R=st.R.slice(0,len)}
     else{L=new Float32Array(len);R=new Float32Array(len);for(let i=0;i<len;i++){L[i]=cubicAt(st.L,i*p);R[i]=cubicAt(st.R,i*p)}}
     // calage : retard mesuré entre les attaques du titre en cours et celles du donneur étiré, sur la partie où le donneur joue

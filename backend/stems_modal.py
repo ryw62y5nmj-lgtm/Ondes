@@ -29,9 +29,17 @@ class Demucs:
         with torch.inference_mode():
             out = apply_model(self.model, mix[None], device="cuda", shifts=1, split=True, overlap=0.25, progress=False)[0].cpu().numpy()
         payload, stems = [], []
-        for name in ("vocals","drums","bass"):
+        # Clients OND1 historiques : exactement 3 pistes. Le quatrième
+        # canal source provient de la même inférence, sans deuxième passe.
+        direct = qual == "haute-4"
+        roles = ("vocals", "drums", "bass", "other") if direct else ("vocals", "drums", "bass")
+        for name in roles:
             a = out[self.model.sources.index(name)].T
-            pcm = np.clip(np.rint(a*32768),-32768,32767).astype("<i2")
+            if not np.isfinite(a).all():
+                raise ValueError("Invalid stem samples")
+            # A shared stereo scale preserves peaks above 0 dBFS in PCM16.
+            scale = max(1.0, float(np.max(np.abs(a))) * 32768 / 32767) if direct else 1.0
+            pcm = np.clip(np.rint(a*(32768/scale)),-32768,32767).astype("<i2")
             if fmt == "flac":
                 f = io.BytesIO()
                 sf.write(f,pcm,44100,format="FLAC",subtype="PCM_16")
@@ -39,7 +47,7 @@ class Demucs:
             else:
                 b = pcm.tobytes()
             payload.append(b)
-            stems.append({"name":name,"format":fmt,"bytes":len(b)})
+            stems.append({"name":name,"scale":scale,"format":fmt,"bytes":len(b)})
         head = json.dumps({"n":len(x),"stems":stems,"gpu":"T4","qualite":qual,"fmt":fmt,"ms_gpu":round((time.monotonic()-t)*1000)}).encode()
         return b"OND1"+struct.pack("<I",len(head))+head+b"".join(payload)
 

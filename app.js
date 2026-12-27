@@ -11,8 +11,8 @@ import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270600';
 import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612272000';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612280010';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612280010';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612280040';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612280040';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-12',DB_NAME='onde-v9';
@@ -51,7 +51,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612280010');
+  const worker=createEngine('engine-worker.js?v=2612280040');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -89,7 +89,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612280010'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612280040'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -461,7 +461,7 @@ function showGate(mode){ // 'login' | 'pay' | 'newpw' | 'wait' | null
 // Il peut afficher l'application exactement comme un client (réglage mémorisé sur cet appareil).
 const isAdminView=()=>!document.body.classList.contains('vue-client');
 // Séparation IA réservée à GrandMix et UltraMix : chargement seulement lors d’une demande.
-let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612251340'));
+let stemsMod=null;const loadStems=()=>stemsMod||(stemsMod=import('./stems.js?v=2612280040'));
 // L’accès IA dépend de l’abonnement ; AutoMix reste toujours DSP local.
 const clientAI=()=>!!(ACC.access?.active&&SITE.aiForClients!==false);
 // Séparation dans le cloud (serveur Ondes sur Modal) : adresse dans config.js, remplaçable pour les essais (réglage « cloudUrl »)
@@ -530,7 +530,7 @@ function bindStemCache(){
     stemCacheEpoch++;STEM_MEMO.clear();const rev=Date.now()+'-'+Math.random();ls('stemCacheRev-'+uid,rev);const cleared=await clearStems(uid,rev,()=>cacheRevision(uid)===rev);await renderStemCacheStatus();if(!cleared)$('stemCacheStatus').textContent='Effacement non confirmé. Vérifie le stockage du navigateur.';
   };
 }
-const cloudStemBackend=(url,quality)=>'cloud|'+url+'|'+quality;
+const cloudStemBackend=(url,quality)=>'cloud|'+url+'|'+quality+'|direct4-v1';
 // Compteurs partagés par les modes avancés. Aucun démarrage ni ping Modal pour AutoMix.
 let stemsRuns=0,stemsSec=0,stemsAudioSec=0;
 function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
@@ -913,6 +913,13 @@ const advancedSepFor=(mode,cancelled,signal,quality)=>{
     const ticket=cacheTicket(),fp=await stemFp(L,R,sr,cloudStemBackend(url,quality));check();
     const hit=await stemLookup(fp,L.length,ticket);check();if(hit){diagnostic('advanced-stems-cache-hit',{mode});return ultra?owned(hit):hit}
     const m=await loadStems();check();
+    // Anciennes séparations déjà payées : garder les données originales en cache
+    // et traiter une copie sans rappeler le GPU ni modifier les buffers partagés.
+    if(fp){
+      const key=cloudStemBackend(url,quality),legacy=fp.replace(key,key.slice(0,-'|direct4-v1'.length));
+      const saved=await stemLookup(legacy,L.length,ticket);check();
+      if(saved)return m.refineStems(owned(saved),L,R,sr);
+    }
     // Lire le jeton actuel à chaque fenêtre : ne pas conserver un jeton expiré pendant un long rendu.
     const tok=await (A&&A.accessToken?A.accessToken():Promise.resolve(null)),t0=performance.now();
     check();

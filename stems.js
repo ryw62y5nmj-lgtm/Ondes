@@ -103,11 +103,52 @@ export async function separate(L,R,sr,onStatus,opts={}){
 }
 
 // ---------- Séparation dans le cloud (serveur Ondes sur Modal, carte graphique Nvidia T4) ----------
-// Le téléphone envoie l'extrait à 44,1 kHz en entiers 16 bits ; il reçoit voix, batterie et basse en FLAC (sans perte)
-// et recalcule la 4e piste : son d'origine moins les trois autres. Aucun calcul lourd sur le téléphone, donc pas de chauffe.
+// Mélange cohérent : répartir le résidu selon l'énergie, sans le concentrer
+// sur les instruments. Coefficients stéréo communs, interpolés entre fenêtres.
+// Corriger uniquement une copie faible et fortement corrélée voix/instruments.
+// Les attaques de batterie et la phase basse ne servent jamais de soustracteur.
+export function refineStems(st,L,R,sr){
+  const n=L.length,hop=Math.max(1,Math.round(sr*.016));
+  const {vocals:v,drums:d,bass:b,other:o}=st;
+  const stats=start=>{
+    let V=0,D=0,B=0,O=0,C=0;
+    for(let i=start;i<Math.min(n,start+2*hop);i++){
+      V+=v.L[i]**2+v.R[i]**2;D+=d.L[i]**2+d.R[i]**2;
+      B+=b.L[i]**2+b.R[i]**2;O+=o.L[i]**2+o.R[i]**2;
+      C+=v.L[i]*o.L[i]+v.R[i]*o.R[i];
+    }
+    const sum=V+D+B+O;
+    if(!Number.isFinite(sum))throw Error('Piste non finie');
+    const strong=Math.max(V,O),weak=Math.min(V,O);
+    const corr=C/Math.sqrt(V*O+1e-20);
+    const leak=strong>hop*1e-6&&weak<strong*.09&&corr>.82
+      ? .45*Math.min(1,(corr-.82)/.18)*Math.min(1,(.09-weak/strong)/.05)*C/strong:0;
+    return [V/(sum||1),D/(sum||1),B/(sum||1),V>O?leak:0,O>V?leak:0];
+  };
+  let prev=stats(0);
+  for(let j=0;j<n;j+=hop){
+    // Calcul anticipé sur des échantillons encore intacts.
+    const next=j+hop<=n?stats(j):prev,end=Math.min(n,j+hop);
+    for(const ch of ['L','R']){
+      const x=ch==='L'?L:R,a=v[ch],k=d[ch],z=b[ch],m=o[ch];
+      for(let i=j;i<end;i++){
+        const f=(i-j)/hop,g=1-f;
+        const err=x[i]-a[i]-k[i]-z[i]-m[i];
+        const move=(prev[3]*g+next[3]*f)*a[i]-(prev[4]*g+next[4]*f)*m[i];
+        a[i]+=err*(prev[0]*g+next[0]*f)+move;
+        k[i]+=err*(prev[1]*g+next[1]*f);
+        z[i]+=err*(prev[2]*g+next[2]*f);
+        m[i]+=err*(1-(prev[0]+prev[1]+prev[2])*g-(next[0]+next[1]+next[2])*f)-move;
+      }
+    }
+    prev=next;
+  }
+  return st;
+}
+
 const cloudFmt='pcm';
-const toPCM=(L,R)=>{const n=L.length,v=new DataView(new ArrayBuffer(n*4));
-  for(let i=0;i<n;i++){v.setInt16(4*i,Math.max(-32768,Math.min(32767,Math.round(L[i]*32768))),true);v.setInt16(4*i+2,Math.max(-32768,Math.min(32767,Math.round(R[i]*32768))),true)}
+const toPCM=(L,R,scale)=>{const n=L.length,v=new DataView(new ArrayBuffer(n*4));
+  for(let i=0;i<n;i++){v.setInt16(4*i,Math.max(-32768,Math.min(32767,Math.round(L[i]*32768/scale))),true);v.setInt16(4*i+2,Math.max(-32768,Math.min(32767,Math.round(R[i]*32768/scale))),true)}
   return new Uint8Array(v.buffer)};
 const fromPCM=u=>{const n=u.length>>2,v=new DataView(u.buffer,u.byteOffset,u.length),L=new Float32Array(n),R=new Float32Array(n);
   for(let i=0;i<n;i++){L[i]=v.getInt16(4*i,true)/32768;R[i]=v.getInt16(4*i+2,true)/32768}return {L,R}};
@@ -115,8 +156,7 @@ async function fromFLAC(u,n){const ctx=new OfflineAudioContext(2,Math.max(1,n),S
   if(ab.sampleRate!==SR||ab.length!==n)throw new Error('FLAC décodé à '+ab.length+' échantillons au lieu de '+n);
   return {L:ab.getChannelData(0).slice(),R:ab.getChannelData(ab.numberOfChannels>1?1:0).slice()}}
 export async function cloudPing(url){let r;try{r=await fetch(url.replace(/\/+$/,'')+'/',{cache:'no-store'})}catch{throw new Error('serveur injoignable')}if(!r.ok)throw new Error('serveur '+r.status);return r.json()}
-/* Le serveur accepte 40 s au plus par envoi (sinon erreur 413). Un passage plus long est envoyé en morceaux de 36 s au plus qui se
-   chevauchent de 2 s, puis recollés par un fondu linéaire dans le chevauchement (chaque morceau a ainsi du contexte à ses bords). */
+// Une fenêtre, une seule requête, même avec un ancien serveur.
 
 export function cloudRequestBudget(samples,sr,timeoutMs=120000){
   if(!Number.isFinite(samples)||!Number.isFinite(sr)||sr<=0||samples<=0||samples>30*sr)throw new Error('Séparation limitée à 30 secondes');
@@ -133,11 +173,16 @@ async function cloudSeparateOne(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=
   const check=()=>{if(signal?.aborted)throw new Error('préparation remplacée')};check();
   if(!url)throw new Error('adresse du serveur absente');
   if(!token)throw new Error('connexion au compte requise');
-  const [l,r]=await resample(L,R,sr,SR);check();const body=toPCM(l,r),t0=performance.now(),n=l.length;
+  const [l,r]=await resample(L,R,sr,SR);check();
+  // Échelle stéréo commune pour protéger les crêtes sans toucher au lecteur.
+  let peak=0;
+  for(let i=0;i<l.length;i++)peak=Math.max(peak,Math.abs(l[i]),Math.abs(r[i]));
+  if(!Number.isFinite(peak))throw Error('Signal audio non fini');
+  const scale=Math.max(1,peak*32768/32767),body=toPCM(l,r,scale),t0=performance.now(),n=l.length;
   const ask=async fmt=>{check();const ac=new AbortController(),abort=()=>ac.abort(),to=setTimeout(abort,timeoutMs);signal?.addEventListener('abort',abort,{once:true});
     onStatus?.('Séparation dans le cloud : envoi de '+(body.length/1e6).toFixed(1).replace('.',',')+' Mo…');
     try{const res=await fetch(url.replace(/\/+$/,'')+'/separate',{method:'POST',body,signal:ac.signal,cache:'no-store',
-        headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Ondes-Format':fmt,'X-Ondes-Qualite':qual}});
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream','X-Ondes-Format':fmt,'X-Ondes-Qualite':qual==='haute'?'haute-4':qual}});
       if(!res.ok){let m='';try{m=(await res.json()).error||''}catch{}throw new Error('serveur '+res.status+(m?' : '+m:''))}
       onStatus?.('Séparation dans le cloud : réception des pistes…');
       return new Uint8Array(await res.arrayBuffer())}
@@ -148,20 +193,29 @@ async function cloudSeparateOne(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=
     const hl=new DataView(buf.buffer,buf.byteOffset+4,4).getUint32(0,true);
     if(!hl||hl>buf.length-8||hl>65536)throw Error('En-tête audio incomplet');
     const head=JSON.parse(new TextDecoder().decode(buf.subarray(8,8+hl)));
-    if(head.n!==n||!Array.isArray(head.stems)||head.stems.length!==3)throw Error('Pistes audio incomplètes');
+    if(head.n!==n||!Array.isArray(head.stems)||![3,4].includes(head.stems.length))throw Error('Pistes audio incomplètes');
     let off=8+hl;const st={};
     for(const s of head.stems){check();
-      if(!['vocals','drums','bass'].includes(s.name)||st[s.name]||!Number.isSafeInteger(s.bytes)||s.bytes<=0||s.bytes>buf.length-off||(s.format!=='flac'&&s.bytes!==4*n))throw Error('Piste audio invalide');
-      const u=buf.subarray(off,off+s.bytes);off+=s.bytes;st[s.name]=s.format==='flac'?await fromFLAC(u,head.n):fromPCM(u);if(st[s.name].L.length!==n||st[s.name].R.length!==n)throw Error('Taille de piste incorrecte')}
+      if(!['vocals','drums','bass','other'].includes(s.name)||!['flac','pcm'].includes(s.format)||st[s.name]||!Number.isSafeInteger(s.bytes)||s.bytes<=0||s.bytes>buf.length-off||(s.format!=='flac'&&s.bytes!==4*n))throw Error('Piste audio invalide');
+      const u=buf.subarray(off,off+s.bytes);off+=s.bytes;st[s.name]=s.format==='flac'?await fromFLAC(u,head.n):fromPCM(u);if(st[s.name].L.length!==n||st[s.name].R.length!==n)throw Error('Taille de piste incorrecte');
+      const gain=scale*(s.scale??1);
+      if(!Number.isFinite(s.scale??1)||(s.scale??1)<1||(s.scale??1)>256)throw Error('Échelle audio invalide');
+      if(gain!==1)for(const x of [st[s.name].L,st[s.name].R])for(let i=0;i<n;i++)x[i]*=gain;
+    }
     if(off!==buf.length)throw Error('Taille de réponse audio incorrecte');
     if(head.n!==n||!st.vocals||!st.drums||!st.bass)throw new Error('réponse incomplète du serveur');
     return {head,st}};
   const buf=await ask(cloudFmt),got=await parse(buf);
-  const {head,st}=got,o={L:new Float32Array(n),R:new Float32Array(n)};
-  for(let i=0;i<n;i++){o.L[i]=l[i]-st.vocals.L[i]-st.drums.L[i]-st.bass.L[i];o.R[i]=r[i]-st.vocals.R[i]-st.drums.R[i]-st.bass.R[i]}
-  st.other=o;const res={};
+  const {head,st}=got,direct=!!st.other;
+  if(!direct){
+    const o={L:new Float32Array(n),R:new Float32Array(n)};
+    for(let i=0;i<n;i++){o.L[i]=l[i]-st.vocals.L[i]-st.drums.L[i]-st.bass.L[i];o.R[i]=r[i]-st.vocals.R[i]-st.drums.R[i]-st.bass.R[i]}
+    st.other=o;
+  }
+  const res={};
   for(const k of ['vocals','drums','bass','other']){check();const [a,b]=await resample(st[k].L,st[k].R,SR,sr);res[k]={L:fit(a,L.length),R:fit(b,L.length)}}
-  check();info.cloud={qualite:head.qualite||qual,gpu:head.gpu||'',msGpu:head.ms_gpu||0,cold:!!head.cold,loadMs:head.load_ms||0,up:body.length,down:buf.length,fmt:cloudFmt,ms:Math.round(performance.now()-t0)};
+  check();refineStems(res,L,R,sr);
+  check();info.cloud={direct,qualite:head.qualite||qual,gpu:head.gpu||'',msGpu:head.ms_gpu||0,cold:!!head.cold,loadMs:head.load_ms||0,up:body.length,down:buf.length,fmt:cloudFmt,ms:Math.round(performance.now()-t0)};
   return res;
 }
 
