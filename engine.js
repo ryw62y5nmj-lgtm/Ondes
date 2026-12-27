@@ -753,22 +753,29 @@ function techniqueOrder(a,b,tm,H,intensity,seed,opts){
   }
   return {list:[...new Set(list)],note};
 }
-// Calage de deux grilles sur un nombre entier de mesures, avec 19,5 s
-// comprenant le retour de B à son tempo natif. La préparation de A précède
-// ce clip et reste à part. Écarter les durées exigeant un étirement gratuit.
-export function fixedAutoMixTiming(span,bars,ratio,baseRate){
+// Le temps total comprend le retour au tempo natif de B ; la préparation de A est séparée.
+export const AUTO_MIX_MIN_SEC=19,AUTO_MIX_MAX_SEC=30;
+export function autoMixTargetDuration(ratio,intensity='equilibre'){
+  const gap=Number.isFinite(ratio)&&ratio>0?Math.max(ratio,1/ratio)-1:0;
+  const bias=intensity==='long'?.5:intensity==='discret'?-.35:0;
+  return clamp(19.5+10*clamp(gap/.25,0,1)+bias,19.5,29.8);
+}
+export function fixedAutoMixTiming(span,bars,ratio,baseRate,preferred=autoMixTargetDuration(ratio)){
   if(![span,bars,ratio,baseRate].every(x=>Number.isFinite(x)&&x>0))return null;
   let best=null;
-  // Chercher une durée et une fin de rampe compatibles, plutôt que
-  // forcer une accélération disproportionnée aux BPM très bas.
-  for(const T of [19.05,19.5,19.95])for(let i=0;i<=14;i++){
-    const tail=.65+i*.25,rA=span/(T-tail),rB=rA*ratio;
-    const minTail=Math.min(4,.65+8*Math.abs(Math.log(rB)));
-    if(tail+.015<minTail)continue;
-    const cost=Math.abs(Math.log(rA/baseRate));
-    if(cost>.20)continue;
-    const score=cost+.03*(tail-.65)+.003*Math.abs(T-19.5);
-    if(!best||score<best.score)best={T,tail,rA,cost,score};
+  preferred=clamp(preferred,AUTO_MIX_MIN_SEC,AUTO_MIX_MAX_SEC);
+  for(let i=0;i<=14;i++){
+    const tail=.65+i*.25;
+    const natural=clamp(span/baseRate+tail,AUTO_MIX_MIN_SEC,AUTO_MIX_MAX_SEC);
+    for(const T of new Set([19.05,19.5,19.95,preferred,natural,29.95])){
+      const rA=span/(T-tail),rB=rA*ratio;
+      const minTail=Math.min(4,.65+8*Math.abs(Math.log(rB)));
+      if(tail+.015<minTail)continue;
+      const cost=Math.abs(Math.log(rA/baseRate));
+      if(cost>.20)continue;
+      const score=cost+.03*(tail-.65)+.018*Math.abs(T-preferred);
+      if(!best||score<best.score)best={T,tail,rA,cost,score};
+    }
   }
   return best;
 }
@@ -830,7 +837,7 @@ export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,b
 
 export function autoMixContractViolations(p){
   const errors=[];
-  if(!p?.align||!Number.isFinite(p.T)||p.T<19||p.T>20)errors.push('AutoMix : durée de 19 à 20 s et calage requis');
+  if(!p?.align||!Number.isFinite(p.T)||p.T<AUTO_MIX_MIN_SEC||p.T>AUTO_MIX_MAX_SEC)errors.push('AutoMix : durée de 19 à 30 s et calage requis');
   if(['clean-blend','bass-swap'].includes(p.technique))errors.push('AutoMix : technique supprimée');
   const curve=t=>p.automation?.find(o=>o.target===t)?.points;
   const a=curve('A.lpfHz'),b=curve('B.hpfHz'),pre=p.lead?.curves?.find(o=>o.target==='A.lpfHz')?.points;
@@ -874,7 +881,8 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const Ea=a.audible.end,Eb=b.audible.end,seed=hash(a.id+'|'+b.id+'|'+intensity);
   const mixRange=adaptive?adaptiveMixRange(tm):cfg.sec;
   const wideMix=adaptive&&mixRange[0]>=24;
-  const targetSec=fixed?[19,20]:wideMix?mixRange:cfg.sec,center=(targetSec[0]+targetSec[1])/2;
+  const preferred=autoMixTargetDuration(tm.rate,intensity);
+  const targetSec=fixed?[Math.max(AUTO_MIX_MIN_SEC,preferred-2),Math.min(AUTO_MIX_MAX_SEC,preferred+2)]:wideMix?mixRange:cfg.sec,center=fixed?preferred:(targetSec[0]+targetSec[1])/2;
   const noveltyA=a.novelty||[],nvA=Math.max(1e-6,...noveltyA),noveltyB=b.novelty||[],nvB=Math.max(1e-6,...noveltyB);
   const barLA=a.perBar?.barLUFS||[],barLB=b.perBar?.barLUFS||[];
   // Phrases calées sur la musique : le découpage en blocs de 8 mesures suit les débuts de sections détectés (couplet, refrain…),
@@ -1029,7 +1037,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const baseRates=progressive?{w:1,rA:1/local.rate,rB:1}:adaptiveDeckRates(local,{masterTempo:opts.masterTempo,keyA:a.key?.conf??0.5,keyB:b.key?.conf??0.5});
           let sh=sync&&localMode!=='echo'?baseRates:null,fixedTiming=null;
           if(fixed&&sh){
-            fixedTiming=fixedAutoMixTiming(t1-t0,N,local.rate,sh.rA);
+            fixedTiming=fixedAutoMixTiming(t1-t0,N,local.rate,sh.rA,autoMixTargetDuration(local.rate,intensity));
             if(!fixedTiming)continue;
             sh={...sh,rA:fixedTiming.rA,rB:local.rate*fixedTiming.rA,
               w:Math.abs(Math.log(local.rate))>.001?-Math.log(fixedTiming.rA)/Math.log(local.rate):0};
@@ -1061,7 +1069,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const hold=0,delta=Math.abs(Math.log(rTail));
           const rampN=fixedTiming?Math.max(.05,(fixedTiming.tail-.12)/bs):sync&&localMode!=='echo'?Math.max(.25,Math.min(cfg.rampBars,delta<.003?.25:delta<.015?.5:delta<.045?1:delta<.09?2:wideMix?2:3)):0;
           const T=fixedTiming?fixedTiming.T:LoReal+(sync?Math.max(.65,CONFIG.bOpenBeats*bs/4+.12,rampN*bs+.12):(spec.tailBars||2)*bs) ;
-          if(!Number.isFinite(T)||T>CONFIG.maxTransitionSec||fixed&&(T<19||T>20))continue;
+          if(!Number.isFinite(T)||T>CONFIG.maxTransitionSec||fixed&&(T<AUTO_MIX_MIN_SEC||T>AUTO_MIX_MAX_SEC))continue;
           const tail=rateMap(localMode,rTail,LoReal,hold,rampN,bs,T);
           const rm=gridPts?[...gridPts,...tail.slice(1).filter(([t])=>t>LoReal+1e-6)]:tail,span=integrate(rm,T);
           if(tf+span+1.5>Eb)continue;
@@ -1278,7 +1286,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       extra.bands=false;extra.spectralSweep=true;
       delete extra.vox;delete extra.dynZone;delete extra.refSwitch;delete extra.allowBassOverlap;delete extra.cuts;
       ex.splice(0,ex.length,'Préparation du sortant : ses aigus diminuent avant le mélange. Ensuite, un seul point de séparation descend de 9 kHz à 25 Hz : A garde les fréquences inférieures, B reçoit les supérieures.',H.text);
-      ex.push('AutoMix : profil '+extra.sweepProfileName+' · durée 19 à 20 secondes.');
+      ex.push('AutoMix : profil '+extra.sweepProfileName+' · durée adaptative 19 à 30 secondes.');
     }
     const dropGesture=doubleDrop?{start:doubleDrop.time,duration:c.barSec}:null;
     const djSequence=!fixed&&doubleDrop?[]:planDjSequence({beatTimes,required:fixed,mode:opts.djFxMode||'auto',intensity,technique:tech,align:sync&&c.mode!=='echo',Lo:c.Lo,beatSec:beat,effects,seed:a.id+'|'+b.id+'|'+tech,route,recentPairs:opts.recentGesturePairs,sweepProfile:extra.sweepProfile,harmonicClash:H.tier==='clash',doubleDrop:dropGesture});

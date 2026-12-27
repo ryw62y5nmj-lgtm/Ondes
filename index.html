@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="style.css?v=2612241140">
 <link rel="stylesheet" href="sketch.css?v=2612270200">
 <link rel="stylesheet" href="theme.css?v=2">
-<link rel="stylesheet" href="v2.css?v=2612270600">
+<link rel="stylesheet" href="v2.css?v=2612270700">
 <style id="ondes-paper-motion">
 html[data-theme="papier"] .ondes-v2 .ondes-nav:not([hidden]){isolation:isolate;--paper-tab:0;gap:4px;padding-inline:8px}
 html[data-theme="papier"] .ondes-v2 .ondes-nav:has(#tab-mix[aria-selected="true"]){--paper-tab:1}
@@ -148,14 +148,19 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 </section>
 
 <section class="mixpanel ondes-view" id="view-mix" role="tabpanel" aria-labelledby="tab-mix" tabindex="0">
-<div class="row section-heading"><h2>Transition</h2><label class="switch"><input id="mixEnabled" type="checkbox" checked><span class="switch-track"></span>AutoMix</label></div>
+<div class="row section-heading"><h2>Transition</h2></div>
+<div class="mix-mode-selector" role="group" aria-label="Modes de mixage">
+<label class="switch"><input id="mixEnabled" type="checkbox" checked><span class="switch-track"></span>AutoMix</label>
+<label class="switch" title="Annonce le titre suivant : version instrumentale avancée ou annonce rythmique locale si nécessaire"><input id="grandMix" type="checkbox"><span class="switch-track"></span>GrandMix</label>
+<label class="switch" title="Recomposition sur 60 à 90 secondes avec séparation cloud"><input id="ultraMix" type="checkbox"><span class="switch-track"></span>UltraMix</label>
+</div>
+<p class="muted mix-mode-help">AutoMix : 19–30 s · UltraMix : recomposition 60–90 s</p>
+<p id="ultraAvailability" class="muted mix-mode-help" role="status" hidden></p>
+<p id="ultraStatus" class="muted" role="status"></p>
 <div class="mix-context">
 <label for="playOrder">Ordre de lecture</label>
 <select id="playOrder"><option value="smart" selected>Aléatoire</option><option value="sequence">À la suite</option></select>
 <label class="switch repeat-setting"><input id="repeatPlaylist" type="checkbox" checked><span class="switch-track"></span>Répéter la playlist</label>
-<label class="switch repeat-setting gm-setting" title="Annonce le titre suivant : version instrumentale avancée ou annonce rythmique locale si nécessaire"><input id="grandMix" type="checkbox"><span class="switch-track"></span>GrandMix</label>
-<label class="switch repeat-setting gm-setting" title="Recomposition sur 60 à 90 secondes avec séparation cloud"><input id="ultraMix" type="checkbox"><span class="switch-track"></span>UltraMix</label>
-<p id="ultraStatus" class="muted" role="status"></p>
 <style>.gm-cap{display:grid;gap:4px;font-size:.8rem;color:var(--muted);min-width:0}
 .gm-cap select{width:100%;min-height:44px;font-size:.85rem}</style>
 <label class="gm-cap" for="gmMaxGap">Écart de tempo toléré pour l'annonce
@@ -300,7 +305,7 @@ window.addEventListener('error',function(e){
 <script defer src="sketch-ui.js?v=2612270600"></script>
 <script defer src="v2-ui.js?v=2612261800"></script>
 <script type="module" src="ondes-tune.js?v=2612270500"></script>
-<script type="module" src="app.js?v=2612270600"></script>
+<script type="module" src="app.js?v=2612270700"></script>
 
 </body>
 </html>

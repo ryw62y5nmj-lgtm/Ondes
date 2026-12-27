@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planTransition,autoMixContractViolations,energyRecoveryVariant,adaptRecoveryEnergy,crossedSweepVariant,TECHNIQUES,integrate} from '../engine.js';
+import {planTransition,autoMixContractViolations,energyRecoveryVariant,adaptRecoveryEnergy,crossedSweepVariant,TECHNIQUES,integrate,autoMixTargetDuration,fixedAutoMixTiming} from '../engine.js';
 import {requiredGestureSequence,gesturePairKey,RHYTHMIC_GESTURES} from '../dj-fx-plan.js';
 import {applyDjEffect} from '../effects.js';
 import {chooseGrandMixVariant} from '../grandmix.js';
@@ -10,14 +10,14 @@ function song(id,bpm,key='8A',confidence=.95,duration=210){
 }
 const opts={fixedAutoMix:true,grandMix:true};
 const pairs=[[45,45],[55,180],[60,160],[75,75],[80,80],[91.5,180],[106.1,90],[90,126],[120,120],[180,180],[210,67],[120,130,'3A'],[80,87,'3A'],[120,120,'3A']];
-test('contrat AutoMix: toutes les propositions alignées durent 19–20s, balayent et comportent deux gestes',()=>{
+test('contrat AutoMix: toutes les propositions alignées durent 19–30s, balayent et comportent deux gestes',()=>{
  assert.ok(!TECHNIQUES['clean-blend']&&!TECHNIQUES['bass-swap']);
  for(const [a,b,key] of pairs){
   const x=song('a',a),y=song('b',b,key);
   const r=planTransition(x,y,'equilibre',opts);assert.ok(r.ok,a+' → '+b+': '+r.reason);
   for(const p of r.plans){
    assert.deepEqual(autoMixContractViolations(p),[],JSON.stringify([a,b,p.technique]));
-   assert.ok(p.align&&p.fixedAutoMix&&p.T>=19&&p.T<=20&&p.spectralSweep&&!p.bands);
+   assert.ok(p.align&&p.fixedAutoMix&&p.T>=19&&p.T<=30&&p.spectralSweep&&!p.bands);
    assert.ok(p.Lo<p.T&&p.rate.points.at(-1)[1]===1);
    const wanted=p.overlapBars/p.tempo.k*240/p.tempo.tB;
    assert.ok(Math.abs(integrate(p.rate.points,p.Lo)-wanted)<.02,JSON.stringify([a,b,p.tempo,p.overlapBars,wanted,integrate(p.rate.points,p.Lo)]));
@@ -67,4 +67,20 @@ test('GrandMix évite une association AutoMix + variante déjà jouée mais cons
  const a=chooseGrandMixVariant(input),b=chooseGrandMixVariant({...input,comboHistory:Array(4).fill('blend-eq|'+a)});
  assert.notEqual(a,b);
  assert.ok(['percussion','drums'].includes(chooseGrandMixVariant({...input,harmonicOk:false,comboHistory:['blend-eq|percussion']})));
+});
+
+test('la durée adaptative augmente avec l’écart de tempo, dans les deux sens',()=>{
+ assert.equal(autoMixTargetDuration(1),19.5);
+ assert.equal(autoMixTargetDuration(1.4),autoMixTargetDuration(1/1.4));
+ assert.ok(autoMixTargetDuration(1.4)>29);
+ const short=fixedAutoMixTiming(18,9,1,1);
+ const long=fixedAutoMixTiming(26,13,1.4,1);
+ assert.ok(short.T>=19&&short.T<=21);
+ assert.ok(long.T>=27&&long.T<=30);
+ for(const [a,b] of [[90,126],[126,90]]){
+  const r=planTransition(song('a',a),song('b',b),'equilibre',opts);
+  assert.ok(r.ok,r.reason);
+  assert.ok(r.plans[0].T>=27&&r.plans[0].T<=30);
+  assert.deepEqual(autoMixContractViolations(r.plans[0]),[]);
+ }
 });
