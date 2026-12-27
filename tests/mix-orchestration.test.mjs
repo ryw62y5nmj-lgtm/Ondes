@@ -10,13 +10,13 @@ function harness({gm=true,ultra=false,remaining=60,abort=false,fail=false}={}){
  const s=vm.createContext({P:{gen:1,sched:{tStart:remaining}},ctx:{currentTime:0},S:{mix:{res:base}},GMS:{upgradeMs:0},gmOn:()=>gm,ultraOn:()=>ultra,prepareUltraMix:async()=>{events.push('ultra');if(fail)throw Error('offline')},
    prepareGrandMix:async()=>{events.push('grandmix');if(abort)ac.abort();if(fail)throw Error('offline')},
    upgradeWithStems:async()=>events.push('upgrade'),diagnostic:()=>{},prepLog:()=>{},performance});
- vm.runInContext(section('async function enrichPreparedMix(', '// La transition normale est déjà programmée')+';this.enrich=enrichPreparedMix',s);
+ vm.runInContext(section('async function enrichPreparedMix(', '/* ---------- GrandMix')+';this.enrich=enrichPreparedMix',s);
  return {s,events,base,ac};
 }
-test('base vérifiée, GrandMix prioritaire puis IA, ou IA directe si GrandMix désactivé',async()=>{
+test('AutoMix classique ne lance aucune séparation ; GrandMix reste indépendant',async()=>{
  for(const gm of [true,false]){
   const h=harness({gm});await h.s.enrich(h.base,1,h.ac.signal,{});
-  assert.deepEqual(h.events,gm?['grandmix','upgrade']:['upgrade']);
+  assert.deepEqual(h.events,gm?['grandmix']:[]);assert.equal(h.base.upgrade,null);
   assert.equal(h.s.S.mix.res,h.base);
  }
 });
@@ -47,4 +47,38 @@ test('un échec de construction du nouveau graphe garde le mix déjà programmé
  assert.equal(s.schedule(),false);assert.equal(s.P.sched,old);assert.equal(kills,0);assert.ok(stopped&&disconnected);
 });
 
-test('UltraMix is exclusive, keeps the prepared fallback and never starts the optional IA upgrade',async()=>{for(const fail of [false,true]){const h=harness({ultra:true,fail});await h.s.enrich(h.base,1,h.ac.signal,{});assert.deepEqual(h.events,['ultra']);assert.equal(h.base.upgrade,null);assert.equal(h.s.S.mix.res,h.base);}});
+test('UltraMix est exclusif, conserve le repli classique et ne lance pas de séparation AutoMix',async()=>{for(const fail of [false,true]){const h=harness({ultra:true,fail});await h.s.enrich(h.base,1,h.ac.signal,{});assert.deepEqual(h.events,['ultra']);assert.equal(h.base.upgrade,null);assert.equal(h.s.S.mix.res,h.base);}});
+
+test('buildMix utilise exclusivement le DSP local en lecture et aperçu, même si les modes avancés sont actifs',async()=>{
+ for(const gm of [true,false])for(const deferStems of [true,false]){
+  let planned=false,built=false;
+  const signal=new AbortController().signal;
+  const s=vm.createContext({
+   S:{tracks:[{analysis:{},name:'A'},{analysis:{},name:'B'}],recentGesturePairs:[],recentTechniques:[],recentProfiles:[]},
+   ensureCtx:()=>({}),getBuffer:async()=>({}),checkGeneration:()=>{},gmOn:()=>gm,melodyPreviewOn:()=>false,cloudUrl:()=> 'https://modal.invalid',
+   intensityFor:()=> 'equilibre',ls:()=>null,techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
+   learnBias:()=>null,ctxOf:()=>null,learn:{enabled:false},profileStats:()=>null,
+   planTransition:(a,b,intensity,o)=>{planned=true;assert.equal(o.stemsLikely,false);assert.equal(o.fixedAutoMix,true);assert.equal(o.adaptive,true);return {ok:true,plans:[{}]}},
+   buildBest:async(c,w,a,b,p,o)=>{built=true;assert.ok(!o.separate&&!o.stems&&!o.deferStems);assert.equal(o.requireAligned,true);assert.equal(o.requireMeasuredAlign,true);return {plan:{}}},
+   stemSepFor:()=>{throw Error('AutoMix ne doit pas appeler le cloud')}
+  });
+  vm.runInContext(section('async function buildMix(', 'const BUILD_MARGIN=')+';this.build=buildMix',s);
+  const r=await s.build(0,1,{}, {deferStems,gen:1,signal,worker:{}});
+  assert.ok(r.res&&planned&&built);
+ }
+});
+test('aucun chargement de modèle ou ping Modal au démarrage ; seule la séparation avancée reste accessible',()=>{
+ assert.ok(!app.includes('stemSepFor=')&&!app.includes('upgradeWithStems('));
+ assert.ok(!app.includes('.cloudPing(')&&!app.includes('.ready(stemMsg)'));
+ assert.equal((app.match(/\.cloudSeparate\(/g)||[]).length,1);
+ assert.ok(section('const gmSepFor=', '// Le repli est un clip natif').includes('!gmOn()&&!ultraOn()'));
+});
+
+test('une ancienne préférence mélodie ne déclenche jamais Modal si GrandMix est désactivé',()=>{
+ const prefs={grandMix:'0',incomingMelody:'1'},ultra={checked:false};
+ const s=vm.createContext({clientAI:()=>true,ls:k=>prefs[k],cloudUrl:()=> 'https://modal.invalid',$:()=>ultra});
+ vm.runInContext(section('const gmAllowed=', 'function warmPlaylistChroma')+';this.gm=gmOn;this.melody=melodyPreviewOn;this.ultra=ultraOn',s);
+ assert.equal(s.gm(),false);assert.equal(s.melody(),false);
+ prefs.grandMix='1';assert.equal(s.gm(),true);assert.equal(s.melody(),true);
+ ultra.checked=true;assert.equal(s.gm(),false);assert.equal(s.ultra(),true);
+});
