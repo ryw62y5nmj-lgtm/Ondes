@@ -1980,7 +1980,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
     log.push({technique:p.technique,dominanceProfile:p.dominanceProfile,sweepProfile:p.sweepProfile,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
     if(v.passed){if(p.fallback)r.plan.explanation=[...(r.plan.explanation||[]),'Repli après essais : '+log.slice(0,-1).map(x=>x.skipped||x.violations?.join(', ')).filter(Boolean).slice(0,4).join(' ; ')];r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
       // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
-      if(p.spectralSweep||p.policy&&!p.policy.separate)return r;
+      if(p.fixedAutoMix||p.spectralSweep||p.policy&&!p.policy.separate)return r;
       if(opts.separate&&opts.deferStems){
         // version avec séparation calculée APRÈS coup : la transition normale est programmée tout de suite, l'application
         // la remplace par la version séparée si celle-ci est prête à temps et passe la vérification

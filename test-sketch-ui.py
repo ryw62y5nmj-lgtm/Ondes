@@ -26,7 +26,7 @@ overlapDuration loopCount mixReason mixGraph graphLabel transitionClock transiti
 effectsList tempoRoute planDetail stemStatus pairPick exportClip count reset import
 files emptyLibrary queue learnPanel learnEnabled learnShare rankerStatus learnStatus
 accountPanel accountStatus stemCacheOpt stemCacheClear stemCacheStatus manageSub logout
-adminPanel stemsExp stemsExpStatus stemsCloud stemsCloudStatus stemsQuality prepLog
+adminPanel stemsExpStatus stemsCloudStatus prepLog
 viewAsClient adminRefresh adminStatus adminUsers adminPayments gate gateTitle gateText
 authForm authEmail authPwLabel authPw authLogin authSignup authForgot newPwForm newPw
 payBox payConsent payLink payCheck gateLogout gateMsg
