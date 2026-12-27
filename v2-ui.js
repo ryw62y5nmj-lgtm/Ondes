@@ -9,8 +9,4 @@
     new MutationObserver(sync).observe(source,{childList:true,characterData:true,subtree:true});
     sync();
   }
-  $('v2Account')?.addEventListener('click',()=>{
-    const account=$('accountPanel');
-    if(account){account.open=true;account.querySelector('summary')?.focus();}
-  });
 })();

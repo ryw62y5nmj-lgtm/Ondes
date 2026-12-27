@@ -78,7 +78,7 @@ test('Nuit utilise la même texture, un bouton accessible et une palette isolée
 
 test('Raccourcis AutoMix/GrandMix et playlist partagent les palettes jour/nuit',()=>{
   const css=get('paper-night.css'), html=get('index.html');
-  assert.match(html,/paper-night\.css\?v=2612272345/);
+  assert.match(html,/paper-night\.css\?v=2612272350/);
   const shared=':is(#quickAutoMix,#quickGrandMix)[aria-pressed="true"]';
   assert.ok(css.includes(shared+'{'));
   assert.ok(css.includes(shared+'>span{'));
@@ -89,4 +89,17 @@ test('Raccourcis AutoMix/GrandMix et playlist partagent les palettes jour/nuit',
   assert.match(css,/#queue li\.track\.active\{background-color:var\(--paper-queue-active\)/);
   assert.match(css,/#queue li\.track\.next:not\(\.active\)\{background-color:var\(--paper-queue-next\)/);
   assert.match(css,/#queue :is\(\.bpm-toggle,\.remove,\.track-option\)\{\s*background-color:var\(--paper-queue-button\)/);
+});
+
+test('Le commutateur est à droite, avec pictogrammes séparés et compte accessible depuis Réglages',()=>{
+  const html=get('index.html'),css=get('paper-night.css');
+  const header=html.match(/<header class="topbar">([\s\S]*?)<\/header>/)[1];
+  assert.doesNotMatch(header,/v2Account|>\s*Compte\s*</);
+  assert.match(header,/paper-night-sun[\s\S]*paper-night-track[\s\S]*paper-night-thumb[\s\S]*paper-night-moon/);
+  assert.match(header,/id="paper4dNight"[\s\S]*<\/button>\s*$/);
+  assert.match(html,/id="accountPanel"[^>]*>\s*<summary>Compte Ondes<\/summary>/);
+  assert.match(css,/margin-inline-start:auto/);
+  assert.match(css,/\.paper-night-toggle\[aria-pressed="true"\] \.paper-night-thumb\{\s*transform:translateX\(28px\)/);
+  assert.match(css,/inset 2px 3px 6px/);
+  assert.match(css,/prefers-reduced-motion:reduce/);
 });
