@@ -555,26 +555,62 @@ export async function buildGrandMixRecovery(o){
     beat:W.beat,bar:W.bar,beatT:W.beatT||[],oT0:0,stages:[{u0:0,u1:(W.nb||4)/4,t0:0,t1:T,src:{other:'A',drums:0,bass:'A'}}],cuts:[],
     melodyRelease:{donor:0,roles:['drums'],t:Math.max(0,T-Math.min(W.bar,T/3)),duration:Math.min(W.bar,T/3),bar:W.bar},
     donors:[{key:next.key,idx:next.idx,name:next.name,roles:['drums'],shift:0,startSec:sourceStart,note:'annonce audio filtrée, sans séparation IA'}]};
-  return {ok:true,joined:false,recovery:true,L:result.L,R:result.R,a0,n,clipT0:0,gm,metrics:{...result.metrics,sepCalls:0,sepMs:0,durationSec:T,ms:Math.round(performance.now()-t0)}};
+  // Réserve autonome : même annonce de cuts avant les premiers extraits.
+  const cueN=Math.max(0,Math.min(Math.round(2.5*sr),a0-Math.ceil((at()+.8)*sr))),cue0=a0-cueN;
+  let L=result.L,R=result.R,outStart=a0,outN=n,clipT0=0;
+  if(cueN>=.25*sr){
+    const l=new Float32Array(cueN+n),r=new Float32Array(cueN+n);
+    l.set(pcmChannel(a,0).subarray(cue0,a0));r.set(pcmChannel(a,1).subarray(cue0,a0));l.set(L,cueN);r.set(R,cueN);
+    const cuts=applyGrandMixCueCuts(l,r,sr,{end:cueN/sr,beat:W.beat,beatTimes:(o.A.analysis?.grid?.beats||[]).filter(t=>t>=cue0/sr&&t<a0/sr).map(t=>t-cue0/sr)});
+    const peak=estimatedTruePeak(l,r)*(o.playbackGain??1);
+    if(cuts.length&&Number.isFinite(peak)&&peak<=PEAK_CEILING*10**(.05/20)){
+      L=l;R=r;outStart=cue0;outN=l.length;clipT0=-cueN/sr;gm.cuts=cuts.map(c=>({...c,t0:c.t0+clipT0,t1:c.t1+clipT0}));
+      result.metrics.truePeak=peak;result.metrics.truePeakDb=+DB(peak).toFixed(2);
+    }
+  }
+  return {ok:true,joined:false,recovery:true,L,R,a0:outStart,n:outN,clipT0,gm,metrics:{...result.metrics,sepCalls:0,sepMs:0,durationSec:T,ms:Math.round(performance.now()-t0)}};
 }
 // Annonce intégrée au PCM AutoMix déjà vérifié. Aucun second lecteur,
 // aucune nouvelle séparation cloud et aucune modification de l'horloge.
-export function joinedRecoveryPlacement(plan,recent=[]){
-  const P=plan.preSec||0,T=plan.T,beat=plan.beatSec||.5,bar=4*beat;
-  const before=Math.max(0,P-Math.min(P,30-T,Math.max(2*bar,8*bar-T+beat)));
-  const during=P+Math.min(beat,Math.max(.15,T-4*bar));
-  const canBefore=P-before>=Math.min(beat,.5),canDuring=T-(during-P)>=4*bar-.05;
-  const preference=recent.at(-1)==='before'?'during':'before';
-  const mode=preference==='during'&&canDuring||!canBefore?'during':'before';
-  const start=mode==='before'?before:during,end=P+T;
-  return {mode,start,end,beat,bar};
+export function joinedRecoveryPlacement(plan,_recent=[],{availableBefore=0}={}){
+  const P=plan.preSec||0,T=plan.T,beat=clamp(plan.beatSec||.5,.20,1.5),bar=4*beat;
+  // Deux temps de cuts et au moins quelques temps d'annonce avant le fondu.
+  // Le préfixe est du PCM natif local : l'horloge et la durée AutoMix ne bougent pas.
+  const prefix=Math.min(Math.max(0,availableBefore),Math.max(3,6*beat));
+  const cueStart=-prefix,space=prefix+P;
+  const start=space>.25?cueStart+Math.min(2.5*beat,space*.45):cueStart;
+  return {mode:'before',start,end:P+T,beat,bar,cueStart,prefix};
+}
+// Coupures courtes et lissées qui se TERMINENT sur des temps de A.
+// Les motifs varient, mais aucun cut ne dépasse le début de GrandMix.
+export function applyGrandMixCueCuts(L,R,sr,{start=0,end,beat=.5,beatTimes=[],pattern='pulsation'}={}){
+  const max=Math.min(L.length,R.length)/sr,from=clamp(start,0,max),to=clamp(end,from,max),span=to-from;
+  if(span<.22)return [];
+  const step=clamp(beat,.2,1.5);
+  let boundaries=beatTimes.filter(t=>Number.isFinite(t)&&t>from+.10&&t<=to-.025).sort((a,b)=>a-b);
+  if(boundaries.length<2){
+    // Grille absente : privilégier des attaques réellement audibles.
+    const real=Array.from(strongOnsets(L.subarray(Math.round(from*sr),Math.round(to*sr)),R.subarray(Math.round(from*sr),Math.round(to*sr)),sr),v=>from+v/sr).filter(t=>t>from+.10&&t<to-.025);
+    if(real.length>=2)boundaries=real;
+  }
+  if(boundaries.length<2)boundaries=[from+span*.43,from+span*.93];
+  const count=pattern==='montée'?3:2,cuts=[];
+  for(const [k,t1] of boundaries.slice(-count).entries()){
+    const last=cuts.at(-1),dur=Math.min(step*(pattern==='contre-accents'?(k%2?.34:.20):pattern==='montée'?.18+k*.07:.25),span*.22);
+    const t0=Math.max(from+.015,last?last.t1+.035:from+.015,t1-dur);
+    if(t1-t0<.035)continue;
+    const i0=Math.round(t0*sr),i1=Math.round(t1*sr),edge=Math.max(1,Math.min(Math.round(.012*sr),Math.floor((i1-i0)/3)));
+    for(let i=i0;i<i1;i++){const wet=smoothstep(Math.min((i-i0)/edge,(i1-1-i)/edge)),gain=1-.86*wet;L[i]*=gain;R[i]*=gain}
+    cuts.push({t0,t1,kind:'announcement'});
+  }
+  return cuts;
 }
 export function joinedRecoveryBeats(plan,a,b,start,end){
   const P=plan.preSec||0,rate=plan.aRate?.rA??1,exit=plan.exit.time,src0=plan.clipStart??exit;
   const raw=[];
   for(const s of a?.grid?.beats||[]){
-    if(s<src0||s>exit+plan.Lo*rate+.01)continue;
-    const t=s<exit?leadElapsedAtSource(P,rate,s-src0):P+(s-exit)/rate;
+    if(s<src0+Math.min(0,start)||s>exit+plan.Lo*rate+.01)continue;
+    const t=s<src0?s-src0:s<exit?leadElapsedAtSource(P,rate,s-src0):P+(s-exit)/rate;
     if(t>=start&&t<Math.min(end,P+plan.Lo))raw.push(t-start);
   }
   const bAt=t=>plan.entry.time+rateIntegral(plan.rate.points,t+(plan.advanceSec||0)-(plan.bDelay||0));
@@ -599,12 +635,26 @@ export function localGmAccent(pattern,k,total){
   if(pattern==='montée')return (.56+.44*clamp(k/Math.max(1,total-1),0,1))*[1,.74,.92,.78][k%4];
   return [1,.72,.92,.72][k%4];
 }
-export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],recentPatterns=[],cancelled=()=>false}){
+export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],recentPatterns=[],earliest=0,cancelled=()=>false}){
   const plan=base.plan,buf=base.buffer,donor=B.buffer,sr=buf.sampleRate,bsr=donor.sampleRate;
   if((!plan.align&&plan.continuity!=='native')||!Number.isFinite(plan.T)||cancelled())return {ok:false,why:'raccord indisponible'};
-  const w=joinedRecoveryPlacement(plan,recent),pattern=chooseLocalGmPattern(recentPatterns),start=Math.max(0,Math.round(w.start*sr)),end=Math.min(buf.length,Math.round(w.end*sr)),n=end-start,T=n/sr;
-  if(T<1.5||T>30.02)return {ok:false,why:'fenêtre intégrée indisponible'};
-  const beatT=joinedRecoveryBeats(plan,A.analysis,B.analysis,start/sr,end/sr);
+  const source0=Math.round((plan.clipStart??plan.exit.time)*sr);
+  const available=A.buffer?.sampleRate===sr?Math.max(0,(source0-Math.max(0,Math.ceil(earliest*sr)))/sr):0;
+  const w=joinedRecoveryPlacement(plan,recent,{availableBefore:available}),pattern=chooseLocalGmPattern(recentPatterns);
+  const prefixN=Math.round(w.prefix*sr),prefixSec=prefixN/sr,sourceStart=source0-prefixN;
+  const end=prefixN+buf.length,start=clamp(prefixN+Math.round(w.start*sr),0,end),n=end-start,T=n/sr;
+  // La durée de 30 s de calcul cloud reste inchangée. Cette annonce locale
+  // englobe aussi le préambule natif et la rampe de tempo.
+  if(T<1.5||T>65)return {ok:false,why:'fenêtre intégrée indisponible'};
+  const rawL=new Float32Array(end),rawR=new Float32Array(end),gain=plan.gains?.A??1;
+  if(prefixN)for(const [ch,dst] of [[0,rawL],[1,rawR]]){
+    const src=pcmChannel(A.buffer,ch);
+    for(let k=0;k<prefixN;k++)dst[k]=src[sourceStart+k]*gain;
+  }
+  rawL.set(pcmChannel(buf,0),prefixN);rawR.set(pcmChannel(buf,1),prefixN);
+  const offset=(start-prefixN)/sr,beatT=joinedRecoveryBeats(plan,A.analysis,B.analysis,offset,buf.length/sr);
+  const cueBeats=joinedRecoveryBeats(plan,A.analysis,B.analysis,-prefixSec,offset);
+  const cueCuts=applyGrandMixCueCuts(rawL,rawR,sr,{start:0,end:start/sr,beat:w.beat,beatTimes:cueBeats,pattern});
   const entry=plan.entry.time,first=B.analysis?.audible?.start??0,last=donor.duration??donor.length/bsr;
   const starts=[Math.max(first,entry-.3),first,first+8].filter((v,i,l)=>v<last-.3&&l.findIndex(x=>Math.abs(x-v)<.5)===i);
   const t0=performance.now();let r=null,beg=first;
@@ -614,7 +664,7 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],rec
     if(j1-j0<.25*bsr)continue;
     const bL=pcmChannel(donor,0).slice(j0,j1),bR=pcmChannel(donor,1).slice(j0,j1);
     const donorBeats=(B.analysis?.grid?.beats||[]).filter(t=>t>=j0/bsr&&t<j1/bsr-.06).map(t=>t-j0/bsr);
-    const L=pcmChannel(buf,0).slice(start,end),R=pcmChannel(buf,1).slice(start,end);
+    const L=rawL.slice(start,end),R=rawR.slice(start,end);
     r=await engine.call({op:'gmRecovery',sr,bsr,L,R,bL,bR,beatT:beatT.length>=4?beatT:null,donorBeats,playbackGain:1,T,joined:true,pattern},[L.buffer,R.buffer,bL.buffer,bR.buffer]);
     if(r.recoveryOk??r.ok)break;
   }
@@ -622,15 +672,16 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],rec
   if(!(r?.recoveryOk??r?.ok))return {ok:false,why:r?.why||'annonce intégrée non validée'};
   // Le rendu est en temps audio, pas en secondes source. Les bords de
   // l'annonce sont identiques au clip AutoMix ; le raccord natif reste exact.
-  const outL=pcmChannel(buf,0).slice(),outR=pcmChannel(buf,1).slice();outL.set(r.L,start);outR.set(r.R,start);
-  const peak=estimatedTruePeak(outL,outR);
+  rawL.set(r.L,start);rawR.set(r.R,start);
+  const peak=estimatedTruePeak(rawL,rawR);
+  const outL=rawL.slice(prefixN),outR=rawR.slice(prefixN);
   if(!Number.isFinite(peak)||peak>PEAK_CEILING*10**(.05/20))return {ok:false,why:'crête du clip intégré trop haute'};
   const beat=w.beat,bar=w.bar,nb=beatT.length>=4?Math.floor(beatT.length/4):null,fade=Math.min(1.2,T/3);
-  const gm={v:2,recovery:true,texture:!!r.metrics.texture,integrated:true,placement:w.mode,pattern,variant:'percussion',amount:r.amount,w0:0,w1:T,T,nb:nb||null,beat,bar,beatT,oT0:0,
-    stages:[{u0:0,u1:(nb||4)/4,t0:0,t1:T,src:{other:'A',drums:0,bass:'A'}}],cuts:[],
+  const gm={v:2,recovery:true,texture:!!r.metrics.texture,integrated:true,placement:offset<(plan.preSec||0)?'before':'during',pattern,variant:'percussion',amount:r.amount,w0:0,w1:T,T,nb:nb||null,beat,bar,beatT,oT0:0,
+    stages:[{u0:0,u1:(nb||4)/4,t0:0,t1:T,src:{other:'A',drums:0,bass:'A'}}],cuts:cueCuts.map(c=>({...c,t0:c.t0-start/sr,t1:c.t1-start/sr})),
     melodyRelease:{donor:0,roles:['drums'],t:T-fade,duration:fade,bar},
     donors:[{key:B.key,idx:B.idx,name:B.name,roles:['drums'],shift:0,startSec:beg,note:'annonce audio filtrée, sans séparation IA'}]};
-  return {ok:true,joined:true,L:outL,R:outR,offset:start/sr,gm,metrics:{...r.metrics,truePeak:peak,truePeakDb:+DB(peak).toFixed(2),sepCalls:0,sepMs:0,durationSec:T,ms:Math.round(performance.now()-t0)}};
+  return {ok:true,joined:true,L:outL,R:outR,offset,prefix:prefixN?{L:rawL.slice(0,prefixN),R:rawR.slice(0,prefixN),duration:prefixSec}:null,gm,metrics:{...r.metrics,truePeak:peak,truePeakDb:+DB(peak).toFixed(2),sepCalls:0,sepMs:0,durationSec:T,ms:Math.round(performance.now()-t0)}};
 }
 function recoveryRender(m){
   const {sr,bsr,L,R,bL,bR}=m,n=Math.min(L.length,R.length),T=n/sr;
@@ -888,7 +939,7 @@ export function incomingMelodyAnchor(master,incoming,W,plan){
 }
 // Si B commence dès son premier temps, son préambule avant l'entrée n'existe
 // pas. Le donneur est alors pris au même instant que B, pendant le fondu.
-export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handoff,maxBars=8,melodyOnly=false,allowShort=false}){
+export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handoff,maxBars=8,melodyOnly=false,allowShort=false,beforeRequired=false}){
   const entry=plan.exit.time+(plan.bDelay||0)*(plan.aRate?.rA??1);
   const bar=(plan.barSec??2)*(plan.aRate?.rA??1);
   const anchor=w=>incomingMelodyAnchor(a,b,w,plan);
@@ -897,14 +948,14 @@ export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handof
   const timely=w=>Math.min(w.w0,plan.clipStart??plan.exit.time)>=earliest+w.prepSec+GM.marginSec+1;
   let failure=null;
   for(const minimum of allowShort&&!melodyOnly?[8,4]:[8]){
-    if(plan.grandMixPlacement==='during'&&!melodyOnly){
+    if(!beforeRequired&&plan.grandMixPlacement==='during'&&!melodyOnly){
       const preferred=gmWindow(a,earliest,limit,estimateSec,handoff,w=>timely(w)&&w.w0>=entry-.025&&handoff-w.w0>=.7*bar&&!!anchor(w),maxBars,true,relayBars,minimum);
       if(preferred.ok)return {...preferred,overlapOnly:true};
     }
     const normal=gmWindow(a,earliest,limit,estimateSec,handoff,w=>timely(w)&&w.w0>=entry-preludeBudget-.025&&w.w0<entry-.25*bar&&!!anchor(w),maxBars,true,relayBars,minimum);
     if(normal.ok)return {...normal,overlapOnly:false};
     failure=failure?.late?failure:normal;
-    if(melodyOnly)continue;
+    if(melodyOnly||beforeRequired)continue;
     const overlap=gmWindow(a,earliest,limit,estimateSec,handoff,w=>{
       // Même horloge que B ; le passage peut se construire directement pendant AutoMix.
       return timely(w)&&w.w0>=entry-.025&&handoff-w.w0>=.7*bar&&!!anchor(w);
@@ -1062,7 +1113,7 @@ async function buildGrandMixAttempt(o){
   const fit=next&&gridOk(next.analysis)?tempoFit(aa,next.analysis,o.incomingPlan):null;
   const canPreview=grandMixTempoAllowed(fit,o.incomingPlan);
   if(!canPreview)return {ok:false,why:'aucun donneur compatible : titres trop courts ou tempo incompatible'};
-  let W=joinedGrandMixWindow(aa,next.analysis,o.incomingPlan,{earliest:o.earliest,limit:o.limit,estimateSec:o.estimateSec,handoff:o.handoff,maxBars:o.maxBars,melodyOnly:o.incomingMelodyOnly,allowShort:!!o.allowShort});
+  let W=joinedGrandMixWindow(aa,next.analysis,o.incomingPlan,{earliest:o.earliest,limit:o.limit,estimateSec:o.estimateSec,handoff:o.handoff,maxBars:o.maxBars,melodyOnly:o.incomingMelodyOnly,allowShort:!!o.allowShort,beforeRequired:!!o.beforeRequired});
   if(!next&&o.handoff)return {ok:false,why:'aucun donneur compatible pour le prochain titre'};
   W.handoff=o.handoff;
   if(!W.ok)return {ok:false,why:W.why,late:W.late};

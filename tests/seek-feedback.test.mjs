@@ -103,3 +103,19 @@ test('GrandMix local avec lecture sans mélange : le raccord et le passage prêt
  assert.ok(Math.abs(h.gms.sched.src.args[1]-8)<1e-8);
  assert.equal(h.calls.filter(a=>a[0]==='rebuild').length,0);
 });
+
+test('GrandMix : le préfixe de cuts et l’annonce avant AutoMix sont restaurés sans modifier son horloge',async()=>{
+ const h=grandSeekHarness('integrated');
+ const prefix={duration:4,length:400,sampleRate:100};
+ Object.assign(h.prepared,{buffer:prefix,start:96,audibleOffset:-2,endOffset:25,clipT0:-2,gainApplied:true});
+ h.gms.sched=null;h.p.baseGain=.4;
+ assert.equal(h.sandbox.restore(h.prepared,h.p.sched),true);
+ assert.equal(h.gms.sched.src.buffer,prefix);
+ assert.deepEqual(h.gms.sched.src.args,[96,0]);assert.equal(h.gms.sched.src.stopAt,100);
+ assert.equal(h.gms.sched.audibleStart,98);assert.equal(h.gms.sched.tG1,125);
+ assert.ok(h.calls.some(c=>c[0]==='ramp'&&c[1]===1),'préfixe normalisé une fois seulement');
+ await h.seek(97);
+ assert.ok(Math.abs(h.gms.sched.src.args[1]-1)<.001);assert.equal(h.gms.sched.src.stopAt,h.p.sched.tStart);
+ assert.equal(h.gms.sched.audibleStart,h.p.sched.tStart-2);assert.equal(h.gms.sched.tG1,h.p.sched.tSwap);
+ assert.equal(h.calls.filter(c=>c[0]==='rebuild').length,0);
+});
