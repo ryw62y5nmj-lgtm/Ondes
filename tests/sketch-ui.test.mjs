@@ -157,12 +157,14 @@ test('Sketch library search handles accents and dynamic engine rows without chan
 
 test('UltraMix quick control uses the real preference and synchronizes its state',()=>{const {byId}=uiHarness();const input=byId.get('ultraMix'),quick=byId.get('quickUltraMix');assert.equal(input.checked,false);quick.click();assert.equal(input.checked,true);assert.equal(quick.getAttribute('aria-pressed'),'true');input.disabled=true;quick.click();assert.equal(input.checked,true);});
 
-test('Les trois modes sont visibles ensemble en tête de Mix, hors des outils administrateur',()=>{
+test('AutoMix et GrandMix restent publics ; UltraMix est masqué et désactivé avant autorisation',()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  const panel=html.match(/<div class="mix-mode-selector"[^>]*>([\s\S]*?)<\/div>/)?.[1];
  assert.ok(panel);
  for(const id of ['mixEnabled','grandMix','ultraMix'])assert.ok(panel.includes('id="'+id+'"'));
- assert.ok(!panel.includes('admin-only')&&!panel.includes('hidden'));
+ assert.match(panel,/id="ultraMixControl" hidden/);
+ assert.match(panel,/id="ultraMix" type="checkbox" disabled/);
+ assert.match(html,/id="quickUltraMix"[^>]*hidden disabled/);
  assert.ok(html.indexOf('mix-mode-selector')<html.indexOf('class="mix-context"'));
  assert.ok(html.includes('id="ultraAvailability"'));
 });

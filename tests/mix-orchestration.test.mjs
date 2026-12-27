@@ -76,11 +76,15 @@ test('aucun chargement de modèle ou ping Modal au démarrage ; seule la sépara
 
 test('une ancienne préférence mélodie ne déclenche jamais Modal si GrandMix est désactivé',()=>{
  const prefs={grandMix:'0',incomingMelody:'1'},ultra={checked:false};
- const s=vm.createContext({clientAI:()=>true,ls:k=>prefs[k],cloudUrl:()=> 'https://modal.invalid',$:()=>ultra});
+ const ACC={access:{is_admin:true}};
+ const s=vm.createContext({ACC,accountActive:()=>true,clientAI:()=>true,ls:k=>prefs[k],cloudUrl:()=> 'https://modal.invalid',$:()=>ultra});
  vm.runInContext(section('const gmAllowed=', 'function warmPlaylistChroma')+';this.gm=gmOn;this.melody=melodyPreviewOn;this.ultra=ultraOn',s);
  assert.equal(s.gm(),false);assert.equal(s.melody(),false);
  prefs.grandMix='1';assert.equal(s.gm(),true);assert.equal(s.melody(),true);
  ultra.checked=true;assert.equal(s.gm(),false);assert.equal(s.ultra(),true);
+ ACC.access.is_admin=false;assert.equal(s.ultra(),false);assert.equal(s.gm(),true);
+ ACC.access.is_admin=true;prefs.asClient='1';assert.equal(s.ultra(),false);assert.equal(s.gm(),true);
+ prefs.asClient='0';ACC.access=null;assert.equal(s.ultra(),false);
 });
 
 // Real UltraMix DSP/phrase planner with simulated PCM stems and a browser-like
@@ -104,7 +108,7 @@ function ultraHarness(invalidate=null){
  const env={Float32Array,Math,performance,AbortController,ctx:{sampleRate:sr,currentTime:0,createGain:gain,createBufferSource:source,createBuffer:(c,length,sampleRate)=>({length,sampleRate,numberOfChannels:c,copyToChannel(){}})},
    P:{gen:5,sched:old,srcA:source(),gainA:gain(),gateA:gain(),baseGain:1,startedAt:0,startPos:0},S:{cur:0,tracks,mix:base},GMS,ACC:{access:{active:true,is_admin:true}},
    $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:false,checked:false});return nodes.get(id)},document:{body:{classList:{toggle(){}}}},ls:()=>null,
-   clientAI:()=>true,gmOn:()=>false,ultraOn:()=>mode,cloudUrl:()=> 'https://modal.invalid',cacheUid:()=>owner,
+   clientAI:()=>true,accountActive:()=>true,ultraAdmin:()=>env.ACC.access?.is_admin===true,ultraAllowed:()=>env.ACC.access?.is_admin===true,gmOn:()=>false,ultraOn:()=>mode&&env.ACC.access?.is_admin===true,cloudUrl:()=> 'https://modal.invalid',cacheUid:()=>owner,
    cacheTicket:()=>({owner}),stemFp:async()=>null,cloudStemBackend:()=> 'cloud',stemLookup:async()=>null,stemStore:()=>events.push('stored'),
    cloudMB:0,stemsRuns:0,stemsSec:0,stemsAudioSec:0,cloudQual:()=> 'haute',diagnostic:()=>{},prepLog:n=>notes.push(n),
    loadStems:async()=>({info:{cloud:{}},cloudSeparate:async(L,R,sr,_status,opts)=>{
@@ -114,6 +118,7 @@ function ultraHarness(invalidate=null){
      if(calls===1&&invalidate){
        if(invalidate==='track')env.P.gen++;
        if(invalidate==='mode')mode=false;
+       if(invalidate==='role'){env.ACC.access.is_admin=false;s.refreshView()}
        if(invalidate==='owner')owner='other-user';
        if(invalidate==='abort')signal.abort();
        if(invalidate==='server')throw Error('serveur indisponible');
@@ -145,12 +150,21 @@ test('UltraMix complet réellement rendu et programmé malgré les actualisation
 
 });
 test('UltraMix arrête les futures demandes au changement réel de titre, compte, mode ou signal et conserve AutoMix',async()=>{
- for(const why of ['track','mode','owner','abort','server']){
+ for(const why of ['track','mode','owner','abort','server','role']){
   const h=ultraHarness(why);await h.s.prepare(5,h.signal.signal,h.worker);
   assert.equal(h.calls(),why==='server'?2:1,why);assert.equal(h.env.P.sched,h.old,why);assert.equal(h.env.S.mix,h.base,why);
   assert.ok(!h.events.includes('old-schedule-replaced'),why);
   if(why==='server')assert.match(h.nodes.get('ultraStatus').textContent,/serveur indisponible/);
  }
+});
+test('Compte client : préparation refusée sans séparation et AutoMix intact',async()=>{
+ const h=ultraHarness();h.env.ACC.access.is_admin=false;
+ h.env.$('ultraMix').checked=true;h.s.refreshView();
+ assert.equal(h.env.$('ultraMix').checked,false);
+ assert.equal(h.env.$('quickUltraMix').hidden,true);
+ assert.equal(h.env.$('ultraMixControl').hidden,true);
+ await h.s.prepare(5,h.signal.signal,h.worker);
+ assert.equal(h.calls(),0);assert.equal(h.env.P.sched,h.old);
 });
 test('UltraMix receives owned buffers without detaching the shared stem cache',async()=>{
  const v=new Float32Array(10).fill(.25),hit={drums:{L:v,R:v.slice()}},signal=new AbortController().signal;
