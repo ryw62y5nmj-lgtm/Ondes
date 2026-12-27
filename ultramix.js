@@ -153,7 +153,7 @@ export function rankUltraDonors(A,B,candidates,{recent=[],log=()=>{}}={}){
  for(const x of ranked.slice(ULTRA.maxCandidates))log('UltraMix · refus '+(x.track.name||x.track.key)+' : hors présélection bornée');
  return ranked.slice(0,ULTRA.maxCandidates);
 }
-function placements(A,{earliest,exitLimit,sr}){
+function placements(A,{earliest,exitLimit,sr,minSec=ULTRA.shortMinSec,minBlocks=2}){
  const a=grid(A.analysis),out=[];
  if(!a||!Number.isFinite(exitLimit))return out;
  const begin=Math.max((A.analysis.audible?.start??0)+ULTRA.minListen,earliest);
@@ -164,10 +164,10 @@ function placements(A,{earliest,exitLimit,sr}){
   // Phrase ends are four-bar boundaries relative to the measured section
   // origin. Strong detected phrase boundaries take priority over regular ones.
   if(e%4!==0&&!A.analysis.sections?.some(s=>s.endBar===e))continue;
-  for(let n=2;n<=16;n++){
+  for(let n=minBlocks;n<=16;n++){
    const start=end-16*n;if(start<0||!fourBars(a,start,n*4)||!validBeats(a.beats,start,end))continue;
    const startSec=a.beats[start],T=endSec-startSec;
-   if(startSec<begin||T<ULTRA.shortMinSec||T>ULTRA.maxSec||T*sr>ULTRA.maxSamples)continue;
+   if(startSec<begin||T<minSec||T>ULTRA.maxSec||T*sr>ULTRA.maxSamples)continue;
    const times=Array.from({length:n},(_,i)=>a.beats.slice(start+16*i,start+16*i+17));
    if(times.some(t=>t.at(-1)-t[0]+2*ULTRA.pad+2*ULTRA.overlap>ULTRA.maxRequestSec))continue;
    const chunks=makeChunks(times,startSec,T);
@@ -179,19 +179,21 @@ function placements(A,{earliest,exitLimit,sr}){
  }
  return out.sort((a,b)=>b.score-a.score||b.start-a.start);
 }
-function bankOptions(A,w,row,aChroma,bChroma){
+function bankOptions(A,w,row,aChroma,bChroma,fixed=null){
  const B=row.track,b=grid(B.analysis),factor=row.factor,opts=[];
  if(!aChroma?.length||!bChroma?.length)return opts;
  const baseChroma=w.times.map(t=>phraseChroma(aChroma,t));
  for(let j=0;j<b.db.length;j+=1){
   if(j%4!==0&&!B.analysis.sections?.some(s=>s.startBar===j))continue;
   const i=b.db[j];
-  for(const count of [2,1]){
+  if(fixed&&Math.abs(b.beats[i]-fixed.from)>1e-7)continue;
+  for(const count of fixed?[fixed.variantCount]:[2,1]){
    const end=i+count*16*factor;
    if(!validBeats(b.beats,i,end)||!fourBars(b,i,count*4*factor))continue;
    const variants=Array.from({length:count},(_,v)=>donorBlock(b,i+v*16*factor,factor));
    if(variants.some(v=>!v))continue;
    const from=variants[0].native[0],to=variants.at(-1).native.at(-1),cost=to-from+2*ULTRA.pad;
+   if(fixed&&(Math.abs(from-fixed.from)>1e-7||Math.abs(to-fixed.to)>1e-7))continue;
    if(from<(B.analysis.audible?.start??0)+ULTRA.pad||to>(B.analysis.audible?.end??B.analysis.durationSec)-ULTRA.pad||cost>ULTRA.maxBankSec)continue;
    const donorChroma=variants.map(d=>phraseChroma(bChroma,d.source));let last=-1;
    const blocks=w.times.map((t,k)=>{
@@ -209,6 +211,7 @@ function bankOptions(A,w,row,aChroma,bChroma){
  // Keep both compact/repeated and longer varied banks so a strict budget
  // cannot accidentally discard the only affordable option.
  opts.sort((a,b)=>b.score-a.score);
+ if(fixed)return opts; // never discard the bank already paid for
  return [...opts.filter(b=>b.variantCount===2).slice(0,4),...opts.filter(b=>b.variantCount===1).slice(0,4)].sort((a,b)=>b.score-a.score);
 }
 // One instrumental donor per phrase; native intro, rises, peak, breath,
@@ -239,10 +242,10 @@ function arrange(w,banks,recent){
  p.gestures=planUltraGestures({blocks,history:recent,seed:banks.map(b=>b.key).join('|')});
  return p;
 }
-export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,chromas=new Map(),recent=[],budget={calls:ULTRA.maxCalls,sec:ULTRA.maxCloudSec},count=2,onlyKeys=null}={}){
- const all=placements(A,{earliest,exitLimit,sr});
+export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,chromas=new Map(),recent=[],budget={calls:ULTRA.maxCalls,sec:ULTRA.maxCloudSec},count=2,onlyKeys=null,short=false}={}){
+ const all=placements(A,{earliest,exitLimit,sr,...(short?{minSec:0,minBlocks:1}:{})});
  const eligible=all.filter(w=>w.cloudCalls+count<=budget.calls&&w.requestSec<budget.sec);
- const opts=[...eligible.filter(w=>w.T>=ULTRA.minSec).slice(0,12),...eligible.filter(w=>w.T<ULTRA.minSec).slice(0,12)];
+ const opts=[...eligible.filter(w=>w.T>=ULTRA.minSec).slice(0,12),...eligible.filter(w=>w.T>=ULTRA.shortMinSec&&w.T<ULTRA.minSec).slice(0,12),...(short?eligible.filter(w=>w.T<ULTRA.shortMinSec).slice(0,24):[])];
  for(const w of opts){
   if(w.cloudCalls+count>budget.calls)continue;
   const rows=ranked.filter(r=>r.track.key!==A.key&&r.track.key!==B.key&&!r.track.noMix&&(!onlyKeys||onlyKeys.includes(r.track.key))).map(r=>bankOptions(A,w,r,aChroma,chromas.get(r.track.key))).filter(x=>x.length);
@@ -255,6 +258,30 @@ export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,c
   }
  }
  return bad('aucune phrase compatible avant AutoMix dans le budget restant');
+}
+// A failed second bank must never cause us to buy the first bank again.
+ // Re-evaluate the exact retained source range, not a truncated ranked list.
+ // Search complete/native phrase boundaries, longest useful durations first.
+export function recoveryUltraPlans(A,ranked,retained,original,{earliest,exitLimit,sr,aChroma,chromas,recent=[],budget}){
+ const row=ranked.find(r=>r.track.key===retained.key);
+ if(!row||!budget||budget.calls<=0||budget.sec<=0)return {plans:[],why:'budget de séparation épuisé'};
+ const all=placements(A,{earliest,exitLimit,sr,minSec:0,minBlocks:1});
+ const affordable=all.filter(w=>w.cloudCalls<=budget.calls&&w.requestSec<=budget.sec);
+ if(!affordable.length)return {plans:[],why:all.length?'budget restant insuffisant pour une phrase':'aucune fin de phrase disponible avant AutoMix'};
+ // Favor the original slot, then the longest affordable phrase; shorter
+ // alternatives are useful when the surviving donor only matches locally.
+ affordable.sort((a,b)=>Number(b.start===original.start&&b.end===original.end)-Number(a.start===original.start&&a.end===original.end)||Math.min(60,b.T)-Math.min(60,a.T)||b.score-a.score);
+ const plans=[],lengths=new Set();
+ for(const w of affordable){
+  const cells=w.times.length;if(lengths.has(cells))continue;
+  const fixed=bankOptions(A,w,row,aChroma,chromas.get(row.track.key),retained)[0];
+  const p=fixed&&arrange(w,[fixed],recent);
+  if(!p)continue;
+  // arrange includes a new donor call, but this bank is already in RAM.
+  p.cloudCalls=w.cloudCalls;p.requestSec=w.requestSec;
+  p.recovery=true;plans.push(p);lengths.add(cells);
+ }
+ return {plans,why:plans.length?'':'harmonie ou tempo incompatibles sur les phrases restantes'};
 }
 // Continuous gains: donor fades in/out inside each phrase. Bass is
 // exclusive, fading A down before donor up (and the reverse on return).
@@ -364,15 +391,22 @@ function renderChunk(m,banks){
  return {...bus,phase,transfer:[bus.L.buffer,bus.R.buffer]};
 }
 const activeBanks=new Map();
+function verifyBankBlocks(bank,blocks,sr){
+ for(const b of blocks){
+  const warped=warpBank(bank,sr,b.warpOut,b.warpSource,0,['drums']);
+  const evidence=ultraPhaseEvidence(strongOnsets(warped.drums.L,warped.drums.R,sr),b.warpOut.map(t=>t-b.warpOut[0]),sr);
+  if(!evidence.valid)throw Error('calage donneur non confirmé');
+ }
+}
 export const ultraOps={
  ultraInit(m){
   const bank=stemBank(m);
-  for(const b of m.blocks){
-   const warped=warpBank(bank,m.sr,b.warpOut,b.warpSource,0,['drums']);
-   const evidence=ultraPhaseEvidence(strongOnsets(warped.drums.L,warped.drums.R,m.sr),b.warpOut.map(t=>t-b.warpOut[0]),m.sr);
-   if(!evidence.valid)throw Error('calage donneur non confirmé');
-  }
+  verifyBankBlocks(bank,m.blocks,m.sr);
   activeBanks.set(m.bank.key,bank);return {}
+ },
+ ultraValidate(m){
+  const bank=activeBanks.get(m.key);if(!bank)throw Error('banque absente');
+  verifyBankBlocks(bank,m.blocks,m.sr);return {}
  },
  ultraDrop(m){activeBanks.delete(m.key);return {}},
  ultraChunk(m){return renderChunk(m,activeBanks)},
@@ -403,13 +437,13 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
   check();if(!A?.key||!B?.key||A.key===B.key||A.noMix||B.noMix)return bad('identités ou autorisation invalides');
   const sr=A.buffer.sampleRate,ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log});
   if(!ranked.length)return bad('aucun autre titre compatible (A et B exclus)');
-  if(!placements(A,{earliest:Math.max(earliest,position()+3),exitLimit,sr}).length)return bad('pas assez de place avant AutoMix');
+  if(!placements(A,{earliest:Math.max(earliest,position()+3),exitLimit,sr,minSec:0,minBlocks:1}).length)return bad('pas assez de place avant AutoMix');
   const get=async t=>{try{return await precomputeGrandMixChroma(t,engine,chroma,{cancelled,loadChroma,saveChroma})}catch(e){check();log('UltraMix · refus '+t.key+' : chroma indisponible');return null}};
   const aChroma=await get(A),chromas=new Map();check();
   if(!aChroma)return bad('harmonie A non mesurée');
   for(const row of ranked){const c=await get(row.track);check();if(c?.length)chromas.set(row.track.key,c)}
-  const plan=(count,b=budget(),onlyKeys=null)=>planUltraMix(A,B,ranked,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:b,count,onlyKeys});
-  let p=plan(2);if(!p.ok)p=plan(1);if(!p.ok)return p;
+  const plan=(count,b=budget(),onlyKeys=null,short=false)=>planUltraMix(A,B,ranked,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:b,count,onlyKeys,short});
+  let p=plan(2);if(!p.ok)p=plan(1);if(!p.ok)p=plan(1,budget(),null,true);if(!p.ok)return p;
   const sep=async(x,label,deadline)=>{
    check(deadline);const sec=x.L.length/sr;
    if(sec>ULTRA.maxRequestSec||usedCalls>=ULTRA.maxCalls||usedSec+sec>ULTRA.maxCloudSec)throw Error('budget séparation dépassé');
@@ -436,11 +470,21 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
   if(loaded.size!==p.donors.length){
    const banks=p.donors.filter(b=>loaded.has(b.key));
    if(!banks.length)return bad('aucun donneur séparé : '+lastError);
-   // Re-use exactly the same planned bank per remaining phrase, no re-decode.
-   const bank=banks[0],row=ranked.find(r=>r.track.key===bank.key),w={...p,cloudCalls:p.chunks.length,requestSec:p.chunks.reduce((n,c)=>n+c.to-c.from+2*ULTRA.pad,0)};
-   const full=bankOptions(A,w,row,aChroma,chromas.get(bank.key)).find(b=>b.from===bank.from&&b.to===bank.to);
-   p=full?arrange(w,[full],recent):null;
-   if(!p||w.cloudCalls>budget().calls||w.requestSec>budget().sec)return bad('repli A+C hors budget ou harmonie');
+   const bank=banks[0],original=p,remaining=budget();
+   const recovery=recoveryUltraPlans(A,ranked,bank,original,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:remaining});
+   p=null;let failure=recovery.why;
+   for(const candidate of recovery.plans){
+    check();if(position()>candidate.start-2)continue;
+    try{
+     await engine.call({op:'ultraValidate',key:bank.key,sr,blocks:candidate.blocks});check();
+     if(position()>candidate.start-2){failure='préparation trop tardive';continue}
+     p=candidate;break;
+    }catch(e){check();failure=String(e.message||e);log('UltraMix · repli : '+failure)}
+   }
+   if(!p)return bad('repli A+C : '+(failure||'aucune phrase validée à temps')+' · '+usedCalls+'/'+ULTRA.maxCalls+' demandes, '+Math.round(usedSec)+'/'+ULTRA.maxCloudSec+' s utilisées');
+   p.cloudCalls+=usedCalls;p.requestSec+=usedSec;
+   log('UltraMix · repli A+C vérifié : '+Math.round(p.T)+' s · banque réutilisée · '+remaining.calls+' demandes restantes');
+
   }
   for(const row of ranked)log('UltraMix · '+(loaded.has(row.track.key)?'retenu ':'non retenu ')+(row.track.name||row.track.key)+' · '+(loaded.has(row.track.key)?'banque vérifiée':'classement / harmonie / budget'));
   // Chunk rendering avoids a full separated A track. The output alone is

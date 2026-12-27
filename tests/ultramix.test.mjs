@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planUltraMix,rankUltraDonors,ultraMetrics,ultraGains,ultraSourceAt,buildUltraMix,ultraOps,ultraPhaseEvidence,ULTRA} from '../ultramix.js';
+import {planUltraMix,rankUltraDonors,ultraMetrics,ultraGains,ultraSourceAt,buildUltraMix,ultraOps,ultraPhaseEvidence,recoveryUltraPlans,ULTRA} from '../ultramix.js';
 import {mathematicalScore} from '../mathematical-intelligence.js';
 import {planUltraGestures} from '../dj-fx-plan.js';
 import {PEAK_CEILING} from '../dsp.js';
@@ -154,4 +154,41 @@ test('real worker message protocol transports banks and chunks and returns clean
   const r=await buildUltraMix({...h.build,copyTransport:true,engine:{call}});
   assert.ok(r.ok,r.why);assert.equal(r.metrics.phase.length,r.plan.blocks.length);
  }finally{await worker.terminate()}
+});
+
+test('recovery reuses exact previously separated bank even outside ranked top slots; remaining 1 call permits a short native phrase',()=>{
+ const original=plan(2);assert.ok(original.ok,original.why);
+ const retained={...original.donors[0],from:120,to:128,variantCount:1};
+ const row=rankUltraDonors(A,B,[C,D]);
+ const r=recoveryUltraPlans(A,row,retained,original,{...opts,budget:{calls:1,sec:11}});
+ assert.ok(r.plans.length,r.why);
+ const p=r.plans[0];
+ assert.equal(p.donors[0].from,120);assert.equal(p.donors[0].to,128);assert.equal(p.cloudCalls,1);
+ assert.equal(p.barCount,4);assert.ok(p.T<ULTRA.shortMinSec);assert.ok(p.requestSec<=11);
+ assert.ok(A.analysis.grid.downbeats.includes(p.start));assert.ok(A.analysis.grid.downbeats.includes(p.resume));assert.ok(p.end<=opts.exitLimit-ULTRA.margin);
+ const no=recoveryUltraPlans(A,row,retained,original,{...opts,budget:{calls:0,sec:120}});
+ assert.equal(no.plans.length,0);assert.match(no.why,/budget/);
+ const incompatible=recoveryUltraPlans(A,row,retained,original,{...opts,chromas:new Map([[retained.key,chroma(6)]]),budget:{calls:1,sec:11}});
+ assert.equal(incompatible.plans.length,0);assert.match(incompatible.why,/harmonie/);
+});
+test('failed D and failed long revalidation: shorten A+C, no repeat donor separation, no B, exact return',async()=>{
+ const h=fixture(),sep=h.build.separate;let attempts=0,validated=[];
+ const r=await buildUltraMix({...h.build,separate:async(...a)=>{if(++attempts===2)throw Error('D refusé');return sep(...a)},engine:{call:async m=>{
+  if(m.op==='ultraValidate'){validated.push(m.blocks.length);if(m.blocks.length>2)throw Error('calage donneur non confirmé')}
+  return ultraOps[m.op](m);
+ }}});
+ assert.ok(r.ok,r.why);assert.equal(r.plan.donors.length,1);assert.ok(r.plan.recovery);assert.ok(r.plan.barCount<=8);
+ assert.ok(validated[0]>2);assert.ok(validated.at(-1)<=2);
+ assert.equal(attempts,2+r.plan.chunks.length);assert.equal(r.metrics.cloudCalls,attempts);assert.ok(r.metrics.requestSec<=120);
+ const e=Math.round(r.plan.resume*4000);assert.deepEqual(r.L.slice(-200),h.a.x.slice(e-200,e));
+});
+test('71.5 BPM: recovery uses a real four-bar phrase under the remaining single-request budget',()=>{
+ const a=track('A',71.5,240),c=track('C',71.5,240),b=track('B',92.9,240);
+ const ranks=rankUltraDonors(a,b,[c]),x=16*60/71.5;
+ const retained={key:'C',name:'C',from:x,to:2*x,cost:x+2*ULTRA.pad,factor:1,variantCount:1};
+ const chromas=new Map([['C',chroma(1)]]);
+ const r=recoveryUltraPlans(a,ranks,retained,{start:60,end:120},{earliest:30,exitLimit:155,sr:48000,aChroma:chroma(1),chromas,budget:{calls:1,sec:16}});
+ assert.ok(r.plans.length,r.why);const p=r.plans[0];
+ assert.equal(p.barCount,4);assert.ok(Math.abs(p.T-x)<1e-8);assert.ok(p.requestSec<=16);
+ assert.equal(p.cloudCalls,1);assert.equal(p.donors[0].key,'C');
 });
