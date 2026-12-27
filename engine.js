@@ -4,7 +4,7 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612262500';
-import {stemGains,zpf,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270200';
+import {stemGains,zpf,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270300';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
 import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612270100';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
@@ -62,7 +62,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612270200'){
+export function createEngine(url='engine-worker.js?v=2612270300'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -775,49 +775,36 @@ export function fixedAutoMixTiming(span,bars,ratio,baseRate){
 // Une seule famille d'enveloppes pilote les deux platines. Les anciens
 // gains à paliers et la bascule des graves de 0,2 s sont remplacés, y
 // compris dans les variantes de secours et les rendus avec pistes IA.
-export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,beat=.5,{clash=false,dropTime=null,preferredSwap=null}={}){
+export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,beat=.5,{preSec=3,dropTime=null,preferredSwap=null}={}){
   const n=Math.abs(profile)%3,variant=['bass-down','blend-eq','filter-blend','highpass-release','filter-sweep','percussion-bridge','long-blend'].indexOf(tech);
   const smooth=q=>{q=clamp(q,0,1);return q*q*(3-2*q)};
-  const ramp=(t,a,b)=>smooth((t-a)/Math.max(.001,b-a));
-  // A garde ses graves plus longtemps, B commence par les aigus puis
-  // ouvre progressivement les médiums et les graves. Un recouvrement
-  // spectral suffisant empêche un trou au milieu du passage.
   const skew=[-.04,0,.04][n]+(variant<0?0:((variant%3)-1)*.025);
-  const center=clamp((preferredSwap??dropTime??L*(.68+skew))/L,.50,.76);
-  const pivot=clamp(Math.round(L*center/beat)*beat,L*.50,L*.76);
-  // Les deux graves sont progressivement transférés et ne coexistent
-  // qu'à niveau fortement atténué. Les temps sont à la grille, les
-  // pentes ne sont pas un cut.
-  const widthA=Math.max(2.5,L*.205),widthB=Math.max(2.5,L*.205);
-  const a0=Math.max(0,pivot-widthA),a1=pivot+.10;
-  const b0=pivot-Math.min(1.7,widthB*.46),b1=Math.min(L,pivot+.10+widthB);
-  const m=L*(.48+skew),mw=Math.max(1.7,L*.16);
-  const samples=160,pts=fn=>Array.from({length:samples+1},(_,i)=>{const t=L*i/samples;return Pt(t,fn(t,t/L))});
-  const aExp=(soft?2.45:2.12)+skew*1.6,bExp=(soft?.40:.53)+skew;
-  const hz=(q,p)=>20000*Math.pow(25/20000,Math.pow(smooth(q),p));
-  const inc=q=>Math.sin(Math.PI/2*Math.pow(smooth(q),.68+skew));
-  const dec=q=>Math.cos(Math.PI/2*Math.pow(smooth(q),1.65+skew));
+  const P=Math.max(0,preSec),prep=Math.min(P,3.2),startHz=9000;
+  // Une fréquence commune, une seule division spectrale. Les faders
+  // ouvrent B tôt et terminent A tard : ils ne refont pas le partage EQ.
+  const pivot=clamp((preferredSwap??dropTime??L*(.63+skew))/L,.55,.72);
+  const endLow=Math.min(.87,pivot+.15);
+  const anchors=[[0,startHz],[.24+skew,2600],[.48+skew,650],[pivot,150],[endLow,55],[1,25]];
+  const hz=q=>{let i=1;while(i<anchors.length-1&&q>anchors[i][0])i++;
+    const [a,x]=anchors[i-1],[b,y]=anchors[i],v=clamp((q-a)/(b-a),0,1);
+    // log-linear entre les points : aucun palier ni coupure.
+    return x*Math.pow(y/x,v)};
+  const pts=fn=>Array.from({length:201},(_,i)=>Pt(L*i/200,fn(i/200)));
+  const cutoff=pts(hz),aShape=(soft?1.9:1.55)+skew,bShape=(soft?.62:.80)+skew;
   const curves=[
-    {target:'A.gain',points:pts((t,q)=>dec(q))},
-    {target:'B.gain',points:pts((t,q)=>inc(q))},
-    {target:'A.lpfHz',points:pts((t,q)=>hz(q,aExp))},
-    {target:'B.hpfHz',points:pts((t,q)=>hz(q,bExp))},
-    {target:'A.gLow',points:pts(t=>1-ramp(t,a0,a1))},
-    {target:'B.gLow',points:pts(t=>ramp(t,b0,b1))},
-    {target:'A.gMid',points:pts((t,q)=>clash?1-ramp(t,m-mw,m):1-.28*smooth(q))},
-    {target:'B.gMid',points:pts((t,q)=>clash?ramp(t,m,m+mw):.72+.28*smooth(q))},
-    {target:'A.gHigh',points:pts(()=>1)},
-    {target:'B.gHigh',points:pts(()=>1)}
+    {target:'A.gain',points:pts(q=>Math.cos(Math.PI/2*Math.pow(smooth(q),aShape)))},
+    {target:'B.gain',points:pts(q=>Math.sin(Math.PI/2*Math.pow(smooth(q),bShape)))},
+    {target:'A.lpfHz',points:cutoff.map(p=>({...p}))},
+    {target:'B.hpfHz',points:cutoff.map(p=>({...p}))}
   ];
   const replaced=/^(A|B)\.(gain|hpfHz|lpfHz|gLow|gMid|gHigh|gMidBase|echoSend|reverbSend)$/;
   automation.splice(0,automation.length,...automation.filter(o=>!replaced.test(o.target)),...curves);
-  const old=new Set(['lowpassOut','lowpassIn','highpassOut','highpassIn','filter','bass','bassEQ','eqHighOut','eqHighIn','eqMidOut','eqMidIn','midSwap','echo','reverb','cutsA','chop','exitPrep','cut']);
+  const old=new Set(['lowpassOut','lowpassIn','highpassOut','highpassIn','filter','bass','bassEQ','eqHighOut','eqHighIn','eqMidOut','eqMidIn','midSwap','echo','reverb','cutsA','chop','exitPrep','cut','spectralSweep']);
   effects.splice(0,effects.length,...effects.filter(e=>!old.has(e.type)),
-    {type:'lowpassOut',start:0,end:L,floorHz:25,startHz:20000},
-    {type:'highpassIn',start:0,end:L,floorHz:25,startHz:20000},
-    {type:'bass',start:a0,end:b1},
-    ...(clash?[{type:'midSwap',start:m-mw,end:m+mw}]:[]));
-  return {pivot,mid:m,midWidth:mw};
+    {type:'exitPrep',start:-prep,end:0,fam:'lpf',startHz:20000,floorHz:startHz},
+    {type:'spectralSweep',start:0,end:L,startHz,floorHz:25});
+  const leadPoints=Array.from({length:65},(_,i)=>{const t=P*i/64,q=prep>0?smooth((t-(P-prep))/prep):1;return Pt(t,20000*Math.pow(startHz/20000,q))});
+  return {P,curves:[{target:'A.lpfHz',points:leadPoints}]};
 }
 
 export function autoMixContractViolations(p){
@@ -825,22 +812,22 @@ export function autoMixContractViolations(p){
   if(!p?.align||!Number.isFinite(p.T)||p.T<19||p.T>20)errors.push('AutoMix : durée de 19 à 20 s et calage requis');
   if(['clean-blend','bass-swap'].includes(p.technique))errors.push('AutoMix : technique supprimée');
   const curve=t=>p.automation?.find(o=>o.target===t)?.points;
-  for(const name of ['A.lpfHz','B.hpfHz']){
-    const q=curve(name);
-    if(!q||q.length<8||q[0].v<18000||q.at(-1).v>35||Math.abs(q.at(-1).t-p.Lo)>.02||
-       q.some((v,i)=>!Number.isFinite(v.v)||i&&v.v>q[i-1].v+.01)||
-       q.filter((v,i)=>i&&v.v<q[i-1].v*.999).length<q.length*.65)
-      errors.push('AutoMix : balayage complet continu manquant '+name);
-  }
+  const a=curve('A.lpfHz'),b=curve('B.hpfHz'),pre=p.lead?.curves?.find(o=>o.target==='A.lpfHz')?.points;
+  if(!p.spectralSweep||p.bands||p.vox||p.automation?.some(o=>/\.g(Low|Mid|High|MidBase)$/.test(o.target)))errors.push('AutoMix : partage spectral unique requis');
+  if(!a||!b||a.length<8||a.length!==b.length||a[0].v!==9000||a.at(-1).v>35||
+    Math.abs(a.at(-1).t-p.Lo)>.02||a.some((v,i)=>!Number.isFinite(v.v)||i&&v.v>a[i-1].v+.01||v.v!==b[i].v||v.t!==b[i].t))
+    errors.push('AutoMix : balayage commun non continu');
+  if(!pre||!(p.preSec>0)||Math.abs(p.lead.P-p.preSec)>.001||pre[0].v!==20000||Math.abs(pre.at(-1).v-(a?.[0]?.v??0))>.01||
+    pre.some((v,i)=>!Number.isFinite(v.v)||i&&v.v>pre[i-1].v+.01))
+    errors.push('AutoMix : préparation des aigus manquante ou discontinue');
   for(const side of ['A','B']){
-    const g=curve(side+'.gain'),low=curve(side+'.gLow');
-    if(!g||!low){errors.push('AutoMix : courbe de volume manquante '+side);continue}
+    const g=curve(side+'.gain');
+    if(!g){errors.push('AutoMix : courbe de volume manquante '+side);continue}
     const vol=viewCurve(p,side,p.T,20),dir=side==='A'?-1:1;
     const maxDelta=Math.max(...vol.slice(1).map((v,i)=>Math.abs(v-vol[i])));
     if(vol.some((v,i)=>!Number.isFinite(v)||i&&dir*(v-vol[i-1])<-.002)||
        Math.abs(vol[0]-(side==='A'?1:0))>.002||Math.abs(vol.at(-1)-(side==='A'?0:1))>.002||
        maxDelta>.025)errors.push('AutoMix : enveloppe de volume trop brutale '+side);
-    const lows=sampleCurve(low,p.T,20);if(lows.some((v,i)=>i&&Math.abs(v-lows[i-1])>.04))errors.push('AutoMix : transfert des graves trop brutal '+side);
   }
   const seq=p.djSequence||[];
   if(seq.length!==2||seq[0].type===seq[1].type||seq.some(g=>!['gater','cut','roll','scratch','spinback','brake','double-drop'].includes(g.type)||g.type==='double-drop'&&(!p.doubleDrop||g.side!=='AB')||g.type!=='double-drop'&&g.side!=='A'||!Number.isFinite(g.start)||!Number.isFinite(g.duration)||g.start<0||g.duration<=0||g.start+g.duration>p.Lo+.001)||seq.length===2&&seq[0].start+seq[0].duration>seq[1].start+.001)
@@ -1265,10 +1252,10 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const beatTimes=[0,...(a.grid.beats||[]).filter(t=>t>c.t0+1e-4&&t<=c.t1+1e-4).map(t=>(t-c.t0)/sourceRate)];
     if(fixed){
       extra.sweepProfile=extra.dominanceProfile??chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);extra.dominanceProfile=extra.sweepProfile;
-      const sweep=applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat,{clash:H.tier==='clash',dropTime:doubleDrop?.time});extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;
-      if(extra.vox)extra.vox={smoothMix:true,Tm:sweep.mid,r:sweep.midWidth,beat,clash:H.tier==='clash'};
-      delete extra.dynZone;delete extra.refSwitch;delete extra.allowBassOverlap;delete extra.cuts;lead=null;
-      ex.splice(0,ex.length,'Volumes progressifs et balayages croisés pendant tout le mélange : passe-bas A et passe-haut B, de 20 kHz vers 25 Hz. Les graves se transmettent sans cut.',H.text);
+      lead=applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat,{preSec:c.aRate?.P??0,dropTime:doubleDrop?.time});
+      extra.bands=false;extra.spectralSweep=true;
+      delete extra.vox;delete extra.dynZone;delete extra.refSwitch;delete extra.allowBassOverlap;delete extra.cuts;
+      ex.splice(0,ex.length,'Préparation du sortant : ses aigus diminuent avant le mélange. Ensuite, un seul point de séparation descend de 9 kHz à 25 Hz : A garde les fréquences inférieures, B reçoit les supérieures.',H.text);
       ex.push('AutoMix : balayage croisé des fréquences, durée 19 à 20 secondes.');
     }
     const dropGesture=doubleDrop?{start:doubleDrop.time,duration:c.barSec}:null;
@@ -1471,7 +1458,7 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
     }
   }
   const r=await engine.call({op:'decks',sr,n,hz,wantPre,A:{L:aL,R:aR,off:Aprep?Aprep.off:a0-s0,lead},B:{L:bL,R:bR},cvA,cvB,
-    stemsA,stemsB,vox,p:{Lo:plan.Lo,djFx:plan.djFx||null,djSequence:plan.djSequence||[],loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
+    stemsA,stemsB,vox,p:{Lo:plan.Lo,spectralSweep:!!plan.spectralSweep,djFx:plan.djFx||null,djSequence:plan.djSequence||[],loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
   const buf=x=>{if(!x)return null;const b=ctx.createBuffer(2,x.L.length,sr);b.getChannelData(0).set(x.L);b.getChannelData(1).set(x.R);return b};
   return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),Alead:r.Alead||null,stems:!!stemsA,view,vox};
 }
@@ -1847,13 +1834,14 @@ export function energyRecoveryVariant(p){
     automation.push({target:side+'.gLow',points:[Pt(0,a?1:0),Pt(swap-half,a?1:0),Pt(swap+half,a?0:1),Pt(L,a?0:1)]});
   }
   const effects=[...p.effects.filter(e=>e.type==='tempoBack'),{type:'bass',start:swap-half,end:swap+half}];
+  let lead=null;
   if(p.fixedAutoMix){
-    applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{clash:p.harmony?.tier==='clash'});
+    lead=applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{preSec:p.preSec});
     for(const g of p.djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type});
   }
-  return {...p,energyRecovery:true,crossedSweep:false,technique:p.technique||'filter-blend',automation,bands:true,bandsHz:BANDS_HZ,
+  return {...p,energyRecovery:true,crossedSweep:false,technique:p.technique||'filter-blend',automation,bands:!p.fixedAutoMix,bandsHz:BANDS_HZ,
     effects,
-    lead:null,djFx:p.fixedAutoMix?p.djFx:null,djSequence:p.fixedAutoMix?p.djSequence:[],cuts:[],dynZone:null,refSwitch:null,allowBassOverlap:false,
+    lead,djFx:p.fixedAutoMix?p.djFx:null,djSequence:p.fixedAutoMix?p.djSequence:[],cuts:[],dynZone:null,refSwitch:null,allowBassOverlap:false,
     explanation:[p.fixedAutoMix?'Raccord BPM conservé : balayage complet et transfert progressif du volume et des graves.':'Raccord BPM conservé : échange des graves sur un temps et fondu des autres fréquences à puissance constante, sans filtres cumulés.']};
 }
 // L'énergie est mesurée sur les extraits effectivement calés, avant les filtres.
@@ -1880,8 +1868,8 @@ export function adaptRecoveryEnergy(p,aL,aR,offset,bL,bR,sr){
     return {...o,points:weights.map((q,i)=>Pt(L*i/n,Math.sqrt(a?1-q:q)))};
   });
   const effects=p.effects.map(e=>e.type==='bass'?{...e,start:swap-half,end:swap+half}:e);
-  if(p.fixedAutoMix)applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{clash:p.harmony?.tier==='clash',preferredSwap:clamp(swap+L*.12,L*.57,L*.75)});
-  return {...p,automation,effects,
+  const lead=p.fixedAutoMix?applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{preSec:p.preSec,preferredSwap:clamp(swap+L*.06,L*.55,L*.72)}):p.lead;
+  return {...p,automation,effects,lead,
     explanation:[...p.explanation,'Le transfert des fréquences suit le niveau mesuré sur les deux titres calés.']};
 }
 // Un défaut de qualité de niveau n'annule pas un calage réellement vérifié.
@@ -1962,7 +1950,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
     log.push({technique:p.technique,dominanceProfile:p.dominanceProfile,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
     if(v.passed){if(p.fallback)r.plan.explanation=[...(r.plan.explanation||[]),'Repli après essais : '+log.slice(0,-1).map(x=>x.skipped||x.violations?.join(', ')).filter(Boolean).slice(0,4).join(' ; ')];r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
       // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
-      if(p.policy&&!p.policy.separate)return r;
+      if(p.spectralSweep||p.policy&&!p.policy.separate)return r;
       if(opts.separate&&opts.deferStems){
         // version avec séparation calculée APRÈS coup : la transition normale est programmée tout de suite, l'application
         // la remplace par la version séparée si celle-ci est prête à temps et passe la vérification

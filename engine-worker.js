@@ -1,7 +1,7 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612262500';
-import {stretch,strongOnsets,limit,deckARaw,deckProcess} from './dsp.js?v=2612270200';
-import {gmOps} from './grandmix.js?v=2612270200';
+import {stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612270300';
+import {gmOps} from './grandmix.js?v=2612270300';
 import {rateIntegral} from './mix-clock.js?v=2612262500';
 import {applyDjEffect} from './effects.js?v=2612231800';
 
@@ -154,12 +154,12 @@ self.onmessage=e=>{
         const gesture=v=>fx.reduce((out,x)=>applyDjEffect(out.L,out.R,sr,x),v);
         const raw=gesture(withLead(m.A,deckARaw(m.A,m.A.off,sr,n,p)));
         const sA=rawStems(m.stemsA,v=>gesture(withLead(v,deckARaw(v,m.A.off,sr,n,p))));
-        const d=deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands||!!lead&&!!(m.cvA.gLow||m.cvA.gMid||m.cvA.gHigh),p.bandsHz,m.wantPre,sA,m.vox&&sA?{...m.vox,side:'A',off:lead}:null);
+        const d=p.spectralSweep?spectralDeck(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,'A',lead):deckProcess(raw.L,raw.R,sr,m.cvA,m.hz,p.gainA,p.bands||!!lead&&!!(m.cvA.gLow||m.cvA.gMid||m.cvA.gHigh),p.bandsHz,m.wantPre,sA,m.vox&&sA?{...m.vox,side:'A',off:lead}:null);
         const cut=x=>x.slice(lead);
         out.A={L:cut(d.L),R:cut(d.R)};tr.push(out.A.L.buffer,out.A.R.buffer);
         if(lead){out.Alead={L:d.L.slice(0,lead),R:d.R.slice(0,lead)};tr.push(out.Alead.L.buffer,out.Alead.R.buffer)}
         if(d.pre){out.Apre={L:cut(d.pre[0]),R:cut(d.pre[1])};tr.push(out.Apre.L.buffer,out.Apre.R.buffer)}}
-      if(m.B){const d=deckProcess(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,p.bands,p.bandsHz,false,m.stemsB||null,m.vox&&m.stemsB?{...m.vox,side:'B',off:0}:null);out.B={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer)}
+      if(m.B){const d=p.spectralSweep?spectralDeck(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,'B'):deckProcess(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,p.bands,p.bandsHz,false,m.stemsB||null,m.vox&&m.stemsB?{...m.vox,side:'B',off:0}:null);out.B={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer)}
       self.postMessage({id:m.id,ok:true,...out},tr);
     }else if(m.op==='stems'){
       self.postMessage({id:m.id,ok:true,report:stemReport(m.A,m.B,m.sr,m.Lo)});

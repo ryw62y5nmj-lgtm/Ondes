@@ -1,3 +1,4 @@
+import {makeFFT} from './analysis.js?v=2612262500';
 /* Ondes — traitements audio du worker, identiques sur tous les navigateurs (aucun nœud WebAudio automatisé) :
    étirement WSOLA avec verrouillage des attaques, filtres à variable d'état, platines A/B, limiteur à anticipation. Aucun Math.random. */
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -197,6 +198,39 @@ export function stemGains(v,side,t){
   return {vocals:up(t,tVb,tVb+bt),other:br?up(t,tC,tC+xc):cl?up(t,v.Tm,v.Tm+xc):up(t,v.Tm-v.r,v.Tm+v.r),drums:1,bass:up(t,tC,tC+cut)};
 }
 /* Platine. Avec les 4 pistes séparées et un plan de passage (vox.tC connu), « transition par pistes » ; sinon, découpage en 3 bandes. */
+// Partition spectrale à phase linéaire par overlap-add (fenêtres Hann).
+// Les masques sont complémentaires, A(f)+B(f)=1 ; aucun autre EQ ni
+// transfert de graves n'est superposé. L'origine commune des trames
+// reste celle du début du mélange, même avec la préparation de A.
+export function spectralDeck(L,R,sr,cv,hz,gain,side,origin=0){
+  const n=Math.min(L.length,R.length),N=sr>32000?8192:4096,H=N>>1,fft=makeFFT(N);
+  const win=Float64Array.from({length:N},(_,i)=>Math.sin(Math.PI*(i+.5)/N));
+  const mask=new Float64Array(N),re=new Float64Array(N),im=new Float64Array(N),out=[new Float32Array(n),new Float32Array(n)],src=[L,R];
+  const f=curveAt(side==='A'?cv.lpfHz:cv.hpfHz,hz),g=curveAt(cv.gain,hz);
+  // Même grille physique et mêmes masques pour les deux platines.
+  const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
+  for(let center=origin+Math.floor((-origin-H)/H)*H;center<n+H;center+=H){
+    const from=center-H,fc=f(Math.max(0,center),sr),width=Math.max(sr/N*1.25,fc*.095);
+    const top=smooth((20000-fc)/2000),bottom=smooth((fc-25)/20);
+    const i0=Math.max(0,-from),i1=Math.min(N,n-from);
+    if(i1<=i0)continue;
+    for(let k=0;k<=H;k++){
+      const lo=(1-smooth((k*sr/N-(fc-width))/(2*width)))*bottom;
+      const low=1-(1-lo)*top; // neutre à 20 kHz ; B entièrement ouvert à 25 Hz
+      mask[k]=mask[(N-k)%N]=side==='A'?low:1-low;
+    }
+    for(let c=0;c<2;c++){
+      re.fill(0);im.fill(0);
+      for(let j=i0;j<i1;j++)re[j]=src[c][from+j]*win[j];
+      fft(re,im);
+      for(let k=0;k<N;k++){re[k]*=mask[k];im[k]*=-mask[k]}
+      fft(re,im);
+      for(let j=i0;j<i1;j++)out[c][from+j]+=re[j]*win[j]/N;
+    }
+  }
+  for(let i=0;i<n;i++){const m=gain*(g?g(i,sr):1);out[0][i]*=m;out[1][i]*=m}
+  return {L:out[0],R:out[1],pre:null};
+}
 export function deckProcess(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems=null,vox=null){
   if(stems&&vox&&vox.tC!=null&&stems.vocals&&stems.drums&&stems.bass)return deckProcessStems(L,R,sr,cv,hz,gain,bandsHz,wantPre,stems,vox);
   return deckProcessBands(L,R,sr,cv,hz,gain,bands,bandsHz,wantPre,stems,vox);
