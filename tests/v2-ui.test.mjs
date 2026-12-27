@@ -24,9 +24,6 @@ test('Le thème système de l’application installée utilise le fond papier',(
 test('La file d’attente V2 reflète uniquement le titre effectivement choisi par le moteur',()=>{
   const ids=new Map();
   for(const [id,value] of Object.entries({inName:'Titre suivant',inTempo:'98 BPM',count:'4 titres',v2NextTitle:'',v2NextTempo:'',v2QueueCount:''}))ids.set(id,{textContent:value});
-  const summary={focus(){this.focused=true}};
-  const account={open:false,querySelector:()=>summary};
-  ids.set('accountPanel',account);const button={addEventListener(_type,fn){this.click=fn}};ids.set('v2Account',button);
   const callbacks=new Map();
   vm.runInNewContext(read('v2-ui.js'),{document:{getElementById:id=>ids.get(id)},MutationObserver:class{constructor(fn){this.fn=fn}observe(node){callbacks.set(node,this.fn)}}});
   assert.equal(ids.get('v2NextTitle').textContent,'Titre suivant');
@@ -34,7 +31,9 @@ test('La file d’attente V2 reflète uniquement le titre effectivement choisi p
   ids.get('inName').textContent='Fin de file';callbacks.get(ids.get('inName'))();
   assert.equal(ids.get('v2NextTitle').textContent,'Fin de file');
   assert.equal(ids.get('v2QueueCount').textContent,'4 titres');
-  button.click();assert.equal(account.open,true);assert.equal(summary.focused,true);
+  assert.doesNotMatch(read('v2-ui.js'),/v2Account/);
+  assert.doesNotMatch(read('index.html'),/id="v2Account"/);
+  assert.match(read('index.html'),/id="accountPanel"/);
 });
 
 test('Contrastes papier pour les textes et boutons (WCAG AA)',()=>{
