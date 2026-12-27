@@ -1,0 +1,84 @@
+/* Papier Croquis 4D — Nuit. Palette opt-in, sans changement du moteur. */
+html[data-theme="papier"].paper4d .paper-night-toggle{
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+  min-width:64px;min-height:44px;padding:4px 5px;
+  background:transparent;border:0;box-shadow:none;
+}
+html[data-theme="papier"].paper4d .paper-night-toggle[hidden]{display:none}
+.paper-night-track{
+  position:relative;display:grid;grid-template-columns:1fr 1fr;align-items:center;
+  width:58px;height:30px;border-radius:20px;border:1.5px solid #6c7369;
+  background:#d9e7e5;box-shadow:inset 0 2px 4px #29312d45,0 1px 0 #fff8;
+  color:#34454a;overflow:hidden;
+}
+.paper-night-sun,.paper-night-moon{font-size:19px;line-height:1;text-align:center;z-index:1}
+.paper-night-thumb{position:absolute;z-index:0;left:2px;top:2px;width:23px;height:23px;border-radius:50%;background:#ffe5a0;box-shadow:0 2px 3px #312c2559,inset 0 1px 1px #fff9;transition:transform .32s cubic-bezier(.2,.8,.25,1),background .25s}
+.paper-night-toggle[aria-pressed="true"] .paper-night-thumb{transform:translateX(27px);background:#d6e0e5}
+.paper-night-toggle[aria-pressed="true"] .paper-night-track{background:#263c49;color:#e3ddbd;border-color:#789396}
+.paper-night-toggle[aria-pressed="true"] .paper-night-moon{color:#24343f}
+.paper-night-toggle:active .paper-night-track{scale:.95}
+@media(prefers-reduced-motion:reduce){.paper-night-thumb{transition:none}.paper-night-toggle:active .paper-night-track{scale:1}}
+html[data-theme="papier"].paper4d.paper4d-night{
+  color-scheme:dark;
+  --paper4d-base:#202629;--paper4d-card:#30383b;--paper4d-header:#252e31;
+  --paper4d-light:linear-gradient(145deg,#85969418,transparent 46%,#0004);
+  --paper4d-card-shadow:2px 3px 0 #151c1e,3px 5px 0 #111719,5px 9px 13px #0006,inset 0 1px 2px #c5d5cf26,inset -1px -2px 3px #0004;
+  --bg:var(--paper4d-base);--panel:var(--paper4d-card);--surface:#394346;--deep:#1b2225;
+  --ink:#f0e9d8;--text:#f0e9d8;--muted:#c0c9c4;--line:#778780;
+  --accent:#a1d9e5;--second:#f3b49b;--ok:#a5dabb;--warn:#f3d48b;
+  --deck-a:#a1d9e5;--deck-b:#f3b49b;--deck-a-fill:#355b67;--deck-b-fill:#69483e;
+  --deck-a-shadow:#254751;--deck-b-shadow:#50352d;--paper-shadow:#111719;--raised:3px 4px 0 #111719,5px 7px 9px #0005;
+}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2{--play-fill:#346759;--play-ink:#eef8ec;--listen-fill:#79612d;--listen-ink:#fff0c1}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .topbar{box-shadow:0 2px 0 #151b1e,0 5px 9px #0005;border-color:#778780}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .canva-wordmark{content:url("assets/ondes-papier-logo-night.svg");filter:drop-shadow(0 1px 1px #0005)}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .mixcols .deck{border-color:#81918c}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 #deckA{box-shadow:6px 6px 0 #254751,7px 8px 0 #132e37,10px 13px 15px #0006,inset 0 1px 2px #fff2}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 #deckB{box-shadow:6px 6px 0 #69483e,7px 8px 0 #402820,10px 13px 15px #0006,inset 0 1px 2px #fff2}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .deck-label{box-shadow:inset 0 1px 2px #fff2,0 2px 3px #0005;border-color:#80908c}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .deck .meter{background:#182124;border-color:#61716c;box-shadow:inset 0 1px 3px #0007}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .deck .platter{box-shadow:2px 3px 0 #12191c,4px 7px 12px #0008,inset 0 1px 2px #eee2}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .wave-well .wave-row:not(.second){background-color:#4b818e}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .wave-well .wave-row.second{background-color:#a36e56}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .wave-row .wave-side{background:#202629d9;color:#fff4df}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .controls .skip,html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 #play,
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 #miniPlay,html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .primary,html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .file-import{
+  background-color:#346759;color:#eef8ec;border-color:#83b8a2;
+  box-shadow:2px 3px 0 #173a30,4px 6px 8px #0005,inset 0 1px 2px #fff3;
+}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 #tryMix{background:#79612d;color:#fff0c1;border-color:#d6ba76;box-shadow:3px 4px 0 #463713,5px 7px 8px #0005,inset 0 1px 2px #fff3}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut{
+  background-color:#394346;color:var(--text);border-color:#788780;box-shadow:4px 5px 0 #171e21,6px 8px 9px #0005,inset 0 1px 2px #fff2
+}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut[aria-pressed="true"]{
+  background-color:#31544b;color:#ccf0db;border-color:#83b8a2;box-shadow:4px 5px 0 #173a30,6px 8px 9px #0005,inset 0 1px 2px #fff2
+}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut>span{background-color:#252e31;color:#c0c9c4;border-color:#788780}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-shortcuts .ondes-mode-shortcut[aria-pressed="true"]>span{background-color:#a5dabb;color:#19382e}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .empty-library{background-color:#262e31;box-shadow:inset 1px 3px 6px #0005,inset -1px -2px 2px #fff1}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 :is(select,input:not([type="checkbox"]):not([type="range"]):not([type="file"]):not([type="radio"])){
+  background-color:#242c2e;color:var(--text);border-color:var(--line);box-shadow:inset 2px 3px 5px #0005,inset -1px -2px 2px #fff1
+}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 input::placeholder{color:#acb8b2}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 :is(.mix-mode-selector .switch,.strategy-tile,.fx-chip,.library button:not(.name button):not(.track-option),.ondes-settings button:not(.link-btn),.mixpanel button:not(.link-btn)){
+  box-shadow:2px 3px 0 #161e20,4px 6px 7px #0004,inset 0 1px 2px #fff2
+}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .mix-mode-selector .switch:has(input:checked){background-color:#35545c;border-color:#87bac5}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .switch-track{background:#4b5553;border-color:#84928b}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .switch input:checked+.switch-track{background:#36765e;border-color:#a5dabb}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .fx-chip.active{background-color:#31544b;color:#d0f0df;border-color:#83b8a2}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .stem-status.ok{color:var(--ok)}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 :is(.stem-status.warn,.tag.warn,#queue .track-meta .tag.warn){color:var(--warn)}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 :is(.error,.gate-msg.error,.cloud-status.error,#status.notice.error){color:#ffb6ad!important;border-color:#ffb6ad}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-tab-icon svg{filter:drop-shadow(0 1px 0 #0009) drop-shadow(1px 2px 1px #0007)}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 main .ondes-nav:not([hidden]){background-color:#252e31;box-shadow:0 -4px 0 #141a1d,0 -8px 24px #0005,inset 0 1px 2px #fff2}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-nav button{background-color:transparent;color:var(--text)}
+html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-nav button[aria-selected="true"]{background-color:#37545e;color:#e7f5f5;border-color:#8fbcc7;box-shadow:inset 0 -3px #527985,inset 0 1px 1px #fff2,2px 2px 4px #0005;animation:nightTabBounce 380ms ease-out both}
+@keyframes nightTabBounce{0%{transform:scale(.94)}65%{transform:scale(1.025)}100%{transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-nav button[aria-selected="true"]{animation:none!important}}
+@media(max-width:400px){
+  html[data-theme="papier"].paper4d .ondes-v2 .topbar:has(#paper4dNight:not([hidden])) .canva-wordmark{
+    width:clamp(108px,34vw,142px)
+  }
+  html[data-theme="papier"].paper4d .ondes-v2 .topbar:has(#paper4dNight:not([hidden])){column-gap:4px}
+}
