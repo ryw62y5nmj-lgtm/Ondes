@@ -194,3 +194,21 @@ test('buildMix conserve un mélange réel si la planification ou la vérificatio
   assert.equal(backup,1);assert.equal(strict,failure==='refused'?1:0);assert.equal(r.res.plan.continuity,'native');assert.ok(r.res.buffer);
  }
 });
+
+test('GrandMix mélodie privilégiée : conserve une annonce locale si le cloud ou la phase refuse la variante',async()=>{
+ for(const integrated of ['ok','fail','throws']) {
+  const events=[],signal=new AbortController().signal,plan={spectralSweep:true,align:true,exit:{time:110},entry:{time:0}},sc={kind:'mix',j:1,tStart:100,plan},base={plan},reserve={tG0:100};
+  const tracks=[{name:'A',duration:180,status:'ok',analysis:{grid:{beatBPM:120}},buffer:{}},{name:'B',status:'ok',analysis:{grid:{beatBPM:93}},buffer:{}}];
+  const GMS={gen:0,recentPlacements:[],recentPatterns:[],recentVariants:[],recentCombinations:[],recentVocalCuts:[],chroma:new Map(),sched:null};
+  const P={gen:1,srcA:{},gateA:{},sched:sc,startPos:0,startedAt:0},S={cur:0,tracks,mix:{res:base},nextIdx:1};
+  const s=vm.createContext({P,S,GMS,ctx:{currentTime:1},gmOn:()=>true,cacheUid:()=> 'owner',gmTrackKey:t=>t.name,grandMixGrid:t=>t,getBuffer:async()=>({}),renderGm:()=>{},prepLog:()=>{},diagnostic:()=>{},curPos:()=>1,
+   joinedRecoveryPlacement:()=>({mode:'during'}),buildJoinedGrandMixRecovery:async()=>{events.push('integrated');if(integrated==='throws')throw Error('offline');return {ok:integrated==='ok'}},
+   scheduleJoinedRecovery:()=>{GMS.sched=reserve;return true},buildGrandMixRecovery:async()=>{events.push('standalone');return {ok:true}},scheduleGrandMixRecovery:()=>{GMS.sched=reserve;return true},
+   cloudUrl:()=> 'https://modal.invalid',cloudQual:()=> 'haute',grandMixHandoffEnd:()=>130,gmEstimateSec:()=>1,melodyPreviewOn:()=>true,
+   advancedSepFor:()=>()=>{throw Error('no additional cloud call')},loadChroma:()=>{},saveChroma:()=>{},buildGrandMix:async o=>{assert.equal(o.incomingMelodyOnly,false);assert.equal(o.preferMelody,true);events.push('advanced');return {ok:false,why:'accord insuffisant'}},console});
+  vm.runInContext(section('async function prepareGrandMix(', 'function renderGm(').split('\n/*')[0]+';this.prepare=prepareGrandMix;',s);
+  await s.prepare('test',signal,{});
+  assert.equal(GMS.sched,reserve);assert.equal(GMS.note,'Préparation du passage remixé…');
+  assert.deepEqual(events,integrated==='ok'?['integrated','advanced']:['integrated','standalone','advanced']);
+ }
+});
