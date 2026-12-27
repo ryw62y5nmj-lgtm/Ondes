@@ -1,0 +1,32 @@
+name: Provision scoped Ondes stem quota credential
+on:
+  push:
+    branches: [quota-provision-v4-20261227]
+    paths: ['.github/workflows/provision-stem-quota.yml']
+permissions:
+  contents: read
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install modal==1.7.1
+      - name: Create restricted quota RPC credential
+        run: |
+          python - <<'PY'
+          import hashlib, os, secrets, subprocess, tempfile
+          key=secrets.token_hex(32)
+          print("::add-mask::"+key, flush=True)
+          with tempfile.TemporaryDirectory() as d:
+              path=os.path.join(d,'quota.env')
+              fd=os.open(path, os.O_CREAT|os.O_WRONLY|os.O_EXCL, 0o600)
+              with os.fdopen(fd,'w') as f:
+                  f.write('ONDES_STEM_QUOTA_KEY='+key+'\n')
+              subprocess.run(['modal','secret','create','--from-dotenv',path,'ondes-stem-quota-v4'],check=True)
+          print('QUOTA_KEY_SHA256='+hashlib.sha256(key.encode()).hexdigest())
+          PY
