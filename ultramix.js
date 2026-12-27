@@ -169,20 +169,31 @@ function bankOptions(A,w,row,aChroma,bChroma){
  const baseChroma=w.times.map(t=>phraseChroma(aChroma,t));
  for(let j=0;j<b.db.length;j+=1){
   if(j%4!==0&&!B.analysis.sections?.some(s=>s.startBar===j))continue;
-  const i=b.db[j],end=i+16*factor;
-  if(!validBeats(b.beats,i,end)||!fourBars(b,i,4*factor))continue;
-  const d=donorBlock(b,i,factor),from=d.native[0],to=d.native.at(-1),cost=to-from+2*ULTRA.pad;
-  if(from<(B.analysis.audible?.start??0)+ULTRA.pad||to>(B.analysis.audible?.end??B.analysis.durationSec)-ULTRA.pad||cost>ULTRA.maxBankSec)continue;
-  const donorChroma=phraseChroma(bChroma,d.source);
-  const blocks=w.times.map((t,k)=>{
-   const m=warpAnchors(t.map(x=>x-w.start),d),h=harmScore(baseChroma[k],donorChroma,0);
-   if(!compatibleRates(m.warpOut,m.warpSource)||!grandMixHarmonyOk(h))return null;
-   const metrics=ultraMetrics(A.analysis,B.analysis,{factor,key:B.key,fromA:w.startBar+4*k,toA:w.startBar+4*k+4,fromB:j,toB:j+4*factor,harmony:h.score});
-   return {...m,score:mathematicalScore(metrics).score,metrics};
-  });
-  const good=blocks.filter(Boolean);if(good.length)opts.push({key:B.key,name:B.name||B.key,from,to,cost,factor,blocks,score:mean(good.map(x=>x.score))});
+  const i=b.db[j];
+  for(const count of [2,1]){
+   const end=i+count*16*factor;
+   if(!validBeats(b.beats,i,end)||!fourBars(b,i,count*4*factor))continue;
+   const variants=Array.from({length:count},(_,v)=>donorBlock(b,i+v*16*factor,factor));
+   if(variants.some(v=>!v))continue;
+   const from=variants[0].native[0],to=variants.at(-1).native.at(-1),cost=to-from+2*ULTRA.pad;
+   if(from<(B.analysis.audible?.start??0)+ULTRA.pad||to>(B.analysis.audible?.end??B.analysis.durationSec)-ULTRA.pad||cost>ULTRA.maxBankSec)continue;
+   const donorChroma=variants.map(d=>phraseChroma(bChroma,d.source));let last=-1;
+   const blocks=w.times.map((t,k)=>{
+    const choices=variants.map((d,v)=>{
+     const m=warpAnchors(t.map(x=>x-w.start),d),h=harmScore(baseChroma[k],donorChroma[v],0);
+     if(!compatibleRates(m.warpOut,m.warpSource)||!grandMixHarmonyOk(h))return null;
+     const metrics=ultraMetrics(A.analysis,B.analysis,{factor,key:B.key,fromA:w.startBar+4*k,toA:w.startBar+4*k+4,fromB:j+v*4*factor,toB:j+(v+1)*4*factor,harmony:h.score});
+     return {...m,score:mathematicalScore(metrics).score,metrics,variant:v};
+    }).filter(Boolean).sort((a,b)=>(b.score-(b.variant===last?5:0))-(a.score-(a.variant===last?5:0)));
+    if(!choices.length)return null;last=choices[0].variant;return choices[0];
+   });
+   const good=blocks.filter(Boolean);if(good.length)opts.push({key:B.key,name:B.name||B.key,from,to,cost,factor,variantCount:count,blocks,score:mean(good.map(x=>x.score))+(new Set(good.map(x=>x.variant)).size>1?2:0)});
+  }
  }
- return opts.sort((a,b)=>b.score-a.score).slice(0,8);
+ // Keep both compact/repeated and longer varied banks so a strict budget
+ // cannot accidentally discard the only affordable option.
+ opts.sort((a,b)=>b.score-a.score);
+ return [...opts.filter(b=>b.variantCount===2).slice(0,4),...opts.filter(b=>b.variantCount===1).slice(0,4)].sort((a,b)=>b.score-a.score);
 }
 // One instrumental donor per phrase; native intro, rises, peak, breath,
 // native return. A donor can only play measured, harmonically checked blocks.

@@ -35,7 +35,7 @@ test('placement, exact native A return, two donors, cloud budget and exclusive b
  const p=plan();assert.ok(p.ok,p.why);assert.equal(p.donors.length,2);assert.ok(p.T>=60&&p.T<=90);
  assert.ok(A.analysis.grid.downbeats.includes(p.start));assert.ok(A.analysis.grid.downbeats.includes(p.end));assert.equal(p.resume,p.end);assert.equal(ultraSourceAt(p,p.T),p.end);
  assert.ok(p.start>=30&&p.end<=155-ULTRA.margin);assert.ok(p.cloudCalls<=5&&p.requestSec<=120);
- assert.ok(p.phrases.every(x=>[4,8,16].includes(x.barCount)));assert.equal(p.phrases.reduce((n,x)=>n+x.barCount,0),p.barCount);assert.ok(p.blocks.every(b=>['C','D'].includes(b.donor)));assert.equal(new Set(p.blocks.map(b=>b.donor)).size,2);
+ assert.ok(p.phrases.every(x=>[4,8,16].includes(x.barCount)));assert.equal(p.phrases.reduce((n,x)=>n+x.barCount,0),p.barCount);assert.ok(p.blocks.every(b=>['C','D'].includes(b.donor)));assert.ok(p.donors.some(d=>d.variantCount===2));assert.equal(new Set(p.blocks.map(b=>b.donor)).size,2);
  for(let t=0;t<=p.T;t+=.037){const {a,d}=ultraGains(p,t);assert.equal(a.vocals,1);assert.equal(d.vocals,0);assert.ok(a.bass*d.bass<1e-10)}
  assert.deepEqual(ultraGains(p,0).a,{vocals:1,drums:1,bass:1,other:1});assert.deepEqual(ultraGains(p,p.T).a,ultraGains(p,0).a);
 });
