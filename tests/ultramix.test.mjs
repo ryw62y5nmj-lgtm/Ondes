@@ -108,3 +108,12 @@ test('donor vocal PCM has no effect on the actual render',async()=>{
  }});
  assert.ok(r.ok,r.why);assert.deepEqual(r.L,base.L);assert.deepEqual(r.R,base.R);
 });
+test('worker transfer ownership: only donor instruments reach init, native A buffers are not detached',async()=>{
+ const h=fixture();h.build.separate.ownsBuffers=true;let inits=0,transfers=0;
+ const r=await buildUltraMix({...h.build,engine:{call:async(m,tr=[])=>{
+  if(m.op==='ultraInit'){inits++;assert.deepEqual(Object.keys(m.stems).sort(),['bass','drums','other']);assert.equal(m.original,undefined);assert.equal(tr.length,6)}
+  if(m.op==='ultraChunk'){transfers++;assert.equal(tr.length,10)}
+  return ultraOps[m.op](structuredClone(m,{transfer:tr}));
+ }}});
+ assert.ok(r.ok,r.why);assert.equal(inits,r.plan.donors.length);assert.equal(transfers,r.plan.chunks.length);assert.equal(h.a.x.length,4000*180);
+});

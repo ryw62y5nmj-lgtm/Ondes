@@ -152,3 +152,12 @@ test('UltraMix arrête les futures demandes au changement réel de titre, compte
   if(why==='server')assert.match(h.nodes.get('ultraStatus').textContent,/serveur indisponible/);
  }
 });
+test('UltraMix receives owned buffers without detaching the shared stem cache',async()=>{
+ const v=new Float32Array(10).fill(.25),hit={drums:{L:v,R:v.slice()}},signal=new AbortController().signal;
+ const s=vm.createContext({cloudUrl:()=> 'https://modal.invalid',cacheUid:()=> 'owner',ultraOn:()=>true,gmOn:()=>true,
+  cacheTicket:()=>({uid:'owner'}),stemFp:async()=> 'hash',cloudStemBackend:()=> 'cloud',stemLookup:async()=>hit,diagnostic:()=>{}});
+ vm.runInContext(section('const advancedSepFor=', '// Le repli est un clip natif')+';this.sep=advancedSepFor',s);
+ const ultra=s.sep('UltraMix',()=>false,signal,'haute'),gm=s.sep('GrandMix',()=>false,signal,'haute');
+ const owned=await ultra(v,v,4000);assert.equal(ultra.ownsBuffers,true);assert.equal(gm.ownsBuffers,false);assert.equal(await gm(v,v,4000),hit);
+ structuredClone(owned,{transfer:[owned.drums.L.buffer,owned.drums.R.buffer]});assert.equal(hit.drums.L.length,10);assert.equal(hit.drums.L[0],.25);
+});

@@ -242,11 +242,15 @@ export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,c
 }
 // Continuous gains: donor fades in/out inside each phrase. Bass is
 // exclusive, fading A down before donor up (and the reverse on return).
+function envelope(b,t){
+ if(!b||t<b.out[0]||t>=b.out.at(-1))return 0;
+ const len=b.out.at(-1)-b.out[0],q=(t-b.out[0])/len,edge=b.scene==='intro'?.32:b.scene==='retour'?.32:.12;
+ return Math.min(smooth(q/edge),smooth((1-q)/edge))*(b.scene==='respiration'?.65:1);
+}
 export function ultraGains(p,t){
  const b=p.blocks.find(b=>t>=b.out[0]&&t<b.out.at(-1)),a={vocals:1,drums:1,bass:1,other:1},d={vocals:0,drums:0,bass:0,other:0};
  if(!b)return {a,d};
- const len=b.out.at(-1)-b.out[0],q=(t-b.out[0])/len,edge=b.scene==='intro'?.32:b.scene==='retour'?.32:.12,
-  v=Math.min(smooth(q/edge),smooth((1-q)/edge))*(b.scene==='respiration'?.65:1);
+ const v=envelope(b,t);
  for(const role of b.roles){
   if(role==='bass'){a[role]=1-smooth(v*2);d[role]=smooth(v*2-1)}
   else{a[role]=1-v;d[role]=v}
@@ -277,8 +281,8 @@ export function ultraPhaseEvidence(onsets,beats,sr){
  return {windows,center,valid:reliable.length>=3&&Math.abs(center)<=30&&bad.length<=1&&drift.length<=1};
 }
 function stemBank(m){
- const {stems,original,sr,offset,gain,bank}=m;
- if(!validStems(stems,original.L.length))throw Error('pistes donneur incomplètes');
+ const {stems,length,sr,offset,gain}=m;
+ if(!ROLES.every(k=>stems?.[k]?.L?.length===length&&stems[k].R?.length===length))throw Error('pistes donneur incomplètes');
  if(rms(stems.drums.L,stems.drums.R)<.003)throw Error('batterie donneur inaudible');
  // Only instrumental roles survive the worker call; no donor vocals or raw PCM.
  const ref={L:stems.drums.L,R:stems.drums.R};
@@ -296,17 +300,19 @@ function gestureBus(L,R,sr,g){
 function renderChunk(m,banks){
  const {sr,plan:p,stems:A,original,from,to,offset,gainA}=m,n=Math.round(to*sr)-Math.round(from*sr);
  if(!validStems(A,original.L.length))throw Error('pistes A incomplètes');
- const L=new Float32Array(n),R=new Float32Array(n),V=new Float32Array(n),W=new Float32Array(n),BL=new Float32Array(n),BR=new Float32Array(n),clip0=Math.round(from*sr),base=Math.round(p.start*sr)-Math.round(offset*sr)+clip0;
+ const L=new Float32Array(n),R=new Float32Array(n),BL=new Float32Array(n),BR=new Float32Array(n),clip0=Math.round(from*sr),base=Math.round(p.start*sr)-Math.round(offset*sr)+clip0;
  // Raw residual is only used on native edges. During recomposition it
  // is suppressed to avoid a hidden original bass in the instrumental bus.
+ let blockIndex=0,block=p.blocks[0],bass=block.roles.includes('bass'),other=block.roles.includes('other');
  for(let i=0;i<n;i++){
-  const k=base+i,t=(clip0+i)/sr,{a,d}=ultraGains(p,t);
-  const wet=Math.max(...ROLES.map(r=>1-a[r]));
-  let l=original.L[k]-A.vocals.L[k],r=original.R[k]-A.vocals.R[k],sumL=0,sumR=0;
-  for(const role of ROLES){sumL+=A[role].L[k];sumR+=A[role].R[k]}
-  l=(l-sumL)*(1-wet);r=(r-sumR)*(1-wet);
-  for(const role of ROLES){if(role==='bass'){BL[i]=a[role]*A[role].L[k]*gainA;BR[i]=a[role]*A[role].R[k]*gainA}else{l+=a[role]*A[role].L[k];r+=a[role]*A[role].R[k]}}
-  L[i]=l*gainA;R[i]=r*gainA;V[i]=A.vocals.L[k]*gainA;W[i]=A.vocals.R[k]*gainA;
+  const k=base+i,t=(clip0+i)/sr;
+  while(blockIndex<p.blocks.length-1&&t>=block.out.at(-1)){block=p.blocks[++blockIndex];bass=block.roles.includes('bass');other=block.roles.includes('other')}
+  const v=envelope(block,t),ab=bass?1-smooth(v*2):1,ao=other?1-v:1,ad=1-v,wet=Math.max(v,1-ab);
+  const d=A.drums,o=A.other,b=A.bass,voice=A.vocals;
+  const residualL=original.L[k]-voice.L[k]-d.L[k]-o.L[k]-b.L[k],residualR=original.R[k]-voice.R[k]-d.R[k]-o.R[k]-b.R[k];
+  L[i]=(residualL*(1-wet)+ad*d.L[k]+ao*o.L[k])*gainA;
+  R[i]=(residualR*(1-wet)+ad*d.R[k]+ao*o.R[k])*gainA;
+  BL[i]=ab*b.L[k]*gainA;BR[i]=ab*b.R[k]*gainA;
  }
  const aOns=strongOnsets(A.drums.L,A.drums.R,sr);
  const phase=[];
@@ -331,13 +337,13 @@ function renderChunk(m,banks){
    return [role,10**(clamp(db,-4,4)/20)];
   }));
   for(let i=Math.max(0,bs-clip0);i<Math.min(n,be-clip0);i++){
-   const k=clip0+i-bs,{d}=ultraGains(p,(clip0+i)/sr);
-   for(const role of b.roles){const g=d[role]*bank.gain*levels[role];if(role==='bass'){BL[i]+=g*(warped[role].L[k]||0);BR[i]+=g*(warped[role].R[k]||0)}else{L[i]+=g*(warped[role].L[k]||0);R[i]+=g*(warped[role].R[k]||0)}}
+   const k=clip0+i-bs,v=envelope(b,(clip0+i)/sr);
+   for(const role of b.roles){const g=(role==='bass'?smooth(v*2-1):v)*bank.gain*levels[role];if(role==='bass'){BL[i]+=g*(warped[role].L[k]||0);BR[i]+=g*(warped[role].R[k]||0)}else{L[i]+=g*(warped[role].L[k]||0);R[i]+=g*(warped[role].R[k]||0)}}
   }
  }
  let bus={L,R};
  for(const g of p.gestures){if(g.start>=from&&g.end<=to)bus=gestureBus(bus.L,bus.R,sr,{...g,start:g.start-from})}
- for(let i=0;i<n;i++){bus.L[i]+=V[i]+BL[i];bus.R[i]+=W[i]+BR[i]}
+ for(let i=0;i<n;i++){bus.L[i]+=A.vocals.L[base+i]*gainA+BL[i];bus.R[i]+=A.vocals.R[base+i]*gainA+BR[i]}
  return {...bus,phase,transfer:[bus.L.buffer,bus.R.buffer]};
 }
 const activeBanks=new Map();
@@ -372,6 +378,7 @@ export const ultraOps={
 };
 export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=0,exitLimit,recent=[],recentDonors=[],gainA=1,cancelled=()=>false,position=()=>0,chroma,loadChroma,saveChroma,log=()=>{}}){
  let usedSec=0,usedCalls=0;const loaded=new Set();
+ const transferStems=stems=>separate.ownsBuffers?[...new Set(Object.values(stems).flatMap(s=>[s.L.buffer,s.R.buffer]))]:[];
  const check=deadline=>{if(cancelled())throw Error('UltraMix remplacé');if(Number.isFinite(deadline)&&position()>deadline-2)throw Error('UltraMix prêt trop tard')};
  const budget=()=>({calls:ULTRA.maxCalls-usedCalls,sec:ULTRA.maxCloudSec-usedSec});
  try{
@@ -398,7 +405,9 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    let x;try{const buf=t.buffer||await t.load();check(p.start);if(buf.sampleRate!==sr)throw Error('fréquence audio différente');x=nativeRange(buf,bank.from-ULTRA.pad,bank.to+ULTRA.pad)}finally{t.release?.()}
    clickRef=Math.max(clickRef,clickRate(x.L,x.R,sr));
    const stems=await sep(x,'UltraMix · donneur '+bank.name,p.start);
-   await engine.call({op:'ultraInit',sr,bank,blocks:p.blocks.filter(b=>b.donor===bank.key),stems,original:{L:x.L,R:x.R},offset:x.offset,gain:t.gain?.()??1});check(p.start);loaded.add(bank.key);
+   if(!validStems(stems,x.L.length))throw Error('pistes donneur incomplètes');
+   const instrumental=Object.fromEntries(ROLES.map(k=>[k,stems[k]]));
+   await engine.call({op:'ultraInit',sr,bank,blocks:p.blocks.filter(b=>b.donor===bank.key),stems:instrumental,length:x.L.length,offset:x.offset,gain:t.gain?.()??1},transferStems(instrumental));check(p.start);loaded.add(bank.key);
   };
   // If D fails, keep C's already prepared exact bank. No fresh cloud budget
   // on retries; no repeated A separation.
@@ -424,7 +433,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
   for(const [i,c] of p.chunks.entries()){
    const x=nativeRange(A.buffer,p.start+c.from-ULTRA.pad,p.start+c.to+ULTRA.pad);clickRef=Math.max(clickRef,clickRate(x.L,x.R,sr));
    const stems=await sep(x,'UltraMix · phrase '+(i+1)+'/'+p.chunks.length,p.start);
-   const r=await engine.call({op:'ultraChunk',sr,plan:p,stems,original:{L:x.L,R:x.R},offset:x.offset,from:c.from,to:c.to,gainA});check(p.start);pPhase.push(...r.phase);
+   const r=await engine.call({op:'ultraChunk',sr,plan:p,stems,original:{L:x.L,R:x.R},offset:x.offset,from:c.from,to:c.to,gainA},[x.L.buffer,x.R.buffer,...transferStems(stems)]);check(p.start);pPhase.push(...r.phase);
    const off=Math.round(c.from*sr),end=Math.min(N,off+r.L.length);
    for(let j=off;j<end;j++){
     const t=j/sr,w=i&&t<c.coreFrom+ULTRA.overlap?smooth((t-c.from)/Math.max(.001,c.coreFrom+ULTRA.overlap-c.from)):1;

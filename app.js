@@ -834,10 +834,11 @@ function gmKill(advance=true){
 const advancedSepFor=(mode,cancelled,signal,quality)=>{
   const url=cloudUrl(),owner=cacheUid(),active=mode==='UltraMix'?ultraOn:gmOn;
   const check=()=>{if(cancelled()||signal.aborted||!active()||!owner||cacheUid()!==owner)throw new Error(mode+' remplacé ou désactivé')};
-  return async(L,R,sr,remaining=120)=>{
+  const ultra=mode==='UltraMix',owned=r=>Object.fromEntries(Object.entries(r).map(([k,v])=>[k,{L:v.L.slice(),R:v.R.slice()}]));
+  const run=async(L,R,sr,remaining=120)=>{
     check();
     const ticket=cacheTicket(),fp=await stemFp(L,R,sr,cloudStemBackend(url,quality));check();
-    const hit=await stemLookup(fp,L.length,ticket);check();if(hit){diagnostic('advanced-stems-cache-hit',{mode});return hit}
+    const hit=await stemLookup(fp,L.length,ticket);check();if(hit){diagnostic('advanced-stems-cache-hit',{mode});return ultra?owned(hit):hit}
     const m=await loadStems();check();
     // Lire le jeton actuel à chaque fenêtre : ne pas conserver un jeton expiré pendant un long rendu.
     const tok=await (A&&A.accessToken?A.accessToken():Promise.resolve(null)),t0=performance.now();
@@ -845,8 +846,11 @@ const advancedSepFor=(mode,cancelled,signal,quality)=>{
     const r=await m.cloudSeparate(L,R,sr,null,{url,token:tok,qual:quality,timeoutMs:Math.min(120000,Math.max(1000,remaining*1000)),signal});
     check();stemStore(fp,r,ticket);
     const c=m.info.cloud||{};cloudMB+=((c.up||0)+(c.down||0))/1e6;stemsRuns++;stemsSec+=(performance.now()-t0)/1000;stemsAudioSec+=L.length/sr;
-    return r;
+    // A transfer must never detach a memoized or asynchronously persisted
+    // stem. Large uncached responses can move directly to the worker.
+    return ultra&&fp&&(stemFromMemo(fp)===r||cacheOpt(ticket.uid))?owned(r):r;
   };
+  run.ownsBuffers=ultra;return run;
 };
 // Le repli est un clip natif synchronisé à A, terminé AVANT AutoMix.
 // Il ne peut ni remplacer ni chevaucher le clip AutoMix validé.
