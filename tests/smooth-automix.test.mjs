@@ -30,7 +30,7 @@ test('DSP spectral : masques complémentaires, continuité et niveau',async()=>{
  let reply;globalThis.self={postMessage:m=>reply=m};await import('../engine-worker.js');
  const sr=22050,T=19.5,L=18.5;
  const x=Float32Array.from({length:Math.round(T*sr)},(_,i)=>{const t=i/sr,q=t%.5;return .33*Math.sin(q*2*Math.PI*100)*Math.exp(-18*q)+.07*Math.sin(2*Math.PI*330*t)+.06*Math.sin(2*Math.PI*4000*t)});
- for(const profile of [0,1,2])for(const soft of [false,true]){
+ for(const profile of [0,1,2,3,4,5])for(const soft of [false,true]){
   const automation=[],effects=[];applyFixedSweep(automation,effects,L,'filter-blend',profile,soft,.5);
   const cv=(side,unity=false)=>Object.fromEntries(automation.filter(o=>o.target.startsWith(side+'.')&&(!unity||!o.target.endsWith('.gain'))).map(o=>[o.target.slice(2),sampleCurve(o.points,T,200)]));
   const A=spectralDeck(x,x,sr,cv('A'),200,1,'A'),B=spectralDeck(x,x,sr,cv('B'),200,1,'B');
