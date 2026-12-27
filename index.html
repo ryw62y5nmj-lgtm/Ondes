@@ -2,10 +2,32 @@
 <html lang="fr" data-theme="papier">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+
+<style id="ondes-no-zoom-style">
+/* Preserve normal scrolling and horizontal controls, not page magnification. */
+html,body,body *{touch-action:pan-x pan-y}
+input[type="range"]{touch-action:pan-y}
+@media (pointer:coarse){
+  input:not([type]),input[type="text"],input[type="search"],input[type="email"],input[type="password"],input[type="number"],input[type="tel"],input[type="url"],textarea,select{font-size:max(16px,1em)!important}
+}
+</style>
+<script id="ondes-no-zoom">
+/* Safari may ignore the viewport zoom limit. Cancel only zoom gestures. */
+(() => {
+  const prevent = event => { if (event.cancelable) event.preventDefault(); };
+  const multiTouch = event => { if (event.touches.length > 1) prevent(event); };
+  const options = {passive:false, capture:true};
+  for (const type of ['gesturestart','gesturechange','gestureend'])
+    document.addEventListener(type, prevent, options);
+  for (const type of ['touchstart','touchmove'])
+    document.addEventListener(type, multiTouch, options);
+  document.addEventListener('wheel', event => { if (event.ctrlKey) prevent(event); }, options);
+})();
+</script>
 <meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
 <title>Ondes</title>
-<meta name="ondes-build" content="2612261400">
+<meta name="ondes-build" content="2612272358">
 <meta name="theme-color" content="#f8f6ec">
 <link rel="manifest" href="manifest.json?v=2612262200">
 <link rel="apple-touch-icon" href="assets/ondes-papier-180.png" sizes="180x180">

@@ -168,3 +168,28 @@ test('AutoMix et GrandMix restent publics ; UltraMix est masqué et désactivé 
  assert.ok(html.indexOf('mix-mode-selector')<html.indexOf('class="mix-context"'));
  assert.ok(html.includes('id="ultraAvailability"'));
 });
+
+test('Ondes désactive le zoom tactile sans bloquer le défilement ni les commandes à un doigt',()=>{
+  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  assert.match(html, /name="viewport"[^>]*maximum-scale=1,user-scalable=no/);
+  assert.match(html, /touch-action:pan-x pan-y/);
+  assert.match(html, /input\[type="range"\]\{touch-action:pan-y\}/);
+  const script=html.match(/<script id="ondes-no-zoom">([\s\S]*?)<\/script>/)[1];
+  const handlers=new Map();
+  vm.runInNewContext(script,{document:{addEventListener(type,fn,opts){
+    assert.equal(opts.passive,false);assert.equal(opts.capture,true);handlers.set(type,fn);
+  }}});
+  const cancelled=(type,props={})=>{
+    let blocked=false;
+    handlers.get(type)({cancelable:true,preventDefault(){blocked=true},...props});
+    return blocked;
+  };
+  for(const type of ['gesturestart','gesturechange','gestureend'])assert.equal(cancelled(type),true);
+  for(const type of ['touchstart','touchmove']){
+    assert.equal(cancelled(type,{touches:[{},{}]}),true);
+    assert.equal(cancelled(type,{touches:[{}]}),false);
+  }
+  assert.equal(cancelled('wheel',{ctrlKey:true}),true);
+  assert.equal(cancelled('wheel',{ctrlKey:false}),false);
+  assert.equal(cancelled('gesturestart',{cancelable:false}),false);
+});
