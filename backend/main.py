@@ -7,7 +7,7 @@ import httpx
 app=FastAPI(title="Ondes API",version="2.0.0-alpha")
 app.add_middleware(CORSMiddleware,allow_origins=["https://ryw62y5nmj-lgtm.github.io"],allow_methods=["GET","POST"],allow_headers=["Authorization","Content-Type"])
 bearer=HTTPBearer()
-async def user(auth:HTTPAuthorizationCredentials=Depends(bearer)):
+async def session_access(auth:HTTPAuthorizationCredentials):
     url=os.getenv("SUPABASE_URL")
     key=os.getenv("SUPABASE_PUBLISHABLE_KEY")
     if not url or not key: raise HTTPException(503,"Auth not configured")
@@ -23,7 +23,18 @@ async def user(auth:HTTPAuthorizationCredentials=Depends(bearer)):
     if access.status_code!=200: raise HTTPException(503,"Access unavailable")
     rights=access.json()
     if not isinstance(rights,dict) or rights.get("active") is not True: raise HTTPException(403,"Active account required")
-    return r.json()
+    return r.json(), rights
+
+async def user(auth:HTTPAuthorizationCredentials=Depends(bearer)):
+    identity, _ = await session_access(auth)
+    return identity
+
+async def admin_user(auth:HTTPAuthorizationCredentials=Depends(bearer)):
+    identity, rights = await session_access(auth)
+    if rights.get("is_admin") is not True:
+        raise HTTPException(403,"Administrator required")
+    return identity
+
 class Track(BaseModel):
     bpm:float=Field(gt=0,le=400)
     energy:float=Field(ge=0,le=1)
@@ -183,3 +194,54 @@ def probe_tags(path):
         return {**{k:tags[k] for k in allowed if k in tags},"codec":stream.get("codec_name"),"sample_rate":stream.get("sample_rate"),"bit_rate":fmt.get("bit_rate"),"duration":fmt.get("duration")}
     except (OSError,ValueError,subprocess.SubprocessError):
         return {}
+
+
+# Facturation de l'espace Modal : aucun jeton Modal transmis au navigateur.
+from datetime import datetime, timezone
+from xml.etree import ElementTree
+import math
+
+billing_lock=asyncio.Lock()
+billing_cache=None
+
+def modal_costs():
+    import modal
+    summary=modal.Workspace.from_context().billing.summary(cycle="this month")
+    values=[float(summary.metered_cost),float(summary.billed_cost)]
+    if not all(math.isfinite(x) for x in values):
+        raise ValueError("Invalid billing totals")
+    return values
+
+async def eur_rate():
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            response=await client.get("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")
+            response.raise_for_status()
+        root=ElementTree.fromstring(response.content)
+        for day in root.iter():
+            if "time" not in day.attrib: continue
+            for rate in day:
+                if rate.get("currency")=="USD":
+                    value=float(rate.attrib["rate"])
+                    if math.isfinite(value) and value>0: return value,day.attrib["time"]
+    except Exception:
+        pass
+    return None,None
+
+@app.get("/api/v2/admin/modal-billing")
+async def modal_billing(identity=Depends(admin_user)):
+    global billing_cache
+    async with billing_lock:
+        today=datetime.now(timezone.utc).date().isoformat()
+        if billing_cache and billing_cache[0]>time.monotonic() and billing_cache[1]["day"]==today:
+            return billing_cache[1]
+        try:
+            gross,net=await run_in_threadpool(modal_costs)
+        except Exception:
+            raise HTTPException(503,"Modal billing unavailable for this workspace")
+        rate,fx_date=await eur_rate()
+        result={"month":today[:7],"day":today,"metered_usd":gross,"billed_usd":net,
+                "metered_eur":gross/rate if rate else None,"billed_eur":net/rate if rate else None,
+                "fx_date":fx_date}
+        billing_cache=(time.monotonic()+900,result)
+        return result

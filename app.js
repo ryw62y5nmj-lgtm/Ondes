@@ -3,7 +3,7 @@
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
 import {collectivePrior,personalEvidence} from './collective-learning.js?v=2612251320';
 import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition,grandMixSourceTime,grandMixAudioTime} from './mix-clock.js?v=2612262500';
-import {fitRanker,scoreRanker} from './transition-ranker.js?v=2612270100';
+import {fitRanker,scoreRanker,personalVoteBias} from './transition-ranker.js?v=2612271200';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
@@ -108,26 +108,23 @@ const tagFactor=t=>{const tb=t?.tagBpm,b=bpmOf(t);if(!tb||!Number.isFinite(b))re
 const bpmFactor=t=>{const o=t?.hash?ls('bpmX:'+t.hash):null;if(o==='2'||o==='1'||o==='0.5')return +o;const tf=tagFactor(t);if(tf)return tf;const g=t?.analysis?.grid;return g&&g.pulsesPerBar===8&&g.beatBPM>=55&&g.beatBPM<75.3?2:1}; // 75,3 : « Money in the Bank » (Lil Scrappy) est publié à 76, la trap à 140-150
 const dispBpm=t=>{const b=bpmOf(t);return Number.isFinite(b)?b*bpmFactor(t):NaN};
 const bpmTxt=t=>t?.analysis?.grid?.tempoStatus!=='unknown'&&Number.isFinite(dispBpm(t))?frNum(dispBpm(t),1)+' BPM'+(t?.analysis?.grid?.tempoStatus==='variable'?' (variable)':t?.analysis?.grid?.tempoStatus==='uncertain'||(t?.analysis?.grid?.confidence??0)<0.65?' ?':''):'—';
-let musicCloudConsent=null;
+let musicCloudController=null;
+function musicCloudEnabled(){
+  let consent=ls('musicCloudConsent');
+  if(consent==null){try{consent=localStorage.getItem('musicCloudConsent')}catch{}}
+  return consent==='yes';
+}
 const MUSIC_API='https://ryw62y5nmj-lgtm--ondes-music-intelligence-api.us-east.modal.run/api/v2/audio';
 async function enrichImportedAudio(file){
-  if(!accountActive()||file.size>40*1024*1024)return null;
-  let consent=musicCloudConsent??ls('musicCloudConsent');
-  if(consent==null){try{consent=localStorage.getItem('musicCloudConsent')}catch{}}
-  if(consent==='yes'||consent==='no'){musicCloudConsent=consent;ls('musicCloudConsent',consent)}
-  if(consent!=='yes'&&consent!=='no'){
-    consent=window.confirm('Activer l’analyse musicale cloud ? Les fichiers audio seront envoyés à Modal et leur empreinte à AcoustID pour identification. L’analyse locale reste disponible sans cet envoi.')?'yes':'no';
-    musicCloudConsent=consent;ls('musicCloudConsent',consent);
-  }
-  if(consent!=='yes')return null;
-  const token=await A.accessToken();if(!token)return null;
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
+  if(!accountActive()||!musicCloudEnabled()||file.size>40*1024*1024)return null;
+  const token=await A.accessToken();if(!token||!musicCloudEnabled())return null;
+  const controller=musicCloudController=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
   try{
     const response=await fetch(MUSIC_API,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/octet-stream'},body:file,signal:controller.signal});
     if(!response.ok)throw new Error('Analyse cloud HTTP '+response.status);
     const result=await response.json();
     return result.analysis?result:null;
-  }finally{clearTimeout(timer)}
+  }finally{clearTimeout(timer);if(musicCloudController===controller)musicCloudController=null}
 }
 const pendingTempo=new Map();
 function deferTempo(file,hash,key,r,ref,token){
@@ -155,7 +152,7 @@ async function flushTempo(){
 let musicEnrichmentTail=Promise.resolve();
 function queueMusicEnrichment(file,hash,key,r){
   musicEnrichmentTail=musicEnrichmentTail.then(async()=>{
-    if(!S.tracks.some(t=>t.hash===hash)||!accountActive())return;
+    if(!S.tracks.some(t=>t.hash===hash)||!accountActive()||!musicCloudEnabled())return;
     const token=await A.accessToken();
     if(!token)return;
     const cloud=await enrichImportedAudio(file);
@@ -348,9 +345,9 @@ function serverBiasV3(ctx,tech){
 function gmDonorBias(source,donor,role){
   if(!learn.enabled||!source?.analysis||!donor?.analysis)return 0;
   const c=pairContext(source.analysis,donor.analysis),ctxKey=c.mode+'|'+c.harm,tech='gm-'+role;
-  const local=scoreRanker(localGmRanker(),ctxKey,tech);
+  const ranker=localGmRanker(),local=ranker.ready?scoreRanker(ranker,ctxKey,tech):personalVoteBias(ownEvents(learn.fb),ctxKey,tech);
   const shared=ACC.model.find(m=>m.ctx===ctxKey&&m.tech===tech);
-  return Math.max(-1,Math.min(1,(ACC.statsUid===learningUid()&&ACC.statsV3.some(r=>r.ctx===ctxKey&&r.tech===tech)?serverBiasV3(ctxKey,tech):local)+(shared?collectivePrior(shared,ACC.statsV3.find(r=>r.ctx===ctxKey&&r.tech===tech)?.observations||0):0)));
+  return Math.max(-1,Math.min(1,(ACC.statsUid===learningUid()&&ACC.statsV3.some(r=>r.ctx===ctxKey&&r.tech===tech)?serverBiasV3(ctxKey,tech)+local*.5:local)+(shared?collectivePrior(shared,ACC.statsV3.find(r=>r.ctx===ctxKey&&r.tech===tech)?.observations||0):0)));
 }
 function renderGmFeedback(){
   const el=$('gmFeedback'),uid=learningUid(),d=lastGmDone;
@@ -379,10 +376,12 @@ function learnBias(ctx){
   const by={};for(const o of ownEvents(learn.obs))if(o.ctx===ctx)(by[o.tech]=by[o.tech]||[]).push(o.passed?1:0);
   for(const [t,a] of Object.entries(by))if(a.length>=3)add(t,2*(a.reduce((x,y)=>x+y,0)/a.length-0.5));
   const trained=localRanker();
-  if(trained.ready){for(const t of new Set(ownEvents(learn.fb).filter(f=>f.kind==='avis').map(f=>f.tech)))add(t,2*scoreRanker(trained,ctx,t));}
+  const votes=ownEvents(learn.fb);
+  const preference=t=>trained.ready?2*scoreRanker(trained,ctx,t):personalVoteBias(votes,ctx,t);
+  for(const t of new Set(votes.filter(f=>f.kind==='avis'&&!f.tech?.startsWith('gm-')).map(f=>f.tech)))add(t,preference(t));
   // modèle commun (tous les comptes, une voix par compte) : pèse pleinement à partir de 3 comptes
   for(const m of ACC.model)if(m.ctx===ctx)add(m.tech,collectivePrior(m,by[m.tech]?.length||0));
-  if(ACC.statsUid===learningUid())for(const r of ACC.statsV3)if(r.ctx===ctx)bias[r.tech]=serverBiasV3(ctx,r.tech)+collectivePrior(ACC.model.find(m=>m.ctx===ctx&&m.tech===r.tech),r.observations);
+  if(ACC.statsUid===learningUid())for(const r of ACC.statsV3)if(r.ctx===ctx)bias[r.tech]=serverBiasV3(ctx,r.tech)+.5*preference(r.tech)+collectivePrior(ACC.model.find(m=>m.ctx===ctx&&m.tech===r.tech),r.observations);
   return bias;
 }
 function profileStats(ctx){
@@ -407,7 +406,7 @@ function renderLearn(){
   const n=ownEvents(learn.obs).length,f=ownEvents(learn.fb).filter(x=>x.kind==='avis').length;
   const uid=learningUid();$('learnShare').disabled=!uid;$('learnShare').checked=shareLearning(uid);
   const model=localRanker(),gm=localGmRanker();
-  $('rankerStatus').textContent='AutoMix · '+(model.ready?'modèle validé':model.reason)+' GrandMix · '+(gm.ready?'modèle validé':gm.reason);
+  $('rankerStatus').textContent='AutoMix · '+(model.ready?'modèle validé':'avis actifs · '+model.reason)+' GrandMix · '+(gm.ready?'modèle validé':'avis actifs · '+gm.reason);
   renderGmFeedback();
   const canVote=!!(learn.enabled&&lastDone&&!lastDone.voted&&lastDone.owner===uid&&uid);
   $('voteGood').disabled=$('voteBad').disabled=!canVote;
@@ -431,7 +430,7 @@ function vote(v){
   if(lastDone.autoId){learn.fb=learn.fb.filter(f=>f.id!==lastDone.autoId);}
   learn.fb.push({id:uuid(),kind:'avis',owner:learningUid(),ctx:lastDone.ctx,tech:lastDone.tech,v,t:Date.now(),pair:lastDone.pair});learn.fb=trimFeedback(learn.fb);lastDone.voted=true;saveLearn();renderLearn();previewMemo.clear();
   queueFlush();
-  if(S.cur>=0&&P.srcA&&!inMixSafe())rePrep('avis'); // l'avis s'applique dès la transition suivante
+  // Les avis influencent les futurs calculs, sans détruire un mix déjà vérifié.
 }
 /* ---------- Compte Ondes : connexion, essai, abonnement, modèle commun (account.js, Supabase) ---------- */
 let A=null; // module account.js, chargé après coup : sans réseau, la page reste affichée avec un message
@@ -544,6 +543,7 @@ function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&
   try{if(typeof gmOn==='function'&&!gmOn()&&GMS.sched)gmKill();if(P.ultra&&(!ultraOn()||P.ultra.owner!==cacheUid()))ultraKill()}catch{}}
 function renderAccount(){
   const a=ACC.access,u=ACC.user;
+  if(!a?.is_admin){$('modalBillingStatus').textContent='';$('modalBillingHistory').replaceChildren();}
   $('adminPanel').hidden=!(a&&a.is_admin);applyView();$('logout').disabled=!u;
   let t='Non connecté';
   if(u&&a){
@@ -551,7 +551,7 @@ function renderAccount(){
     t='Connecté : '+(a.email||u.email||'')+' · '+(a.is_admin?'administrateur, accès complet':prem?'accès complet jusqu’au '+fmtDate(a.premium_until)+(a.subscribed?' · abonnement renouvelé automatiquement chaque mois (arrêt possible à tout moment dans PayPal, rubrique des paiements automatiques)':' · renouvellement arrêté, aucun nouveau prélèvement'):trial?'essai gratuit jusqu’au '+fmtDate(a.trial_ends_at):'essai terminé');
     t+=' · modèle commun : '+(ACC.model.length?ACC.model.length+' réglage'+(ACC.model.length>1?'s':'')+' appris':'pas encore de données');
   }
-  $('accountStatus').textContent=t;renderStemCacheStatus();renderLearn();
+  $('accountStatus').textContent=t;$('musicCloudOpt').checked=musicCloudEnabled();$('musicCloudOpt').disabled=!u;renderStemCacheStatus();renderLearn();
 }
 async function refreshAccess(){
   if(!A)return;
@@ -578,6 +578,23 @@ async function flushLearning(){
   flushing=true;
   try{await A.pushLearning(evs,uid);for(const e of evs)e.sent=true;saveLearn();if(uid===learningUid())loadSharedModel(true)}catch(e){console.warn('apprentissage non envoyé',e)}
   flushing=false;
+}
+async function loadModalBilling(){
+  if(!ACC.access?.is_admin||!accountActive())return;
+  const uid=ACC.user.id,button=$('modalBillingRefresh'),out=$('modalBillingStatus'),rows=$('modalBillingHistory');
+  button.disabled=true;out.textContent='Lecture de la facturation Modal…';
+  try{
+    const token=await A.accessToken();if(!token||ACC.user?.id!==uid)return;
+    const r=await fetch(MUSIC_API.replace('/audio','/admin/modal-billing'),{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+    if(!r.ok)throw Error('Facturation indisponible (HTTP '+r.status+')');
+    const d=await r.json();if(ACC.user?.id!==uid||!ACC.access?.is_admin)return;
+    const money=(usd,eur)=>Number.isFinite(usd)?(Number.isFinite(eur)?eur.toLocaleString('fr-FR',{style:'currency',currency:'EUR'})+' · ':'')+usd.toLocaleString('fr-FR',{style:'currency',currency:'USD'}):'—';
+    out.textContent='Mois '+d.month+' · consommation brute : '+money(d.metered_usd,d.metered_eur)+' · coût net après ajustements : '+money(d.billed_usd,d.billed_eur)+(d.fx_date?' · conversion BCE du '+d.fx_date:' · conversion EUR indisponible')+' · estimation, hors éventuelles taxes.';
+    const key='modalBilling:'+uid+':'+d.month;let h=[];try{h=JSON.parse(ls(key)||'[]')}catch{}
+    h=h.filter(x=>x.day!==d.day);h.push(d);h=h.slice(-31);ls(key,JSON.stringify(h));
+    rows.replaceChildren();for(const x of h.slice().reverse()){const tr=document.createElement('tr');for(const v of [x.day,money(x.metered_usd,x.metered_eur),money(x.billed_usd,x.billed_eur)]){const td=document.createElement('td');td.textContent=v;tr.append(td)}rows.append(tr)}
+  }catch(e){if(ACC.user?.id===uid)out.textContent='Facturation Modal indisponible : vérifie les droits et le forfait dans le tableau de bord Modal. Aucun montant estimé.'}
+  finally{button.disabled=false}
 }
 async function loadAdmin(){
   if(!(ACC.access&&ACC.access.is_admin))return;
@@ -614,6 +631,8 @@ function bindAccount(){
   const out=async()=>{stemCacheEpoch++;STEM_MEMO.clear();await A.signOut().catch(()=>{});ACC.user=null;ACC.access=null;ACC.model=[];ACC.statsV3=[];ACC.curvesV31=[];ACC.statsUid=null;renderAccount();showGate('login');gateMsg('Déconnecté.')};
   $('gateLogout').onclick=out;$('logout').onclick=out;
   $('adminRefresh').onclick=loadAdmin;
+  $('musicCloudOpt').onchange=()=>{ls('musicCloudConsent',$('musicCloudOpt').checked?'yes':'no');if(!$('musicCloudOpt').checked)musicCloudController?.abort()};
+  $('modalBillingRefresh').onclick=loadModalBilling;
   // Ancienne préférence AutoMix IA retirée : aucun modèle local ni ping au démarrage.
   ls('stemsBusy','0');ls('stemsExp','0');
   $('stemsExpStatus').textContent='AutoMix : traitement DSP local, aucune séparation IA.';
@@ -675,7 +694,11 @@ async function startTrack(i,pos=0,opts={}){
   if(gen!==P.gen)return;
   S.playing=true;S.loading=false;evictBuffers();renderAll();
   status('Lecture · préparation du prochain titre');
-  if(opts.mix){await ensureNextBuffer();if(gen===P.gen){scheduleMix();status('Écoute du mix préparé · lecture continue ensuite')}}else prepareNext({why:pos>0?'lecture déplacée à '+Math.round(pos)+' s':'début du titre'});
+  if(opts.mix){
+    await ensureNextBuffer();if(gen!==P.gen)return;
+    if(scheduleMix()){if(opts.ultra&&ultraOn())scheduleUltra(opts.ultra,P.sched);status('Mix préparé conservé · lecture continue');return}
+  }
+  prepareNext({why:pos>0?'lecture déplacée à '+Math.round(pos)+' s':'début du titre',skipAdvanced:!!opts.seek});
 }
 async function ensureNextBuffer(){if(S.nextIdx>=0)try{await getBuffer(S.nextIdx)}catch{}}
 function onNativeEnded(src){
@@ -701,33 +724,33 @@ function prepareNext(o={}){
   if(S.cur<0||!P.srcA)return;
   const gen=advanceGeneration('prepare-next');
   killSched();gmKill();ultraInfo('');S.mix=null;S.nextIdx=chooseNext();evictBuffers();
-  return queuePrep(gen,async signal=>{const worker=preparationEngine(gen,signal);try{await prepareNextRun(o,gen,signal,worker)}finally{worker.close();evictBuffers();warmUpcomingGrandMix(gen,signal)}});
+  return queuePrep(gen,async signal=>{const worker=preparationEngine(gen,signal);try{await prepareNextRun(o,gen,signal,worker)}finally{worker.close();evictBuffers();if(!o.skipAdvanced)warmUpcomingGrandMix(gen,signal)}});
 }
 async function prepareNextRun(o,gen,signal,worker){
   const i=S.cur;if(i<0||!P.srcA||gen!==P.gen)return;
   const j=chooseNext();S.nextIdx=j;prepLog((o.why||'autre')+' · '+(S.tracks[i]?.name||'?').slice(0,24)+' → '+(j>=0?(S.tracks[j]?.name||'?').slice(0,24):'aucun'));renderAll();
-  if(j<0){showNone('Aucun titre restant','Fin de liste');status('Dernier titre de la file');await prepareGrandMix('dernier titre',signal,worker);return}
-  if(!mixAllowed(i,j)){showNone('Lecture originale','Original');status(mixEnabled()?'Lecture originale · prochain titre préchargé':'Lecture originale · AutoMix désactivé');{await scheduleGapless(j,gen);if(gen===P.gen)await prepareGrandMix('lecture originale',signal,worker);return}}
+  if(j<0){showNone('Aucun titre restant','Fin de liste');status('Dernier titre de la file');if(!o.skipAdvanced)await prepareGrandMix('dernier titre',signal,worker);return}
+  if(!mixAllowed(i,j)){showNone('Lecture originale','Original');status(mixEnabled()?'Lecture originale · prochain titre préchargé':'Lecture originale · AutoMix désactivé');{await scheduleGapless(j,gen);if(gen===P.gen&&!o.skipAdvanced)await prepareGrandMix('lecture originale',signal,worker);return}}
   setCycle('Préparation…');resetPlanView('Préparation…','Calcul du plan de transition…');
   const inten=intensityFor(i,j);
   try{
     const minStart=o.minStart??(curPos()+BUILD_MARGIN[inten]);
     const r=await buildMix(i,j,{minStart},{deferStems:true,gen,signal,worker});
     if(gen!==P.gen)return;
-    if(r.none){showNone(r.none,'Sans mix');status('Transition indisponible · passage sans mélange');await scheduleGapless(j,gen,{trimTail:true});if(gen===P.gen){if(ultraOn())await prepareUltraMix(gen,signal,worker);else await prepareGrandMix('sans transition',signal,worker)};return}
+    if(r.none){showNone(r.none,'Sans mix');status('Transition indisponible · passage sans mélange');await scheduleGapless(j,gen,{trimTail:true});if(gen===P.gen&&!o.skipAdvanced){if(ultraOn())await prepareUltraMix(gen,signal,worker);else await prepareGrandMix('sans transition',signal,worker)};return}
     recordAttempts(i,j,r.res.plan.attemptLog);
     GMS.baseBuildSec=Math.max(1,(r.res.plan.buildTotalMs??r.res.plan.verifier?.buildMs??12000)/1000);
     S.mix={i,j,res:r.res,inten};renderAll();
     if(!scheduleMix()){
-      if(!o.retry){const minStart=curPos()+r.res.plan.verifier.buildMs/1000*1.6+4;S.mix=null;return prepareNextRun({retry:1,why:'relance : mix prêt trop tard',minStart},gen,signal,worker)}
-      S.mix=null;showNone('Transition prête trop tard pour ce titre : enchaînement sans mélange.','Sans mix');prepLog('→ trop tard : enchaînement sans mélange');await scheduleGapless(j,gen,{trimTail:true});if(gen===P.gen){if(ultraOn())await prepareUltraMix(gen,signal,worker);else await prepareGrandMix('sans transition',signal,worker)};
-    }else{status('Prochain mix prêt');prepLog('→ mix prêt ('+r.res.plan.technique+')');await enrichPreparedMix(r.res,gen,signal,worker)}
+      if(!o.retry){const minStart=curPos()+r.res.plan.verifier.buildMs/1000*1.6+4;S.mix=null;return prepareNextRun({...o,retry:1,why:'relance : mix prêt trop tard',minStart},gen,signal,worker)}
+      S.mix=null;showNone('Transition prête trop tard pour ce titre : enchaînement sans mélange.','Sans mix');prepLog('→ trop tard : enchaînement sans mélange');await scheduleGapless(j,gen,{trimTail:true});if(gen===P.gen&&!o.skipAdvanced){if(ultraOn())await prepareUltraMix(gen,signal,worker);else await prepareGrandMix('sans transition',signal,worker)};
+    }else{status('Prochain mix prêt');prepLog('→ mix prêt ('+r.res.plan.technique+')');if(!o.skipAdvanced)await enrichPreparedMix(r.res,gen,signal,worker)}
   }catch(e){if(gen!==P.gen)return;(e&&e.attemptLog?console.warn:console.error)(e);if(gen===P.gen){
     S.mix=null;const refused=!!e.attemptLog;if(refused)recordAttempts(i,j,e.attemptLog);
     const reasons=[...new Set((e.attemptLog||[]).flatMap(x=>x.violations||[]))];
     if(refused){diagnostic('mix-refused',{reasons:reasons.slice(0,12)});prepLog('AutoMix · '+reasons.slice(0,4).join(' · '))}
     showNone(refused?'AutoMix refusé · '+(reasons.slice(0,2).join(' · ')||'aucun essai validé')+' · enchaînement direct.':'Échec de préparation : '+(e.message||e),'Sans mix');
-    status(refused?'Transition refusée par le vérificateur · enchaînement direct':'Transition indisponible · '+(e.message||e),!refused);await scheduleGapless(j,gen,{trimTail:true});if(gen===P.gen){if(ultraOn())await prepareUltraMix(gen,signal,worker);else await prepareGrandMix('sans transition',signal,worker)}}}
+    status(refused?'Transition refusée par le vérificateur · enchaînement direct':'Transition indisponible · '+(e.message||e),!refused);await scheduleGapless(j,gen,{trimTail:true});if(gen===P.gen&&!o.skipAdvanced){if(ultraOn())await prepareUltraMix(gen,signal,worker);else await prepareGrandMix('sans transition',signal,worker)}}}
 }
 
 // AutoMix reste le rendu DSP validé ; seuls les modes avancés peuvent demander une séparation.
@@ -904,12 +927,12 @@ function ultraKill(){
 }
 function scheduleUltra(r,sc){
   if(!r.ok||P.sched!==sc||P.ultra||!P.gateA||!ctx)return false;
-  const p=r.plan,sr=ctx.sampleRate,t0=grid(P.startedAt+p.start-P.startPos),t1=grid(t0+r.L.length/sr),now=ctx.currentTime;
+  const p=r.plan,sr=ctx.sampleRate,n=r.buffer?.length??r.L.length,t0=grid(P.startedAt+p.start-P.startPos),t1=grid(t0+n/sr),now=ctx.currentTime;
   const boundary=sc.kind==='mix'?sc.tStart:sc.tSwap;
-  if(t0<now+.2||t1>boundary-ULTRA.margin+.001||Math.abs(p.resume-p.start-r.L.length/sr)>1/sr)return false;
+  if(t0<now+.2||t1>boundary-ULTRA.margin+.001||Math.abs(p.resume-p.start-n/sr)>1/sr)return false;
   const gate=P.gateA,fade=.06;let src,g;
   try{
-    const buffer=ctx.createBuffer(2,r.L.length,sr);buffer.copyToChannel(r.L,0);buffer.copyToChannel(r.R,1);
+    const buffer=r.buffer||ctx.createBuffer(2,n,sr);if(!r.buffer){buffer.copyToChannel(r.L,0);buffer.copyToChannel(r.R,1)}
     src=ctx.createBufferSource();g=ctx.createGain();src.buffer=buffer;src.connect(g);g.connect(masterIn);
     g.gain.setValueAtTime(0,now);g.gain.setValueAtTime(0,t0);g.gain.linearRampToValueAtTime(1,t0+fade);
     g.gain.setValueAtTime(1,t1-fade);g.gain.linearRampToValueAtTime(0,t1);
@@ -1203,10 +1226,14 @@ async function togglePlay(){
 }
 function inMix(){const sc=P.sched;return !!(ctx&&sc&&sc.kind==='mix'&&ctx.currentTime>=(sc.tStart??sc.tClip)&&ctx.currentTime<sc.tSwap)}
 function seekTo(sec){
-  userInterrupted();
-  if(S.cur<0||!P.srcA||S.loading)return;
+  if(S.cur<0||!P.srcA||S.loading||!Number.isFinite(sec))return;
   if(inMix()||ultraInside()){status('Transition en cours : déplacement impossible avant la fin.');return}
-  startTrack(S.cur,sec,{keepNext:true});
+  const m=S.mix,u=P.ultra,opts={keepNext:true,seek:true};
+  if(m?.i===S.cur&&m.j===S.nextIdx&&m.res?.buffer&&P.sched?.kind==='mix'&&sec+.5<(m.res.plan.clipStart??m.res.plan.exit.time)){
+    opts.mix=m.res;opts.j=m.j;
+    if(u?.src?.buffer&&u.owner===cacheUid()&&sec+ULTRA.minListen<=u.plan.start)opts.ultra={ok:true,plan:u.plan,metrics:u.metrics,buffer:u.src.buffer};
+  }
+  startTrack(S.cur,sec,opts);
 }
 function nextTrack(){userInterrupted();if(S.cur<0){togglePlay();return}const j=S.nextIdx>=0?S.nextIdx:chooseNext();if(j<0){status('Pas de titre suivant.');return}S.history.push(S.cur);S.override=null;startTrack(j,0)}
 function prevTrack(){

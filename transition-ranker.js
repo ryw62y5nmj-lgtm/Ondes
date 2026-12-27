@@ -123,3 +123,10 @@ export function scoreRanker(model, ctx, tech) {
   const confidence = Math.min(1, s.count / 12) * (s.contexts?.[ctx] ? 1 : 0.5);
   return clamp((2*p-1) * confidence, -1, 1);
 }
+
+// Influence bornée avant validation statistique, une voix par paire.
+export function personalVoteBias(examples,ctx,tech){
+  const rows=rowsOf(examples).filter(r=>r.tech===tech);
+  let sum=0,n=0;for(const r of rows){const w=r.ctx===ctx?1:.2;sum+=w*(2*r.y-1);n+=w}
+  return sum/(4+n);
+}
