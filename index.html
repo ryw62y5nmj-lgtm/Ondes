@@ -53,6 +53,7 @@ html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true]{animat
 html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCartoonIcon 420ms ease-out both}
 @media(prefers-reduced-motion:reduce){.ondes-enhanced .ondes-view:not([hidden]),html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true],html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:none!important}}
 </style>
+<link rel="stylesheet" href="paper4d.css?v=2612272300">
 </head>
 <body class="vue-client ondes-v2">
 <main inert>
@@ -228,6 +229,11 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 
 <section class="ondes-settings ondes-view" id="view-settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0">
 <h2>Réglages</h2>
+<section id="paper4dPanel" class="cloud-panel admin-only" hidden aria-labelledby="paper4dHeading">
+<h3 id="paper4dHeading">Apparence · test administrateur</h3>
+<label class="learn-toggle"><input id="paper4dEnabled" type="checkbox" disabled> Papier Croquis 4D</label>
+<p class="muted">Texture, couleurs pastel et ombres en relief. Désactive cette option pour retrouver l’apparence classique.</p>
+</section>
 <details style="margin:16px 0"><summary style="cursor:pointer;padding:10px">Apprentissage des transitions</summary><section id="learnPanel" class="cloud-panel learn-panel" aria-label="Apprentissage adaptatif">
 <h2>Apprentissage AutoMix et GrandMix</h2>
 <p class="learn-intro">Ondes utilise tes avis pour adapter les choix de transition sur cet appareil lorsque leur nombre permet une validation. Les contraintes audio restent prioritaires.</p>
@@ -311,7 +317,7 @@ window.addEventListener('error',function(e){
 <script defer src="sketch-ui.js?v=2612270600"></script>
 <script defer src="v2-ui.js?v=2612261800"></script>
 <script type="module" src="ondes-tune.js?v=2612270500"></script>
-<script type="module" src="app.js?v=2612272201"></script>
+<script type="module" src="app.js?v=2612272300"></script>
 
 </body>
 </html>

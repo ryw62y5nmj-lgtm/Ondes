@@ -1,4 +1,5 @@
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
+import {createPaper4d} from './paper4d.js?v=2612272300';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
@@ -16,6 +17,7 @@ import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,bui
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-12',DB_NAME='onde-v9';
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem('onde-v9-'+k);localStorage.setItem('onde-v9-'+k,v)}catch{return null}};
+const paper4d=createPaper4d({root:document.documentElement,panel:$('paper4dPanel'),toggle:$('paper4dEnabled'),read:ls,write:ls});
 const time=s=>{s=Math.max(0,isFinite(s)?s:0);return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const frText=x=>String(x).replace(/(\d)\.(\d)/g,'$1,$2');
@@ -534,6 +536,7 @@ let stemsRuns=0,stemsSec=0,stemsAudioSec=0;
 function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&&ls('asClient')==='1';
   document.body.classList.toggle('vue-client',!adm||asClient);$('adminPanel').hidden=!adm||asClient;$('clientPreview').hidden=!(adm&&asClient);
   $('viewAsClient').textContent=asClient?'Revenir à la vue administrateur':'Voir comme un client';
+  paper4d.sync({uid:ACC.user?.id,active:ACC.access?.active===true,isAdmin:ACC.access?.is_admin===true,asClient});
   const ultraVisible=ultraAdmin();
   for(const id of ['quickUltraMix','ultraMixControl','ultraHelp','ultraStatus'])$(id).hidden=!ultraVisible;
   $('ultraMix').disabled=!ultraAllowed();
