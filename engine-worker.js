@@ -1,6 +1,7 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612262500';
-import {stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612270400';
+import {stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612270600';
+import {ultraOps} from './ultramix.js?v=2612270600';
 import {gmOps} from './grandmix.js?v=2612270500';
 import {rateIntegral} from './mix-clock.js?v=2612262500';
 import {applyDjEffect} from './effects.js?v=2612270400';
@@ -183,6 +184,8 @@ self.onmessage=e=>{
     }else if(m.op==='stretchTest'){
       const st=stretchOrCopy(m.L,m.R,m.sr,m.startIn,m.n,m.rate);
       self.postMessage({id:m.id,ok:true,L:st.L.slice(),R:st.R.slice()});
+    }else if(Object.prototype.hasOwnProperty.call(ultraOps,m.op)){
+      const r=ultraOps[m.op](m),tr=r.transfer||[];delete r.transfer;self.postMessage({id:m.id,ok:true,...r},tr);
     }else if(Object.prototype.hasOwnProperty.call(gmOps,m.op)){ // GrandMix (grandmix.js)
       const r=gmOps[m.op](m),tr=r.transfer||[];delete r.transfer;
       self.postMessage(m.op==='gmRecovery'?{id:m.id,...r,recoveryOk:r.ok,ok:true}:{id:m.id,ok:true,...r},tr);

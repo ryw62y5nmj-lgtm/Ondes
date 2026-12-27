@@ -215,3 +215,6 @@ html[data-theme="papier"] .ondes-v2 #gmFeedback{order:12}
 html[data-theme="papier"] .ondes-v2 .v2-controls-heading{display:flex;align-items:center;gap:12px;justify-content:center;font-size:.88rem;font-weight:650;color:var(--ink);margin:0}
 html[data-theme="papier"] .ondes-v2 .v2-controls-heading::before,
 html[data-theme="papier"] .ondes-v2 .v2-controls-heading::after{content:"";flex:1;height:1px;background:var(--line)}
+
+/* Third independent mode, full-width on narrow screens. */
+.ondes-v2 .player .ondes-shortcuts #quickUltraMix{grid-column:1/-1;min-height:72px}

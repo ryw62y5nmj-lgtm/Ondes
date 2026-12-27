@@ -5,9 +5,9 @@ import {webcrypto} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const section=(a,b)=>app.slice(app.indexOf(a),app.indexOf(b,app.indexOf(a)));
-function harness({gm=true,remaining=60,abort=false,fail=false}={}){
+function harness({gm=true,ultra=false,remaining=60,abort=false,fail=false}={}){
  const events=[],base={upgrade:()=>{},plan:{}},ac=new AbortController();
- const s=vm.createContext({P:{gen:1,sched:{tStart:remaining}},ctx:{currentTime:0},S:{mix:{res:base}},GMS:{upgradeMs:0},gmOn:()=>gm,
+ const s=vm.createContext({P:{gen:1,sched:{tStart:remaining}},ctx:{currentTime:0},S:{mix:{res:base}},GMS:{upgradeMs:0},gmOn:()=>gm,ultraOn:()=>ultra,prepareUltraMix:async()=>{events.push('ultra');if(fail)throw Error('offline')},
    prepareGrandMix:async()=>{events.push('grandmix');if(abort)ac.abort();if(fail)throw Error('offline')},
    upgradeWithStems:async()=>events.push('upgrade'),diagnostic:()=>{},prepLog:()=>{},performance});
  vm.runInContext(section('async function enrichPreparedMix(', '// La transition normale est déjà programmée')+';this.enrich=enrichPreparedMix',s);
@@ -46,3 +46,5 @@ test('un échec de construction du nouveau graphe garde le mix déjà programmé
  vm.runInContext(section('function releaseFinishedMix(', '/* ---------- Choix')+section('function scheduleMix(){','async function scheduleGapless')+';this.schedule=scheduleMix',s);
  assert.equal(s.schedule(),false);assert.equal(s.P.sched,old);assert.equal(kills,0);assert.ok(stopped&&disconnected);
 });
+
+test('UltraMix is exclusive, keeps the prepared fallback and never starts the optional IA upgrade',async()=>{for(const fail of [false,true]){const h=harness({ultra:true,fail});await h.s.enrich(h.base,1,h.ac.signal,{});assert.deepEqual(h.events,['ultra']);assert.equal(h.base.upgrade,null);assert.equal(h.s.S.mix.res,h.base);}});
