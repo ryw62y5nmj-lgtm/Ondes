@@ -64,3 +64,31 @@ test('préfixe natif avant le clip AutoMix : deux cuts, annonce continue et horl
  assert.equal(r.prefix.L[0],raw[0]);
  assert.ok(Math.abs(r.gm.T+r.offset-20)<1/sr);
 });
+
+import {buildContinuityMix} from '../engine.js';
+test('AutoMix natif varie le balayage, GrandMix traverse une intro muette sans redemander les stems',async()=>{
+ const sr=8000,make=n=>{
+   const channels=[new Float32Array(n),new Float32Array(n)];
+   return {getChannelData:c=>channels[c],length:n,sampleRate:sr,numberOfChannels:2,duration:n/sr};
+ };
+ const ctx={sampleRate:sr,createBuffer:(c,n)=>make(n)};
+ const track=(name,bpm,silence)=>{
+   const buf=make(sr*60),analysis=song(name,bpm);
+   analysis.audible.end=60;analysis.durationSec=60;
+   const L=buf.getChannelData(0);
+   for(let i=sr*silence;i<L.length;i++)L[i]=.15*Math.sin(2*Math.PI*i*1100/sr)*Math.exp(-12*(i/sr%(60/bpm)))+.08*Math.sin(2*Math.PI*i*180/sr);
+   buf.getChannelData(1).set(L);return {name,analysis,buffer:buf,key:name};
+ };
+ const A=track('a',91.5,0),B=track('b',180,0);
+ const base=buildContinuityMix(ctx,A,B),p=base.plan;
+ assert.ok(p.T<21&&p.T>=19&&!p.align);assert.equal(p.djSequence.length,2);
+ const second=buildContinuityMix(ctx,A,B,{recentProfiles:['filter-blend|'+p.sweepProfile]});
+ assert.notEqual(p.sweepProfile,second.plan.sweepProfile);
+ assert.notDeepEqual(p.automation,second.plan.automation);
+ const quiet=track('b',180,25),late=buildContinuityMix(ctx,A,quiet);
+ assert.ok(late.plan.entry.time>24.97&&late.plan.entry.time<25);
+ const gm=await buildJoinedGrandMixRecovery({engine:{call:async m=>gmOps[m.op](m)},base:late,A,B:quiet});
+ assert.ok(gm.ok,gm.why);assert.ok(gm.gm.donors[0].startSec>=22);
+ assert.ok(gm.gm.cuts.length>=2&&gm.offset<0&&gm.metrics.sepCalls===0);
+ assert.equal(gm.L.length,base.buffer.length);
+});
