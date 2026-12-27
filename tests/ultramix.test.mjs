@@ -1,85 +1,119 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planUltraMix,ultraGains,ultraSourceAt,buildUltraMix,ultraOps,ULTRA} from '../ultramix.js';
+import {planUltraMix,rankUltraDonors,ultraMetrics,ultraGains,ultraSourceAt,buildUltraMix,ultraOps,ultraPhaseEvidence,ULTRA} from '../ultramix.js';
+import {mathematicalScore} from '../mathematical-intelligence.js';
+import {planUltraGestures} from '../dj-fx-plan.js';
 import {PEAK_CEILING} from '../dsp.js';
-const track=(bpm=120,seconds=180,pulsesPerBar=4)=>{const beats=Array.from({length:Math.floor(seconds*bpm/60)},(_,i)=>i*60/bpm);return {durationSec:seconds,audible:{start:0,end:seconds},grid:{beatBPM:bpm,confidence:.95,pulsesPerBar,beats,downbeats:beats.filter((_,i)=>i%4===0)}}};
+const analysis=(bpm=120,seconds=180,note='6A')=>{
+ const beats=Array.from({length:Math.floor(seconds*bpm/60)},(_,i)=>i*60/bpm),bars=beats.filter((_,i)=>i%4===0),n=bars.length;
+ return {durationSec:seconds,audible:{start:0,end:seconds},grid:{beatBPM:bpm,confidence:.95,pulsesPerBar:4,beats,downbeats:bars},key:{camelot:note,conf:.9},perBar:{activity:Array(n).fill(.55),lowActivity:Array(n).fill(.5),barLUFS:Array(n).fill(-14),phraseStrength:bars.map((_,i)=>i%4===0?1:0),spectrum:Array.from({length:n},()=>Array(24).fill(1/24))}};
+};
 const chroma=note=>Float32Array.from({length:1800*12},(_,i)=>i%12===note?1:0);
-const args={earliest:30,aChroma:chroma(1),bChroma:chroma(1)};
-test('UltraMix uses 60–90 seconds, measured phrases, a chronological native return and bounded cloud requests',()=>{
- const A=track(92,220,8),B=track(100,250);
- const p=planUltraMix(A,B,args);assert.ok(p.ok,p.why);
- assert.ok(p.span>=60&&p.span<=90);assert.equal(p.barCount%4,0);
- assert.ok(A.grid.downbeats.includes(p.start));assert.ok(A.grid.downbeats.includes(p.end));
- assert.ok(p.cloudCalls<=ULTRA.maxCalls);assert.ok(p.requestSec<=ULTRA.maxCloudSec);
- assert.ok(p.chunks.every(c=>c.to-c.from+2*ULTRA.pad<=30));
- for(const b of p.blocks){assert.equal(b.source.length,17);assert.equal(b.out.length,17);assert.ok(B.grid.downbeats.includes(b.source[0]));assert.ok(B.grid.downbeats.includes(b.source.at(-1)));}
- assert.equal(p.blocks.at(-1).source.at(-1),p.returnBeats[0]);assert.equal(p.resume,p.returnBeats.at(-1));
- assert.equal(ultraSourceAt(p,p.span),p.returnBeats[0]);assert.ok(Math.abs(ultraSourceAt(p,p.T)-p.resume)<1e-8);
- assert.equal(p.returnOut[8]-p.returnOut[4],p.returnBeats[8]-p.returnBeats[4]);
+const track=(key,bpm=120,seconds=180)=>({key,name:key,analysis:analysis(bpm,seconds)});
+const A=track('A'),B=track('B'),C=track('C'),D=track('D');
+const opts={earliest:30,exitLimit:155,sr:4000,aChroma:chroma(1),chromas:new Map([['C',chroma(1)],['D',chroma(1)]])};
+const plan=(count=2,a=A,cs=[C,D],o={})=>planUltraMix(a,B,rankUltraDonors(a,B,cs),{...opts,count,...o});
+test('C/D selection excludes A, B, duplicates, forbidden titles, distant keys and bad clocks; scores documented',()=>{
+ const logs=[],bad={...track('E'),noMix:true},far={...track('F'),analysis:analysis(120,180,'12B')},uncertain={...track('G'),analysis:analysis()};uncertain.analysis.grid.confidence=.1;
+ const r=rankUltraDonors(A,B,[A,B,C,{...C},D,bad,far,uncertain],{recent:['C'],log:s=>logs.push(s)});
+ assert.deepEqual(r.map(x=>x.track.key),['D','C']);assert.ok(logs.some(t=>t.includes('identité A/B')));assert.ok(logs.some(t=>t.includes('sans mix')));assert.ok(logs.some(t=>t.includes('tonalité éloignée')));assert.ok(logs.some(t=>t.includes('grille insuffisante')));
 });
-test('retains the voice while instruments are gradually replaced; three role/effect profiles rotate',()=>{
- const history=[];
- for(let i=0;i<6;i++){
-  const p=planUltraMix(track(),track(),{...args,recent:history.slice(-6)});assert.ok(p.ok,p.why);
-  assert.notEqual(p.profile.id,history.at(-1));history.push(p.profile.id);
-  const a=ultraGains(p,0),b=ultraGains(p,p.span*.75),end=ultraGains(p,p.T);
-  assert.equal(a.a.vocals,1);assert.equal(a.b.vocals,0);assert.equal(b.a.vocals,1);
-  for(const role of ['drums','bass','other']){assert.equal(b.a[role],0);assert.equal(b.b[role],1)}
-  assert.equal(end.a.vocals,0);assert.equal(end.b.vocals,1);
- }
- assert.equal(new Set(history).size,3);
+test('individual scoring criteria change the ranking, and missing evidence remains omitted',()=>{
+ const reference=analysis(),base=ultraMetrics(reference,analysis(),{factor:1,key:'C'});
+ const cases={
+  rhythm:ultraMetrics(reference,analysis(135),{factor:1}),
+  harmony:ultraMetrics(reference,analysis(120,180,'7A'),{factor:1}),
+  collision:ultraMetrics(reference,{...reference,perBar:{...reference.perBar,activity:[.95],lowActivity:[.95]}},{factor:1}),
+  energy:ultraMetrics(reference,{...reference,perBar:{...reference.perBar,barLUFS:[-28]}},{factor:1}),
+  spectrum:ultraMetrics({...reference,perBar:{...reference.perBar,spectrum:[Array.from({length:24},(_,i)=>i===0?1:0)]}},{...reference,perBar:{...reference.perBar,spectrum:[Array.from({length:24},(_,i)=>i===23?1:0)]}},{factor:1}),
+  diversity:ultraMetrics(reference,analysis(),{factor:1,key:'C',history:['C']})
+ };
+ for(const [k,v] of Object.entries(cases)){assert.notEqual(base[k],v[k],k);assert.notEqual(mathematicalScore(base).score,mathematicalScore({...base,[k]:v[k]}).score,k)}
+ assert.equal(ultraMetrics({grid:reference.grid},{grid:reference.grid}).energy,undefined);
 });
-test('distant harmony selects a long protected relay, with no simultaneous tonal stems or voices',()=>{
- for(const [a,b] of [[105,92.9],[92.9,105],[120,120],[80,150],[150,80],[85,160],[160,85]]){
-  const p=planUltraMix(track(a,240),track(b,240),{...args,bChroma:chroma(6)});
-  assert.ok(p.ok,p.why+' '+a+' → '+b);assert.equal(p.mode,'protected');assert.ok(p.span>=60&&p.span<=90);
-  assert.ok(p.requestSec<=ULTRA.maxCloudSec&&p.cloudCalls<=ULTRA.maxCalls);
-  for(let t=0;t<=p.T;t+=.05){
-   const {a,b}=ultraGains(p,t);
-   assert.ok(Math.max(a.bass,a.other,a.vocals)*Math.max(b.bass,b.other,b.vocals)<1e-10);
-   assert.ok(Math.abs(a.drums+b.drums-1)<1e-9);
-  }
-  for(const block of p.blocks){
-   assert.ok(track(b,240).grid.downbeats.includes(block.warpSource[0]));
-   assert.ok(track(b,240).grid.downbeats.includes(block.warpSource.at(-1)));
-   for(let j=1;j<block.warpOut.length;j++){const r=(block.warpSource[j]-block.warpSource[j-1])/(block.warpOut[j]-block.warpOut[j-1]);assert.ok(r>=1/ULTRA.protectedStretch&&r<=ULTRA.protectedStretch);}
-  }
-  assert.equal(p.blocks.at(-1).warpSource.at(-1),p.returnBeats[0]);
-  assert.equal(ultraSourceAt(p,p.span),p.returnBeats[0]);
- }
+test('placement, exact native A return, two donors, cloud budget and exclusive bass/voice',()=>{
+ const p=plan();assert.ok(p.ok,p.why);assert.equal(p.donors.length,2);assert.ok(p.T>=60&&p.T<=90);
+ assert.ok(A.analysis.grid.downbeats.includes(p.start));assert.ok(A.analysis.grid.downbeats.includes(p.end));assert.equal(p.resume,p.end);assert.equal(ultraSourceAt(p,p.T),p.end);
+ assert.ok(p.start>=30&&p.end<=155-ULTRA.margin);assert.ok(p.cloudCalls<=5&&p.requestSec<=120);
+ assert.ok(p.phrases.every(x=>[4,8,16].includes(x.barCount)));assert.equal(p.phrases.reduce((n,x)=>n+x.barCount,0),p.barCount);assert.ok(p.blocks.every(b=>['C','D'].includes(b.donor)));assert.ok(p.donors.some(d=>d.variantCount===2));assert.equal(new Set(p.blocks.map(b=>b.donor)).size,2);
+ for(let t=0;t<=p.T;t+=.037){const {a,d}=ultraGains(p,t);assert.equal(a.vocals,1);assert.equal(d.vocals,0);assert.ok(a.bass*d.bass<1e-10)}
+ assert.deepEqual(ultraGains(p,0).a,{vocals:1,drums:1,bass:1,other:1});assert.deepEqual(ultraGains(p,p.T).a,ultraGains(p,0).a);
 });
-test('octave beatmatching uses real subdivided beats and exact chronological return',()=>{
+test('octaves, partial windows, strict measured harmony and no B in planner',()=>{
  for(const [a,b,factor] of [[80,150,2],[150,80,.5]]){
-  const p=planUltraMix(track(a,240),track(b,240),args);assert.ok(p.ok,p.why);assert.equal(p.octave,factor);
-  const block=p.blocks[0];assert.equal(block.warpSource.length,16*factor+1);
-  for(let i=0;i<block.warpOut.length;i++)assert.ok(Math.abs(ultraSourceAt(p,block.warpOut[i])-block.warpSource[i])<1e-8||i===block.warpOut.length-1);
+  const c=track('C',b,240),p=plan(1,track('A',a,240),[c],{exitLimit:210});assert.ok(p.ok,p.why);assert.equal(p.donors[0].factor,factor);
+  assert.ok(p.blocks.every(block=>block.warpSource.length===16*factor+1));
  }
+ assert.equal(plan(1,A,[B]).ok,false);
+ assert.equal(plan(1,A,[C],{exitLimit:65}).ok,false);
+ assert.equal(plan(1,A,[C],{chromas:new Map([['C',chroma(6)]])}).ok,false);
+ assert.ok(plan(1,A,[C],{exitLimit:85}).T<60);
 });
-test('short window falls back only to a genuine 40–60 s remix; unreliable grids still refuse',()=>{
- const p=planUltraMix(track(120,85),track(),args);assert.ok(p.ok,p.why);assert.ok(p.span>=40&&p.span<60);
- assert.equal(planUltraMix(track(120,65),track(),args).ok,false);
- assert.equal(planUltraMix({...track(),grid:{...track().grid,confidence:.2}},track(),args).ok,false);
- const unknown=planUltraMix(track(),track(),{earliest:30});assert.ok(unknown.ok);assert.equal(unknown.mode,'protected');
+test('gestures are on a downbeat, bounded and non-repeating, with energy changing choices',()=>{
+ const p=plan();assert.ok(p.ok);assert.ok(p.gestures.length>=1&&p.gestures.length<=2);
+ for(const g of p.gestures){assert.equal(g.side,'instrumental');assert.ok(p.blocks.some(b=>b.out[12]===g.end&&b.out.includes(g.start)));assert.ok(Math.abs(g.start+g.duration-g.end)<1e-8)}
+ const history=p.gestures.map(g=>g.type),next=planUltraGestures({blocks:p.blocks,history,seed:'C|D'});
+ assert.ok(next.every(g=>g.type!==history.at(-1)));assert.equal(new Set(next.map(g=>g.type)).size,next.length);
+ const quiet=planUltraGestures({blocks:p.blocks.map(b=>({...b,metrics:{energy:.1}})),seed:'C|D'});
+ assert.ok(quiet.every(g=>g.depth===.38&&!['scratch','spinback','brake'].includes(g.type)));
 });
-test('full synthetic preparation, native joins and no more than five bounded requests',async()=>{
- const sr=4000,A=track(),B=track(108);
- const audio=(freq)=>Float32Array.from({length:sr*180},(_,i)=>.12*Math.sin(2*Math.PI*freq*i/sr)+.06*Math.sin(2*Math.PI*80*i/sr)+.045*Math.sin(2*Math.PI*120*i/sr)+.03*Math.sin(2*Math.PI*400*i/sr));
- const a=audio(330),b=audio(350),buffer=x=>({length:x.length,sampleRate:sr,numberOfChannels:1,getChannelData:()=>x});
- const calls=[];
- const separate=async(L,R,sr)=>{calls.push(L.length/sr);const st={};for(const [k,g] of Object.entries({vocals:.35,drums:.25,bass:.25,other:.15}))st[k]={L:Float32Array.from(L,x=>x*g),R:Float32Array.from(R,x=>x*g)};return st};
- const engine={call:async m=>ultraOps[m.op](m)};
- const opts={A:{key:'a',analysis:A,buffer:buffer(a)},B:{key:'b',analysis:B,buffer:buffer(b)},engine,separate,earliest:30,chroma:new Map([['a',chroma(1)],['b',chroma(1)]])};
- const r=await buildUltraMix(opts);assert.ok(r.ok,r.why);assert.ok(calls.length<=5);assert.ok(calls.every(t=>t<=30));assert.ok(calls.reduce((x,y)=>x+y,0)<=120);
+test('one distinct motif does not imply drift, repeated displaced windows do',()=>{
+ const beats=Array.from({length:17},(_,i)=>.5+i*.5),sr=4000;
+ const audio=(shifts)=>Int32Array.from(beats.slice(0,-1).map((t,i)=>Math.round((t+shifts[Math.floor(i/4)])*sr)));
+ assert.ok(ultraPhaseEvidence(audio([0,.075,0,0]),beats,sr).valid);
+ assert.equal(ultraPhaseEvidence(audio([.075,.075,0,0]),beats,sr).valid,false);
+ assert.equal(ultraPhaseEvidence(new Int32Array(0),beats,sr).valid,false);
+});
+function fixture(){
+ const sr=4000,secs=180,reads=[],calls=[];
+ const make=(key,f)=>{
+  const t=track(key),x=Float32Array.from({length:sr*secs},(_,i)=>{
+   const q=i%(sr/2),pulse=q<sr*.055?.32*Math.exp(-q/(sr*.018))*Math.sin(2*Math.PI*95*q/sr):0;
+   return .04*Math.sin(2*Math.PI*f*i/sr)+.025*Math.sin(2*Math.PI*173*i/sr)+pulse;
+  });
+  const buf={length:x.length,duration:secs,sampleRate:sr,numberOfChannels:1,getChannelData:()=>x};
+  return {...t,load:async()=>{reads.push(key);return buf},buffer:buf,x};
+ };
+ const a=make('A',330),c=make('C',350),d=make('D',390);
+ const b={key:'B',get buffer(){throw Error('B must never be read')},get analysis(){throw Error('B must never be analysed')}};
+ const sep=async(L,R,sr)=>{calls.push(L.length/sr);return Object.fromEntries(Object.entries({vocals:.35,drums:.25,bass:.25,other:.15}).map(([k,g])=>[k,{L:Float32Array.from(L,x=>x*g),R:Float32Array.from(R,x=>x*g)}]))};
+ const build={A:a,B:b,candidates:[c,d,b],engine:{call:async m=>ultraOps[m.op](m)},separate:sep,earliest:30,exitLimit:155,chroma:new Map([['A',chroma(1)],['C',chroma(1)],['D',chroma(1)]])};
+ return {a,c,d,b,build,calls,reads};
+}
+test('real DSP renders A+C+D and exact sample joins to A; B is never read',async()=>{
+ const h=fixture(); // B can be supplied as an adversarial duplicate: identity exclusion must happen before any analysis.
+ const r=await buildUltraMix(h.build);assert.ok(r.ok,r.why);assert.equal(r.plan.donors.length,2);
+ assert.ok(r.metrics.cloudCalls<=5&&r.metrics.requestSec<=120);assert.ok(h.calls.every(t=>t<=30));assert.equal(r.metrics.phase.length,r.plan.blocks.length);
  assert.ok(r.metrics.peak<=PEAK_CEILING*1.006);
- const start=Math.round(r.plan.start*sr),resume=Math.round(r.plan.resume*sr);
- assert.deepEqual(r.L.slice(0,200),a.slice(start,start+200));
- assert.deepEqual(r.L.slice(-200),b.slice(resume-200,resume));
- assert.equal(r.L.length,r.R.length);assert.equal(r.plan.T,r.L.length/sr);
- const n=calls.length;
- const protectedMix=await buildUltraMix({...opts,chroma:new Map([['a',chroma(1)],['b',chroma(6)]])});
- assert.ok(protectedMix.ok,protectedMix.why);assert.equal(protectedMix.plan.mode,'protected');assert.ok(protectedMix.plan.span>=60);
- assert.ok(calls.length-n<=ULTRA.maxCalls);assert.ok(calls.slice(n).reduce((a,b)=>a+b,0)<=120);
- assert.ok(protectedMix.metrics.peak<=PEAK_CEILING*1.006);
- assert.deepEqual(protectedMix.L.slice(0,200),a.slice(Math.round(protectedMix.plan.start*sr),Math.round(protectedMix.plan.start*sr)+200));
- assert.deepEqual(protectedMix.L.slice(-200),b.slice(Math.round(protectedMix.plan.resume*sr)-200,Math.round(protectedMix.plan.resume*sr)));
+ const sr=4000,s=Math.round(r.plan.start*sr),e=Math.round(r.plan.resume*sr);
+ assert.equal(r.L.length,e-s);assert.deepEqual(r.L.slice(0,200),h.a.x.slice(s,s+200));assert.deepEqual(r.L.slice(-200),h.a.x.slice(e-200,e));
+});
+test('failed second bank falls back to one donor within the same request budget; no candidates uses no cloud',async()=>{
+ const h=fixture(),sep=h.build.separate;let attempts=0;
+ const r=await buildUltraMix({...h.build,separate:async(...a)=>{if(++attempts===2)throw Error('D unavailable');return sep(...a)}});
+ assert.ok(r.ok,r.why);assert.equal(r.plan.donors.length,1);assert.ok(attempts<=5);
+ const before=attempts,none=await buildUltraMix({...h.build,candidates:[],separate:async()=>{attempts++;throw Error('unexpected')}});
+ assert.equal(none.ok,false);assert.equal(attempts,before);
+});
+test('abort does not request further cloud windows and disposes banks',async()=>{
+ const h=fixture();let abort=false,calls=0,disposed=false;
+ await assert.rejects(buildUltraMix({...h.build,cancelled:()=>abort,separate:async(...a)=>{calls++;abort=true;return h.build.separate(...a)},engine:{call:async m=>{if(m.op==='ultraDispose')disposed=true;return ultraOps[m.op](m)}}}),/UltraMix remplacé/);
+ assert.equal(calls,1);assert.ok(disposed);
+});
+
+test('donor vocal PCM has no effect on the actual render',async()=>{
+ const h=fixture(),base=await buildUltraMix(h.build);assert.ok(base.ok,base.why);
+ let count=0;const r=await buildUltraMix({...h.build,separate:async(...a)=>{
+  const stems=await h.build.separate(...a);if(++count<=base.plan.donors.length){stems.vocals.L.fill(.9);stems.vocals.R.fill(-.9)}return stems;
+ }});
+ assert.ok(r.ok,r.why);assert.deepEqual(r.L,base.L);assert.deepEqual(r.R,base.R);
+});
+test('worker transfer ownership: only donor instruments reach init, native A buffers are not detached',async()=>{
+ const h=fixture();h.build.separate.ownsBuffers=true;let inits=0,transfers=0;
+ const r=await buildUltraMix({...h.build,engine:{call:async(m,tr=[])=>{
+  if(m.op==='ultraInit'){inits++;assert.deepEqual(Object.keys(m.stems).sort(),['bass','drums','other']);assert.equal(m.original,undefined);assert.equal(tr.length,6)}
+  if(m.op==='ultraChunk'){transfers++;assert.equal(tr.length,10)}
+  return ultraOps[m.op](structuredClone(m,{transfer:tr}));
+ }}});
+ assert.ok(r.ok,r.why);assert.equal(inits,r.plan.donors.length);assert.equal(transfers,r.plan.chunks.length);assert.equal(h.a.x.length,4000*180);
 });

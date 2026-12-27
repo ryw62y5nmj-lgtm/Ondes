@@ -91,17 +91,18 @@ function ultraHarness(invalidate=null){
  const sr=4000,secs=180,signal=new AbortController(),events=[],nodes=new Map(),notes=[];
  const track=(bpm,id)=>{
   const beats=Array.from({length:Math.floor(secs*bpm/60)},(_,i)=>i*60/bpm);
-  const x=Float32Array.from({length:sr*secs},(_,i)=>.12*Math.sin(i*.14)+.07*Math.sin(i*.083)+.04*Math.sin(i*.22));
-  return {id,analysis:{durationSec:secs,audible:{start:0,end:secs},grid:{beatBPM:bpm,confidence:.85,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}},buffer:{length:x.length,duration:secs,sampleRate:sr,numberOfChannels:1,getChannelData:()=>x}};
+  const step=60/bpm*sr;
+  const x=Float32Array.from({length:sr*secs},(_,i)=>{const q=i%step;return .04*Math.sin(i*.14)+.025*Math.sin(i*.083)+(q<sr*.055?.32*Math.exp(-q/(sr*.018))*Math.sin(2*Math.PI*95*q/sr):0)});
+  return {id,name:id,status:'ok',analysis:{durationSec:secs,audible:{start:0,end:secs},grid:{beatBPM:bpm,confidence:.85,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}},buffer:{length:x.length,duration:secs,sampleRate:sr,numberOfChannels:1,getChannelData:()=>x}};
  };
- const tracks=[track(105.3,'a'),track(98.1,'b')];
+ const tracks=[track(120,'a'),track(98.1,'b'),track(120,'c'),track(120,'d')];
  const chroma=note=>Float32Array.from({length:1800*12},(_,i)=>i%12===note?1:0);
- const old={kind:'mix',j:1,tStart:150},base={res:{plan:{technique:'classic'}}},GMS={gen:10,sched:null,note:'',chroma:new Map([['a',chroma(1)],['b',chroma(6)]]),recentUltraProfiles:[]};
- const gain=()=>({gain:{value:1,cancelScheduledValues(){},setValueAtTime(){}},connect(){},disconnect(){}});
+ const old={kind:'mix',j:1,tStart:150,tSwap:174,srcB:{id:'B'},resume:24,plan:{technique:'classic'}},base={res:{plan:{technique:'classic'}}},GMS={gen:10,sched:null,note:'',chroma:new Map([['a',chroma(1)],['b',chroma(6)],['c',chroma(1)],['d',chroma(1)]]),recentUltraProfiles:[],recentUltraDonors:[]};
+ const gain=()=>({gain:{value:1,cancelScheduledValues(){},setValueAtTime(){},linearRampToValueAtTime(){}},connect(){},disconnect(){}});
  const source=()=>({connect(){},disconnect(){},stop(){},start(...args){this.started=args}});
  let mode=true,owner='user-one',tokens=0,calls=0,s;
  const env={Float32Array,Math,performance,AbortController,ctx:{sampleRate:sr,currentTime:0,createGain:gain,createBufferSource:source,createBuffer:(c,length,sampleRate)=>({length,sampleRate,numberOfChannels:c,copyToChannel(){}})},
-   P:{gen:5,sched:old,srcA:source(),gainA:gain(),baseGain:1,startedAt:0,startPos:0},S:{cur:0,tracks,mix:base},GMS,ACC:{access:{active:true,is_admin:true}},
+   P:{gen:5,sched:old,srcA:source(),gainA:gain(),gateA:gain(),baseGain:1,startedAt:0,startPos:0},S:{cur:0,tracks,mix:base},GMS,ACC:{access:{active:true,is_admin:true}},
    $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:false,checked:false});return nodes.get(id)},document:{body:{classList:{toggle(){}}}},ls:()=>null,
    clientAI:()=>true,gmOn:()=>false,ultraOn:()=>mode,cloudUrl:()=> 'https://modal.invalid',cacheUid:()=>owner,
    cacheTicket:()=>({owner}),stemFp:async()=>null,cloudStemBackend:()=> 'cloud',stemLookup:async()=>null,stemStore:()=>events.push('stored'),
@@ -117,34 +118,46 @@ function ultraHarness(invalidate=null){
        if(invalidate==='abort')signal.abort();
        if(invalidate==='server')throw Error('serveur indisponible');
      }
+     if(invalidate==='server')throw Error('serveur indisponible');
      return Object.fromEntries(Object.entries({vocals:.35,drums:.25,bass:.25,other:.15}).map(([k,g])=>[k,{L:Float32Array.from(L,x=>x*g),R:Float32Array.from(R,x=>x*g)}]));
    }}),
-   A:{accessToken:async()=>{s.refreshView();return 'test-token-'+(++tokens)}},buildUltraMix,ultraGains,viewCurve,
-   getBuffer:async i=>tracks[i].buffer,gmTrackKey:t=>t.id,normGain:()=>1,intensityFor:()=> 'equilibre',time:t=>String(t),
+   A:{accessToken:async()=>{s.refreshView();return 'test-token-'+(++tokens)}},buildUltraMix,ultraGains,ULTRA,viewCurve,saveDiversity:()=>{},
+   getBuffer:async i=>{if(i===1)throw Error('UltraMix used B');return tracks[i].buffer},gmTrackKey:t=>t.id,normGain:()=>1,intensityFor:()=> 'equilibre',time:t=>String(t),
    loadChroma:async()=>null,saveChroma:async()=>{},curPos:()=>0,ready:()=>true,mixAllowed:()=>true,renderAll:()=>{},renderGm:()=>{},
    grid:x=>x,masterIn:{},setCycle:()=>{},killSched:()=>{events.push('old-schedule-replaced');env.P.sched=null},onNativeEnded:()=>{},releaseFinishedMix:()=>{}
  };
  s=vm.createContext(env);
- vm.runInContext(section('function applyView()', 'function renderAccount()')+section('function gmKill(', '// Séparation cloud réservée')+section('const advancedSepFor=', '// Le repli est un clip natif')+section("let ultraNote=", 'async function prepareGrandMix(')+section('function scheduleMix(){','async function scheduleGapless')+';this.refreshView=applyView;this.clearGrandMix=gmKill;this.prepare=prepareUltraMix;',s);
+ vm.runInContext(section('function applyView()', 'function renderAccount()')+section('function gmKill(', '// Séparation cloud réservée')+section('const advancedSepFor=', '// Le repli est un clip natif')+section("let ultraNote=", 'async function prepareGrandMix(')+section('function scheduleMix(){','async function scheduleGapless')+';this.refreshView=applyView;this.clearGrandMix=gmKill;this.prepare=prepareUltraMix;this.killUltra=ultraKill;',s);
  return {s,env,signal,events,old,base,notes,nodes,worker:{call:async m=>ultraOps[m.op](m)},calls:()=>calls};
 }
 test('UltraMix complet réellement rendu et programmé malgré les actualisations du compte et annulations GrandMix',async()=>{
  const h=ultraHarness();h.s.refreshView();assert.equal(h.env.GMS.gen,10);
  await h.s.prepare(5,h.signal.signal,h.worker);
- const p=h.env.P.sched;
- assert.notEqual(p,h.old);assert.ok(p.plan.ultra,h.nodes.get('ultraStatus')?.textContent);
- assert.equal(p.plan.ultra.mode,'protected');assert.ok(p.plan.ultra.span>=60&&p.plan.ultra.span<=90);
+ const p=h.env.P.ultra;
+ assert.equal(h.env.P.sched,h.old);assert.equal(h.env.S.mix,h.base);assert.ok(p,h.nodes.get('ultraStatus')?.textContent);
+ assert.ok(p.plan.donors.length>=1);assert.ok(p.plan.T>=40&&p.plan.T<=90);
  assert.ok(h.calls()>=2&&h.calls()<=ULTRA.maxCalls);assert.ok(h.env.GMS.gen>10);
  const cloud=h.events.filter(x=>Array.isArray(x));assert.ok(cloud.every(x=>x[1]<=30));assert.ok(cloud.reduce((sum,x)=>sum+x[1],0)<=ULTRA.maxCloudSec);
  assert.equal(new Set(cloud.map(x=>x[2])).size,cloud.length);
- assert.ok(h.events.includes('old-schedule-replaced'));assert.match(h.nodes.get('ultraStatus').textContent,/UltraMix prêt/);
- assert.equal(p.srcB.started[1],p.resume);assert.equal(p.srcB.started[0],p.tSwap);
+ assert.ok(!h.events.includes('old-schedule-replaced'));assert.match(h.nodes.get('ultraStatus').textContent,/UltraMix prêt/);
+ assert.equal(p.src.started[0],p.t0);assert.ok(p.t1<=h.old.tStart-ULTRA.margin);assert.equal(h.old.srcB.id,'B');assert.equal(h.old.tSwap,174);assert.equal(h.old.resume,24);
+ h.s.killUltra();assert.equal(h.env.P.ultra,null);assert.equal(h.env.P.sched,h.old);
+
 });
 test('UltraMix arrête les futures demandes au changement réel de titre, compte, mode ou signal et conserve AutoMix',async()=>{
  for(const why of ['track','mode','owner','abort','server']){
   const h=ultraHarness(why);await h.s.prepare(5,h.signal.signal,h.worker);
-  assert.equal(h.calls(),1,why);assert.equal(h.env.P.sched,h.old,why);assert.equal(h.env.S.mix,h.base,why);
+  assert.equal(h.calls(),why==='server'?2:1,why);assert.equal(h.env.P.sched,h.old,why);assert.equal(h.env.S.mix,h.base,why);
   assert.ok(!h.events.includes('old-schedule-replaced'),why);
   if(why==='server')assert.match(h.nodes.get('ultraStatus').textContent,/serveur indisponible/);
  }
+});
+test('UltraMix receives owned buffers without detaching the shared stem cache',async()=>{
+ const v=new Float32Array(10).fill(.25),hit={drums:{L:v,R:v.slice()}},signal=new AbortController().signal;
+ const s=vm.createContext({cloudUrl:()=> 'https://modal.invalid',cacheUid:()=> 'owner',ultraOn:()=>true,gmOn:()=>true,
+  cacheTicket:()=>({uid:'owner'}),stemFp:async()=> 'hash',cloudStemBackend:()=> 'cloud',stemLookup:async()=>hit,diagnostic:()=>{}});
+ vm.runInContext(section('const advancedSepFor=', '// Le repli est un clip natif')+';this.sep=advancedSepFor',s);
+ const ultra=s.sep('UltraMix',()=>false,signal,'haute'),gm=s.sep('GrandMix',()=>false,signal,'haute');
+ const owned=await ultra(v,v,4000);assert.equal(ultra.ownsBuffers,true);assert.equal(gm.ownsBuffers,false);assert.equal(await gm(v,v,4000),hit);
+ structuredClone(owned,{transfer:[owned.drums.L.buffer,owned.drums.R.buffer]});assert.equal(hit.drums.L.length,10);assert.equal(hit.drums.L[0],.25);
 });
