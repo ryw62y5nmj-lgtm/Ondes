@@ -175,3 +175,22 @@ test('UltraMix receives owned buffers without detaching the shared stem cache',a
  const owned=await ultra(v,v,4000);assert.equal(ultra.ownsBuffers,true);assert.equal(gm.ownsBuffers,false);assert.equal(await gm(v,v,4000),hit);
  structuredClone(owned,{transfer:[owned.drums.L.buffer,owned.drums.R.buffer]});assert.equal(hit.drums.L.length,10);assert.equal(hit.drums.L[0],.25);
 });
+
+test('buildMix conserve un mélange réel si la planification ou la vérification refuse le raccord',async()=>{
+ for(const failure of ['grid','refused','exception']){
+  let backup=0,strict=0;
+  const signal=new AbortController().signal;
+  const s=vm.createContext({
+   S:{tracks:[{analysis:{},name:'A'},{analysis:{},name:'B'}],recentGesturePairs:[],recentTechniques:[],recentProfiles:[]},
+   ensureCtx:()=>({}),getBuffer:async()=>({duration:180}),checkGeneration:()=>{},gmOn:()=>false,melodyPreviewOn:()=>false,cloudUrl:()=>null,
+   intensityFor:()=> 'equilibre',ls:()=>null,techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
+   learnBias:()=>null,ctxOf:()=>null,learn:{enabled:false},profileStats:()=>null,curPos:()=>20,
+   planTransition:()=>{if(failure==='exception')throw Error('Grille absente');return failure==='grid'?{ok:false,reason:'Grille indisponible'}:{ok:true,plans:[{}]}},
+   buildBest:async(c,w,a,b,p,o)=>{strict++;assert.equal(o.allowContinuity,true);throw Object.assign(Error('Calage résiduel excessif'),{attemptLog:[{passed:false}]})},
+   buildContinuityMix:(c,a,b,o)=>{backup++;assert.ok(o.minStart>=20);return {buffer:{},plan:{continuity:'native',explanation:[]}}}
+  });
+  vm.runInContext(section('async function buildMix(', 'const BUILD_MARGIN=')+';this.build=buildMix',s);
+  const r=await s.build(0,1,{}, {deferStems:true,gen:1,signal,worker:{}});
+  assert.equal(backup,1);assert.equal(strict,failure==='refused'?1:0);assert.equal(r.res.plan.continuity,'native');assert.ok(r.res.buffer);
+ }
+});

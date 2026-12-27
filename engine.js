@@ -5,9 +5,10 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612272000';
-import {stemGains,zpf,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
+import {stemGains,zpf,bufferTruePeak,PEAK_CEILING,spectralDeck,limit} from './dsp.js?v=2612270400';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
 import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612270400';
+import {applyDjEffect} from './effects.js?v=2612270400';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
@@ -1650,6 +1651,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
   if(opts.fastRejectPhase&&plan.align&&(!prep.align.ok||phaseOf(prep)>CONFIG.verify.maxAlignMs)){
     const e=new Error('Calage rythmique à reprendre');
     e.phaseViolations=[prep.align.ok?'Calage résiduel '+phaseOf(prep).toFixed(1)+' ms après '+trims+' corrections.':'Calage du raccord non mesurable'];
+    e.phaseResidualMs=prep.align.ok?phaseOf(prep):Infinity;
     throw e;
   }
   const Bclip=ctx.createBuffer(2,outLen,sr);Bclip.getChannelData(0).set(prep.L,bd);Bclip.getChannelData(1).set(prep.R,bd);
@@ -1918,6 +1920,70 @@ export function synchronizedReserveScore(p){
     !Number.isFinite(v.loudness?.maxDevAfterLU)||!Number.isFinite(v.energyHole?.sec)||!Number.isFinite(v.energyHole?.db))return Infinity;
   return v.loudness.maxDevAfterLU+v.energyHole.sec*2+Math.max(0,v.energyHole.db-CONFIG.verify.maxHoleDb);
 }
+// Un écart de phase modéré peut rester audible, mais ne justifie pas une coupure.
+// Ne jamais assimiler cette réserve à une validation du calage à 10 ms.
+export function continuityReserveScore(p){
+  const v=p?.verifier,a=v?.align,ms=Math.max(...[a?.afterMs,a?.firstHalfMs,a?.secondHalfMs,a?.maxResidualMs].map(Math.abs));
+  const tolerance=Math.min(50,(p?.beatSec||.5)*120);
+  if(!p?.align||!a?.measured||!Number.isFinite(ms)||ms>tolerance||
+     !Number.isFinite(v.tempo?.errPct)||v.tempo.errPct>CONFIG.verify.maxTempoErrPct||
+     !Number.isFinite(v.truePeakDb)||v.truePeakDb>-.95||
+     !Number.isFinite(v.stems?.bassOverlapSec)||v.stems.bassOverlapSec>CONFIG.verify.maxBassOverlapSec||
+     !Number.isFinite(v.loudness?.maxDevAfterLU)||!Number.isFinite(v.energyHole?.sec)||!Number.isFinite(v.energyHole?.db)||
+     !v.violations?.every(x=>/^(Calage -?\d|Creux d'énergie|Variation de volume)/.test(x))||
+     (p.fixedAutoMix&&autoMixContractViolations(p).length))return Infinity;
+  return ms+v.loudness.maxDevAfterLU+v.energyHole.sec*2;
+}
+
+// Secours musical local lorsque la grille ou le rendu synchronisé est indisponible.
+// Le panneau indique explicitement que les tempos natifs sont conservés.
+export function buildContinuityMix(ctx,A,B,opts={}){
+  const check=opts.check||(()=>{});check();
+  const sr=ctx.sampleRate,t0=performance.now(),a=A.analysis||{},b=B.analysis||{};
+  if(A.buffer.sampleRate!==sr||B.buffer.sampleRate!==sr)throw Error('Fréquences audio incompatibles');
+  const minStart=Math.max(0,opts.minStart||0);
+  const endA=Math.min(A.buffer.duration,a.audible?.end>minStart+.25?a.audible.end:A.buffer.duration);
+  const endB=Math.min(B.buffer.duration,b.audible?.end>0?b.audible.end:B.buffer.duration);
+  const entry=Math.max(0,Math.min(b.audible?.start||0,endB-.35));
+  const available=Math.min(endA-minStart,endB-entry-.1);
+  if(available<.25)throw Error('Recouvrement audio insuffisant');
+  const bpmA=a.grid?.beatBPM,bpmB=b.grid?.beatBPM,beat=Number.isFinite(bpmA)&&bpmA>0?60/bpmA:.5;
+  const ratio=Number.isFinite(bpmA)&&bpmA>0&&Number.isFinite(bpmB)&&bpmB>0?bpmA/bpmB:1;
+  const P=Math.min(2.5,Math.max(0,(available-.25)*.15)),L=Math.min(autoMixTargetDuration(ratio,opts.intensity),available-P);
+  const clipStart=Math.floor((endA-L-P)*sr)/sr,offset=Math.round(clipStart*sr),leadN=Math.round(P*sr),n=Math.floor(L*sr),T=n/sr,preSec=leadN/sr,exit=clipStart+preSec,entryN=Math.round(entry*sr);
+  const automation=[],effects=[],lead=applyFixedSweep(automation,effects,T,'filter-blend',0,true,beat,{preSec});
+  const beatTimes=(a.grid?.beats||[]).filter(t=>t>=exit&&t<=exit+T).map(t=>t-exit);
+  const djSequence=planDjSequence({required:true,align:true,Lo:T,beatSec:beat,beatTimes:beatTimes.length>=4?beatTimes:undefined,seed:(A.name||'A')+'|'+(B.name||'B'),recentPairs:opts.recentGesturePairs,mode:opts.djFxMode||'auto'});
+  for(const g of djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type,mode:g.mode});
+  const gains={A:normGain(a),B:normGain(b)},hz=200,full=preSec+T;
+  const cv=(side,target)=>sampleCurve(automation.find(x=>x.target===side+'.'+target).points,T,hz);
+  const joint=(target,first)=>sampleCurve([...first,...automation.find(x=>x.target==='A.'+target).points.map(p=>({...p,t:p.t+preSec}))],full,hz);
+  const src=(buf,c,from,len)=>buf.getChannelData(Math.min(c,buf.numberOfChannels-1)).slice(from,from+len);
+  let raw={L:src(A.buffer,0,offset,leadN+n),R:src(A.buffer,1,offset,leadN+n)};
+  for(const g of djSequence)raw=applyDjEffect(raw.L,raw.R,sr,{...g,start:g.start+preSec});
+  const Aout=spectralDeck(raw.L,raw.R,sr,{lpfHz:joint('lpfHz',lead.curves[0].points),gain:joint('gain',[Pt(0,1),Pt(preSec,1)])},hz,gains.A,'A',leadN);
+  const Bout=spectralDeck(src(B.buffer,0,entryN,n),src(B.buffer,1,entryN,n),sr,{hpfHz:cv('B','hpfHz'),gain:cv('B','gain')},hz,gains.B,'B');
+  check();
+  for(let i=0;i<n;i++){Aout.L[leadN+i]+=Bout.L[i];Aout.R[leadN+i]+=Bout.R[i]}
+  const reduction=limit(Aout.L,Aout.R,sr,PEAK_CEILING),buffer=ctx.createBuffer(2,leadN+n,sr);
+  const resume=(entryN+n)/sr,edge=Math.min(Math.round(.03*sr),Math.floor((leadN+n)/2));
+  for(let c=0;c<2;c++){
+    const y=c?Aout.R:Aout.L,x=A.buffer.getChannelData(Math.min(c,A.buffer.numberOfChannels-1)),z=B.buffer.getChannelData(Math.min(c,B.buffer.numberOfChannels-1));
+    for(let i=0;i<edge;i++){const w=.5-.5*Math.cos(Math.PI*i/Math.max(1,edge-1)),j=y.length-edge+i;
+      y[i]=x[offset+i]*gains.A*(1-w)+y[i]*w;
+      y[j]=y[j]*(1-w)+z[entryN+n-edge+i]*gains.B*w;
+    }
+    buffer.getChannelData(c).set(y);
+  }
+  let peak=bufferTruePeak(buffer);
+  if(!Number.isFinite(peak))throw Error('Raccord de secours : signal non fini');
+  if(peak>PEAK_CEILING*10**(.05/20)){limit(buffer.getChannelData(0),buffer.getChannelData(1),sr,PEAK_CEILING);peak=bufferTruePeak(buffer)}
+  if(!Number.isFinite(peak)||peak>PEAK_CEILING*10**(.05/20))throw Error('Raccord de secours : crête audio non sûre');
+  const verifier={passed:false,acceptedWithWarnings:true,align:{measured:false,beforeMs:null},tempo:{errPct:null},stems:{bassOverlapSec:null},loudness:{maxDevAfterLU:null,maxDevBeforeLU:null},truePeakDb:20*Math.log10(Math.max(peak,1e-9)),limiterMaxReductionDb:-20*Math.log10(Math.max(reduction,1e-9)),buildMs:Math.round(performance.now()-t0),violations:['Calage BPM non confirmé ; tempos natifs conservés.']};
+  const plan={ok:true,continuity:'native',fixedAutoMix:false,technique:'filter-blend',intensity:opts.intensity||'equilibre',align:false,tempo:{tA:bpmA||0,tB:bpmB||0,k:1,gapPct:0},harmony:harmony(a,b),exit:{time:exit,bar:0},entry:{time:entryN/sr,bar:0},clipStart,preSec,aRate:{rA:1,tempo:bpmA||0,preSrc:preSec},T,Lo:T,beatSec:beat,barSec:beat*4,overlapBars:0,holdBars:0,rampBars:0,inputSpan:T,rate:{points:[[0,1],[T,1]],overlap:1},advanceSec:0,bDelay:0,automation,effects,lead,gains,spectralSweep:true,bands:false,djSequence,djFx:djSequence.at(-1)||null,verifier,explanation:['AutoMix de secours : mélange progressif et balayage spectral, sans calage BPM confirmé.'],scores:{total:0}};
+  return {buffer,resume,plan,T};
+}
+
 export function prioritizeMixAttempts(plans){
   const normal=plans.filter(p=>!p.fallback),fallback=plans.filter(p=>p.fallback);
   const aligned=normal.filter(p=>p.align),other=normal.filter(p=>!p.align);
@@ -1929,7 +1995,7 @@ export function prioritizeMixAttempts(plans){
 // Stable priority: only verified rhythmic candidates with a feasible GrandMix window move forward.
 export function grandMixGrid(track,at,plan,preview=false){
   const g=track?.grid,b=g?.beats;
-  if(!g||(g.confidence??1)>=.5||!plan?.align||!Number.isFinite(at)||!b?.length)return track;
+  if(!g||(g.confidence??1)>=.5||!plan?.align||plan.continuity||!Number.isFinite(at)||!b?.length)return track;
   if(!preview&&!((plan.verifier?.passed||plan.verifier?.acceptedWithWarnings)&&plan.verifier.align?.measured))return track;
   // Confiance locale réservée à l'annonce. Ne jamais modifier l'analyse enregistrée.
   const beat=60/g.beatBPM;
@@ -1964,17 +2030,18 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
   const ordered=prioritizeMixAttempts((opts.requireAligned?plans.filter(p=>p.align):plans).filter(p=>!p.fixedAutoMix||!autoMixContractViolations(p).length));
   const variants=ordered.map(crossedSweepVariant).filter(Boolean).slice(0,3);
   const order=preferGrandMixWindows([...variants,...ordered],opts.grandMixFeasible);
-  const recovered=new Set(),triedPoints=new Set();let reserve=null,reserveScore=Infinity;
+  const recovered=new Set(),triedPoints=new Set();let reserve=null,reserveScore=Infinity,phaseReserve=null,phaseScore=Infinity;const phaseCandidates=[];
   for(let i=0;i<order.length;i++){
     const p=order[i];
-    check();if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
+    check();if(opts.allowContinuity&&opts.shouldYield?.())break;
+    if(p.align&&badPoints.has(pointOf(p))){log.push({technique:p.technique,skipped:'même point de mix que le calage refusé'});continue}
     const elapsed=performance.now()-t0;
     if(p.align&&!p.energyRecovery&&log.length&&elapsed>budget&&(triedPoints.size>=4||elapsed>2*budget)){log.push({technique:p.technique,skipped:'budget de calcul écoulé'});continue}
     if(p.align)triedPoints.add(pointOf(p));
     let r;
     try{r=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache,fastRejectPhase:!!opts.requireMeasuredAlign});check()}
     catch(e){check();
-      if(e.phaseViolations){badPoints.add(pointOf(p));log.push({technique:p.technique,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:false,violations:e.phaseViolations});}
+      if(e.phaseViolations){if(opts.allowContinuity&&Number.isFinite(e.phaseResidualMs))phaseCandidates.push({p,ms:e.phaseResidualMs});badPoints.add(pointOf(p));log.push({technique:p.technique,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:false,violations:e.phaseViolations});}
       else log.push({technique:p.technique,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:false,skipped:'Rendu indisponible : '+String(e?.message||e).slice(0,160)});
       continue
     }
@@ -2011,6 +2078,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
       }
       if(safe){reserve=r;reserveScore=score;}
     }
+    if(opts.allowContinuity){const s=continuityReserveScore(r.plan);if(s<phaseScore){phaseReserve=r;phaseScore=s}}
     if(v.violations.some(x=>/^Calage|^Tempo|^Réanalyse/.test(x)))badPoints.add(pointOf(p));
     else if(recovered.size<2&&!recovered.has(pointOf(p))&&v.violations.some(x=>/^(Creux d'énergie|Variation de volume|Deux basses)/.test(x))){
       const retry=energyRecoveryVariant(p);
@@ -2023,6 +2091,21 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
     p.attempts=log.filter(x=>!x.skipped).length;p.buildTotalMs=Math.round(performance.now()-t0);p.attemptLog=log;
     p.explanation=[...(p.explanation||[]),'Raccord BPM vérifié et conservé : meilleur mélange disponible après correction. Réserve de niveau : '+p.verifier.violations.join(' ; ')+'.'];
     return reserve;
+  }
+  if(opts.allowContinuity){
+    for(const {p,ms} of phaseCandidates.sort((a,b)=>a.ms-b.ms).slice(0,2)){
+      if(opts.shouldYield?.())break;
+      if(ms>Math.min(50,(p.beatSec||.5)*120)||ms>=phaseScore)continue;
+      try{check();const r=await buildTransition(ctx,engine,A,B,p,{...opts,prepCache,fastRejectPhase:false});check();
+        const s=r.plan.verifier.passed?0:continuityReserveScore(r.plan);
+        if(s<phaseScore){phaseReserve=r;phaseScore=s}
+      }catch(e){check()}
+    }
+    if(phaseReserve){
+      const p=phaseReserve.plan;p.attemptLog=log;p.attempts=log.filter(x=>!x.skipped).length;p.buildTotalMs=Math.round(performance.now()-t0);
+      if(!p.verifier.passed){p.continuity='phase-reserve';p.verifier.acceptedWithWarnings=true;p.explanation=[...p.explanation,'AutoMix conservé : tempo raccordé avec réserve de phase mesurée (objectif 10 ms).']}
+      return phaseReserve;
+    }
   }
   const e=new Error('Aucune des '+log.filter(x=>!x.skipped).length+' transitions essayées n\'a passé la vérification audio.');e.attemptLog=log;throw e;
 }

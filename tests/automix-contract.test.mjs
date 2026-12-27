@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planTransition,autoMixContractViolations,energyRecoveryVariant,adaptRecoveryEnergy,crossedSweepVariant,TECHNIQUES,integrate,autoMixTargetDuration,fixedAutoMixTiming} from '../engine.js';
+import {planTransition,autoMixContractViolations,energyRecoveryVariant,adaptRecoveryEnergy,crossedSweepVariant,TECHNIQUES,integrate,autoMixTargetDuration,fixedAutoMixTiming,continuityReserveScore,buildContinuityMix} from '../engine.js';
 import {requiredGestureSequence,gesturePairKey,RHYTHMIC_GESTURES} from '../dj-fx-plan.js';
 import {applyDjEffect} from '../effects.js';
 import {chooseGrandMixVariant} from '../grandmix.js';
@@ -83,4 +83,29 @@ test('la durée adaptative augmente avec l’écart de tempo, dans les deux sens
   assert.ok(r.plans[0].T>=27&&r.plans[0].T<=30);
   assert.deepEqual(autoMixContractViolations(r.plans[0]),[]);
  }
+});
+
+test('un calage résiduel de 31–43 ms est conservable sans relâcher les protections audio',()=>{
+ const p=planTransition(song('a',93.3),song('b',90),'equilibre',opts).plans[0];
+ const v={passed:false,align:{measured:true,afterMs:31.6,firstHalfMs:31.6,secondHalfMs:42.5,maxResidualMs:42.5},tempo:{errPct:.1},truePeakDb:-1.1,stems:{bassOverlapSec:.2},loudness:{maxDevAfterLU:1},energyHole:{sec:0,db:0},violations:['Calage 31.6 / 42.5 ms (écart max 42.5 ms > 10 ms)']};
+ assert.ok(Number.isFinite(continuityReserveScore({...p,verifier:v})));
+ for(const patch of [{truePeakDb:0},{stems:{bassOverlapSec:1}},{tempo:{errPct:2}},{align:{...v.align,maxResidualMs:100}},{violations:['Signal audio non fini']}])
+  assert.equal(continuityReserveScore({...p,verifier:{...v,...patch}}),Infinity);
+});
+test('AutoMix de secours : audio réel, balayage et deux gestes sans grille ni BPM fiables',()=>{
+ const sr=8000;
+ const make=(seconds,f)=>{const length=Math.round(seconds*sr),data=[new Float32Array(length),new Float32Array(length)];for(let i=0;i<length;i++)data[0][i]=data[1][i]=f?(.2*Math.sin(i*f)+.09*Math.sin(i*.07)):0;return {sampleRate:sr,length,duration:length/sr,numberOfChannels:2,getChannelData:c=>data[c]}};
+ const ctx={sampleRate:sr,createBuffer:(c,n)=>make(n/sr,0)};
+ const A={name:'A',analysis:{},buffer:make(45,.11)},B={name:'B',analysis:{},buffer:make(45,.19)};
+ const r=buildContinuityMix(ctx,A,B,{minStart:4});
+ assert.equal(r.plan.continuity,'native');assert.ok(r.plan.T>=19&&r.plan.T<=30);assert.equal(r.plan.djSequence.length,2);
+ assert.equal(r.plan.verifier.align.measured,false);assert.equal(r.plan.verifier.passed,false);
+ assert.ok(r.plan.verifier.truePeakDb<=-.95);
+ assert.ok(r.resume>0&&r.resume<B.buffer.duration);assert.ok(r.plan.clipStart>=4-1/sr);
+ const y=r.buffer.getChannelData(0);assert.ok(y.some(x=>Math.abs(x)>.01));
+ assert.ok(Math.abs(y[0]-A.buffer.getChannelData(0)[Math.round(r.plan.clipStart*sr)])<.001);
+ assert.ok(Math.abs(y.at(-1)-B.buffer.getChannelData(0)[Math.round(r.resume*sr)-1])<.001);
+ const short=buildContinuityMix(ctx,A,B,{minStart:42});
+ assert.ok(short.plan.T>0&&short.plan.T<3);assert.ok(short.plan.clipStart>=42-1/sr);
+ assert.throws(()=>buildContinuityMix(ctx,A,B,{minStart:45}),/Recouvrement/);
 });
