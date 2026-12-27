@@ -241,6 +241,8 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <details id="accountPanel" class="cloud-panel">
 <summary>Compte Ondes</summary>
 <p id="accountStatus" class="muted cloud-status" role="status">Connexion…</p>
+<p><label><input id="musicCloudOpt" type="checkbox"> Analyse musicale cloud facultative</label></p>
+<p class="muted">Si activée, les fichiers importés sont envoyés à Modal et leur empreinte à AcoustID. Sinon, analyse locale. Indépendant de GrandMix et UltraMix.</p>
 <p><label><input id="stemCacheOpt" type="checkbox" disabled> Conserver les séparations audio sur cet appareil</label></p>
 <p class="muted">Facultatif, jusqu’à 256 Mo partagés entre les comptes de cet appareil. Aucun fichier audio n’est enregistré dans Supabase.</p>
 <button id="stemCacheClear" type="button" disabled>Effacer mes séparations locales</button>
@@ -256,6 +258,11 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <div class="learn-actions"><button id="adminRefresh" type="button">Actualiser</button></div>
 <p id="adminStatus" class="muted cloud-status" role="status"></p>
 <div class="scroll"><table class="admin-table"><thead><tr><th>Compte</th><th>Inscrit le</th><th>Essai jusqu’au</th><th>Premium jusqu’au</th><th>Avis</th><th></th></tr></thead><tbody id="adminUsers"></tbody></table></div>
+<h3 class="admin-sub">Consommation Modal · mois en cours</h3>
+<button id="modalBillingRefresh" type="button">Actualiser la facturation</button>
+<p id="modalBillingStatus" class="muted" role="status">Consulte la consommation réelle du workspace.</p>
+<p class="muted">Historique des relevés consultés sur cet appareil (pas de relevé automatique). <a href="https://modal.com/" target="_blank" rel="noopener">Ouvrir Modal</a></p>
+<div class="scroll"><table class="admin-table"><thead><tr><th>Date</th><th>Consommation brute</th><th>Coût net</th></tr></thead><tbody id="modalBillingHistory"></tbody></table></div>
 <h3 class="admin-sub">Derniers paiements PayPal</h3>
 <div class="scroll"><table class="admin-table"><thead><tr><th>Date</th><th>Type</th><th>Statut</th><th>Montant</th><th>Payeur</th><th>Suite donnée</th></tr></thead><tbody id="adminPayments"></tbody></table></div>
 </details>
@@ -303,7 +310,7 @@ window.addEventListener('error',function(e){
 <script defer src="sketch-ui.js?v=2612270600"></script>
 <script defer src="v2-ui.js?v=2612261800"></script>
 <script type="module" src="ondes-tune.js?v=2612270500"></script>
-<script type="module" src="app.js?v=2612271100"></script>
+<script type="module" src="app.js?v=2612271200"></script>
 
 </body>
 </html>
