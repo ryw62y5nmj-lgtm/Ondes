@@ -108,7 +108,7 @@ function ultraHarness(invalidate=null){
  const env={Float32Array,Math,performance,AbortController,ctx:{sampleRate:sr,currentTime:0,createGain:gain,createBufferSource:source,createBuffer:(c,length,sampleRate)=>({length,sampleRate,numberOfChannels:c,copyToChannel(){}})},
    P:{gen:5,sched:old,srcA:source(),gainA:gain(),gateA:gain(),baseGain:1,startedAt:0,startPos:0},S:{cur:0,tracks,mix:base},GMS,ACC:{access:{active:true,is_admin:true}},
    $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:false,checked:false});return nodes.get(id)},document:{body:{classList:{toggle(){}}}},ls:()=>null,
-   clientAI:()=>true,accountActive:()=>true,ultraAdmin:()=>env.ACC.access?.is_admin===true,ultraAllowed:()=>env.ACC.access?.is_admin===true,gmOn:()=>false,ultraOn:()=>mode&&env.ACC.access?.is_admin===true,cloudUrl:()=> 'https://modal.invalid',cacheUid:()=>owner,
+   paper4d:{sync(){}},clientAI:()=>true,accountActive:()=>true,ultraAdmin:()=>env.ACC.access?.is_admin===true,ultraAllowed:()=>env.ACC.access?.is_admin===true,gmOn:()=>false,ultraOn:()=>mode&&env.ACC.access?.is_admin===true,cloudUrl:()=> 'https://modal.invalid',cacheUid:()=>owner,
    cacheTicket:()=>({owner}),stemFp:async()=>null,cloudStemBackend:()=> 'cloud',stemLookup:async()=>null,stemStore:()=>events.push('stored'),
    cloudMB:0,stemsRuns:0,stemsSec:0,stemsAudioSec:0,cloudQual:()=> 'haute',diagnostic:()=>{},prepLog:n=>notes.push(n),
    loadStems:async()=>({info:{cloud:{}},cloudSeparate:async(L,R,sr,_status,opts)=>{
