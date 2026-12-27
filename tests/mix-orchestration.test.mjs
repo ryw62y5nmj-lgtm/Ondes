@@ -89,6 +89,7 @@ test('une ancienne préférence mélodie ne déclenche jamais Modal si GrandMix 
 
 // Real UltraMix DSP/phrase planner with simulated PCM stems and a browser-like
 // scheduler. Account UI re-rendering and token refresh used to invalidate GMS.gen.
+import {chooseLocalGmPattern,buildGrandMixRecovery,gmOps} from '../grandmix.js';
 import {buildUltraMix,ultraOps,ultraGains,ULTRA} from '../ultramix.js';
 import {viewCurve} from '../engine.js';
 function ultraHarness(invalidate=null){
@@ -126,14 +127,14 @@ function ultraHarness(invalidate=null){
      if(invalidate==='server')throw Error('serveur indisponible');
      return Object.fromEntries(Object.entries({vocals:.35,drums:.25,bass:.25,other:.15}).map(([k,g])=>[k,{L:Float32Array.from(L,x=>x*g),R:Float32Array.from(R,x=>x*g)}]));
    }}),
-   A:{accessToken:async()=>{s.refreshView();return 'test-token-'+(++tokens)}},buildUltraMix,ultraGains,ULTRA,viewCurve,saveDiversity:()=>{},
+   A:{accessToken:async()=>{s.refreshView();return 'test-token-'+(++tokens)}},buildUltraMix,chooseLocalGmPattern,buildGrandMixRecovery,ultraGains,ULTRA,viewCurve,saveDiversity:()=>{},
    getBuffer:async i=>{if(i===1)throw Error('UltraMix used B');return tracks[i].buffer},gmTrackKey:t=>t.id,normGain:()=>1,intensityFor:()=> 'equilibre',time:t=>String(t),
    loadChroma:async()=>null,saveChroma:async()=>{},curPos:()=>0,ready:()=>true,mixAllowed:()=>true,renderAll:()=>{},renderGm:()=>{},
    grid:x=>x,masterIn:{},setCycle:()=>{},killSched:()=>{events.push('old-schedule-replaced');env.P.sched=null},onNativeEnded:()=>{},releaseFinishedMix:()=>{}
  };
  s=vm.createContext(env);
  vm.runInContext(section('function applyView()', 'function renderAccount()')+section('function gmKill(', '// Séparation cloud réservée')+section('const advancedSepFor=', '// Le repli est un clip natif')+section("let ultraNote=", 'async function prepareGrandMix(')+section('function scheduleMix(){','async function scheduleGapless')+';this.refreshView=applyView;this.clearGrandMix=gmKill;this.prepare=prepareUltraMix;this.killUltra=ultraKill;',s);
- return {s,env,signal,events,old,base,notes,nodes,worker:{call:async m=>ultraOps[m.op](m)},calls:()=>calls};
+ return {s,env,signal,events,old,base,notes,nodes,worker:{call:async m=>(ultraOps[m.op]||gmOps[m.op])(m)},calls:()=>calls};
 }
 test('UltraMix complet réellement rendu et programmé malgré les actualisations du compte et annulations GrandMix',async()=>{
  const h=ultraHarness();h.s.refreshView();assert.equal(h.env.GMS.gen,10);
@@ -219,4 +220,22 @@ test('écouter la transition réutilise GrandMix intégré dès avant les cuts',
  vm.runInContext(section('async function tryMix(', '\n}')+'\n};this.tryMix=tryMix;',s);
  await s.tryMix();
  assert.equal(calls.length,1);assert.equal(calls[0][1],94);assert.equal(calls[0][2].mix,res);
+});
+test('UltraMix local A+C : aucune requête, B intact, horaire et gains préservés',async()=>{
+ const h=ultraHarness(),{P,S}=h.env;
+ P.baseGain=.62;
+ h.env.S.tracks[3].noMix=true;
+ await h.s.prepare(5,h.signal.signal,h.worker,true);
+ assert.equal(h.calls(),0);
+ assert.equal(P.sched,h.old);assert.equal(S.mix,h.base);
+ assert.ok(P.ultra?.plan.local,h.nodes.get('ultraStatus')?.textContent);
+ assert.equal(P.ultra.plan.donors[0].key,'c');
+ assert.ok(P.ultra.t1<=P.sched.tStart-ULTRA.margin);
+ assert.ok(P.ultra.metrics.peakValid&&P.ultra.metrics.events>0);
+ assert.equal(P.sched.resume,24);
+});
+test('UltraMix local ne prélève jamais B même avec un doublon de B ou un donneur exclu',async()=>{
+ const h=ultraHarness();h.env.S.tracks[2].id='b';h.env.S.tracks[3].noMix=true;
+ await h.s.prepare(5,h.signal.signal,h.worker,true);
+ assert.equal(h.calls(),0);assert.ok(!h.env.P.ultra);assert.equal(h.env.P.sched,h.old);
 });

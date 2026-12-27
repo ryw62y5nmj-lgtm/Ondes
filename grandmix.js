@@ -535,7 +535,7 @@ export async function buildGrandMixRecovery(o){
   const beg=Math.max(0,next.analysis?.audible?.start??0);
   const entry=Number.isFinite(o.entry)?o.entry:beg;
   const end=Math.min(b.length/bsr,next.analysis?.audible?.end??b.length/bsr);
-  const starts=[Math.max(beg,entry-.3),beg,Math.min(end-1,beg+8)].filter((v,i,l)=>v>=0&&v<end-.3&&l.findIndex(x=>Math.abs(x-v)<.5)===i);
+  const starts=[Math.max(beg,entry-.3),beg,Math.min(end-1,beg+8),beg+(end-beg)*.45,Math.max(beg,end-14)].filter((v,i,l)=>v>=0&&v<end-.3&&l.findIndex(x=>Math.abs(x-v)<.5)===i);
   let result=null,sourceStart=beg;
   for(const start of starts){
     if(o.cancelled?.()||at()>=W.w0-.4)break;
@@ -544,7 +544,7 @@ export async function buildGrandMixRecovery(o){
     const bL=pcmChannel(b,0).slice(j0,j1),bR=pcmChannel(b,1).slice(j0,j1);
     const donorBeats=Array.from(next.analysis?.grid?.beats||[]).filter(t=>t>=j0/bsr&&t<j1/bsr-.06).map(t=>t-j0/bsr);
     const L=aL.slice(),R=aR.slice();
-    result=await o.engine.call({op:'gmRecovery',sr,bsr,L,R,bL,bR,beatT:W.beatT,donorBeats,playbackGain:o.playbackGain??1,T:n/sr},[L.buffer,R.buffer,bL.buffer,bR.buffer]);
+    result=await o.engine.call({op:'gmRecovery',sr,bsr,L,R,bL,bR,beatT:W.beatT,donorBeats,pattern:o.pattern,playbackGain:o.playbackGain??1,T:n/sr},[L.buffer,R.buffer,bL.buffer,bR.buffer]);
     if(result.recoveryOk!=null)result.ok=result.recoveryOk;
     if(result.ok){sourceStart=j0/bsr;break}
   }
@@ -558,7 +558,7 @@ export async function buildGrandMixRecovery(o){
   // Réserve autonome : même annonce de cuts avant les premiers extraits.
   const cueN=Math.max(0,Math.min(Math.round(2.5*sr),a0-Math.ceil((at()+.8)*sr))),cue0=a0-cueN;
   let L=result.L,R=result.R,outStart=a0,outN=n,clipT0=0;
-  if(cueN>=.25*sr){
+  if(!o.noCue&&cueN>=.25*sr){
     const l=new Float32Array(cueN+n),r=new Float32Array(cueN+n);
     l.set(pcmChannel(a,0).subarray(cue0,a0));r.set(pcmChannel(a,1).subarray(cue0,a0));l.set(L,cueN);r.set(R,cueN);
     const cuts=applyGrandMixCueCuts(l,r,sr,{end:cueN/sr,beat:W.beat,beatTimes:(o.A.analysis?.grid?.beats||[]).filter(t=>t>=cue0/sr&&t<a0/sr).map(t=>t-cue0/sr)});
@@ -656,7 +656,8 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],rec
   const cueBeats=joinedRecoveryBeats(plan,A.analysis,B.analysis,-prefixSec,offset);
   const cueCuts=applyGrandMixCueCuts(rawL,rawR,sr,{start:0,end:start/sr,beat:w.beat,beatTimes:cueBeats,pattern});
   const entry=plan.entry.time,first=B.analysis?.audible?.start??0,last=donor.duration??donor.length/bsr;
-  const starts=[Math.max(first,entry-.3),first,first+8].filter((v,i,l)=>v<last-.3&&l.findIndex(x=>Math.abs(x-v)<.5)===i);
+  // Les intros silencieuses ou sans attaques ne doivent pas condamner toute l'annonce.
+  const starts=[Math.max(first,entry-.3),first,first+8,first+(last-first)*.45,Math.max(first,last-14)].filter((v,i,l)=>v<last-.3&&l.findIndex(x=>Math.abs(x-v)<.5)===i);
   const t0=performance.now();let r=null,beg=first;
   for(const candidate of starts){
     if(cancelled())return {ok:false,why:'préparation remplacée'};
@@ -725,12 +726,12 @@ function recoveryRender(m){
   const fade=m.joined?Math.min(1.2,T/3):Math.min(T/3,Math.max(.55,T*.12)),env=t=>smoothstep(t/fade)*smoothstep((T-t)/fade);
   let events=0;
   for(let k=0;k<targets.length;k++){
-    const t=targets[k],i0=Math.round(t*sr),offset=m.joined&&m.pattern==='contre-accents'?1:0,d=donors[(k+offset)%donors.length],j0=Math.round(d.t*bsr);
+    const t=targets[k],i0=Math.round(t*sr),offset=m.pattern==='contre-accents'?1:0,d=donors[(k+offset)%donors.length],j0=Math.round(d.t*bsr);
     const dur=Math.min(snippetSec,(targets[k+1]??T)-t-.008,T-t);
     if(!(dur>.025))continue;
     const len=Math.round(dur*sr),attack=Math.min(texture?.075:.006,dur*.2),release=Math.min(texture?.12:.035,dur*.4);
     for(let i=0;i<len&&i0+i<n;i++){
-      const u=i/sr,q=j0+u*bsr,w=smoothstep(u/attack)*smoothstep((dur-u)/release)*env(t+u)*(m.joined?localGmAccent(m.pattern,k,targets.length):1);
+      const u=i/sr,q=j0+u*bsr,w=smoothstep(u/attack)*smoothstep((dur-u)/release)*env(t+u)*(m.joined||m.pattern?localGmAccent(m.pattern,k,targets.length):1);
       DL[i0+i]+=w*cubicAt(H,q);DR[i0+i]+=w*cubicAt(J,q);
     }
     events++;

@@ -64,7 +64,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612280040'){
+export function createEngine(url='engine-worker.js?v=2612280100'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -1944,16 +1944,27 @@ export function buildContinuityMix(ctx,A,B,opts={}){
   const minStart=Math.max(0,opts.minStart||0);
   const endA=Math.min(A.buffer.duration,a.audible?.end>minStart+.25?a.audible.end:A.buffer.duration);
   const endB=Math.min(B.buffer.duration,b.audible?.end>0?b.audible.end:B.buffer.duration);
-  const entry=Math.max(0,Math.min(b.audible?.start||0,endB-.35));
+  let entry=Math.max(0,Math.min(b.audible?.start||0,endB-.35));
+  // Vérifier le silence numérique si les métadonnées sont incomplètes.
+  // Garder 20 ms de marge pour ne jamais rogner l'attaque initiale.
+  const left=B.buffer.getChannelData(0),right=B.buffer.getChannelData(Math.min(1,B.buffer.numberOfChannels-1));
+  const start=Math.round(entry*sr),stop=Math.min(left.length,Math.floor(endB*sr));
+  let first=start;
+  while(first<stop&&Math.abs(left[first])<1/65536&&Math.abs(right[first])<1/65536)first++;
+  if(first-start>.1*sr&&first<stop-.35*sr)entry=(first-Math.round(.02*sr))/sr;
   const available=Math.min(endA-minStart,endB-entry-.1);
   if(available<.25)throw Error('Recouvrement audio insuffisant');
   const bpmA=a.grid?.beatBPM,bpmB=b.grid?.beatBPM,beat=Number.isFinite(bpmA)&&bpmA>0?60/bpmA:.5;
   const ratio=Number.isFinite(bpmA)&&bpmA>0&&Number.isFinite(bpmB)&&bpmB>0?bpmA/bpmB:1;
-  const P=Math.min(2.5,Math.max(0,(available-.25)*.15)),L=Math.min(autoMixTargetDuration(ratio,opts.intensity),available-P);
+  // Un tempo double ou moitié ne justifie pas un fondu natif plus long.
+  const equivalent=ratio/2**Math.round(Math.log2(ratio));
+  const P=Math.min(2.5,Math.max(0,(available-.25)*.15)),L=Math.min(autoMixTargetDuration(equivalent,opts.intensity),available-P);
   const clipStart=Math.floor((endA-L-P)*sr)/sr,offset=Math.round(clipStart*sr),leadN=Math.round(P*sr),n=Math.floor(L*sr),T=n/sr,preSec=leadN/sr,exit=clipStart+preSec,entryN=Math.round(entry*sr);
-  const automation=[],effects=[],lead=applyFixedSweep(automation,effects,T,'filter-blend',0,true,beat,{preSec});
+  const seed=(A.name||'A')+'|'+(B.name||'B');
+  const sweepProfile=chooseSweepProfile('filter-blend',seed,{},opts.recentProfiles,{clash:harmony(a,b).tier==='clash'});
+  const automation=[],effects=[],lead=applyFixedSweep(automation,effects,T,'filter-blend',sweepProfile,true,beat,{preSec});
   const beatTimes=(a.grid?.beats||[]).filter(t=>t>=exit&&t<=exit+T).map(t=>t-exit);
-  const djSequence=planDjSequence({required:true,align:true,Lo:T,beatSec:beat,beatTimes:beatTimes.length>=4?beatTimes:undefined,seed:(A.name||'A')+'|'+(B.name||'B'),recentPairs:opts.recentGesturePairs,mode:opts.djFxMode||'auto'});
+  const djSequence=planDjSequence({required:true,align:true,Lo:T,beatSec:beat,beatTimes:beatTimes.length>=4?beatTimes:undefined,seed,recentPairs:opts.recentGesturePairs,mode:opts.djFxMode||'auto'});
   for(const g of djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type,mode:g.mode});
   const gains={A:normGain(a),B:normGain(b)},hz=200,full=preSec+T;
   const cv=(side,target)=>sampleCurve(automation.find(x=>x.target===side+'.'+target).points,T,hz);
@@ -1980,7 +1991,7 @@ export function buildContinuityMix(ctx,A,B,opts={}){
   if(peak>PEAK_CEILING*10**(.05/20)){limit(buffer.getChannelData(0),buffer.getChannelData(1),sr,PEAK_CEILING);peak=bufferTruePeak(buffer)}
   if(!Number.isFinite(peak)||peak>PEAK_CEILING*10**(.05/20))throw Error('Raccord de secours : crête audio non sûre');
   const verifier={passed:false,acceptedWithWarnings:true,align:{measured:false,beforeMs:null},tempo:{errPct:null},stems:{bassOverlapSec:null},loudness:{maxDevAfterLU:null,maxDevBeforeLU:null},truePeakDb:20*Math.log10(Math.max(peak,1e-9)),limiterMaxReductionDb:-20*Math.log10(Math.max(reduction,1e-9)),buildMs:Math.round(performance.now()-t0),violations:['Calage BPM non confirmé ; tempos natifs conservés.']};
-  const plan={ok:true,continuity:'native',fixedAutoMix:false,technique:'filter-blend',intensity:opts.intensity||'equilibre',align:false,tempo:{tA:bpmA||0,tB:bpmB||0,k:1,gapPct:0},harmony:harmony(a,b),exit:{time:exit,bar:0},entry:{time:entryN/sr,bar:0},clipStart,preSec,aRate:{rA:1,tempo:bpmA||0,preSrc:preSec},T,Lo:T,beatSec:beat,barSec:beat*4,overlapBars:0,holdBars:0,rampBars:0,inputSpan:T,rate:{points:[[0,1],[T,1]],overlap:1},advanceSec:0,bDelay:0,automation,effects,lead,gains,spectralSweep:true,bands:false,djSequence,djFx:djSequence.at(-1)||null,verifier,explanation:['AutoMix de secours : mélange progressif et balayage spectral, sans calage BPM confirmé.'],scores:{total:0}};
+  const plan={ok:true,continuity:'native',fixedAutoMix:false,technique:'filter-blend',sweepProfile,sweepProfileName:SWEEP_PROFILES[sweepProfile].name,intensity:opts.intensity||'equilibre',align:false,tempo:{tA:bpmA||0,tB:bpmB||0,k:1,gapPct:0},harmony:harmony(a,b),exit:{time:exit,bar:0},entry:{time:entryN/sr,bar:0},clipStart,preSec,aRate:{rA:1,tempo:bpmA||0,preSrc:preSec},T,Lo:T,beatSec:beat,barSec:beat*4,overlapBars:0,holdBars:0,rampBars:0,inputSpan:T,rate:{points:[[0,1],[T,1]],overlap:1},advanceSec:0,bDelay:0,automation,effects,lead,gains,spectralSweep:true,bands:false,djSequence,djFx:djSequence.at(-1)||null,verifier,explanation:['AutoMix de secours : mélange progressif et balayage spectral, sans calage BPM confirmé.'],scores:{total:0}};
   return {buffer,resume,plan,T};
 }
 
