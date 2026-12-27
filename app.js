@@ -10,7 +10,7 @@ import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270600';
 import {buildUltraMix,ultraGains,ultraSourceAt} from './ultramix.js?v=2612270600';
 import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270500';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270400';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270700';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-12',DB_NAME='onde-v9';
@@ -1704,6 +1704,12 @@ function frame(){
   const a=S.tracks[S.cur],sc=P.sched,inside=inMixSafe();
   const lock=inside||S.loading;if(lock!==lastLock){lastLock=lock;buttons();for(const el of document.querySelectorAll('.track-option'))el.disabled=lock}
   $('grandMix').disabled=lock||ultraOn();$('ultraMix').disabled=lock||!gmAllowed()||!cloudUrl();$('incomingMelody').disabled=lock||ultraOn()||!gmAllowed()||!cloudUrl();$('mixEnabled').disabled=lock;$('repeatPlaylist').disabled=lock;
+  const availability=$('ultraAvailability');
+  if(availability){
+    const reason=!gmAllowed()?'UltraMix : accès IA indisponible sur ce compte.':!cloudUrl()?'UltraMix : séparation audio cloud indisponible.':lock?'UltraMix : modifiable après la préparation ou la transition.':'';
+    if(availability.textContent!==reason)availability.textContent=reason;
+    availability.hidden=!reason;
+  }
   const summary=$('mixSummary');
   if(summary){
     const auto=mixEnabled()?(inside?'en cours':P.sched?.kind==='mix'?'prêt':S.loading?'préparation':'activé'):'désactivé';

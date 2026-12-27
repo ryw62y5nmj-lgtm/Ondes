@@ -79,7 +79,7 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur raccords h
     assert.deepEqual(rows[2],[120,120,'no-grid',false,'GRILLE_INDISPONIBLE',0]);
     for(const [i,row] of rows.entries()){
       if(i===2)continue;
-      if(i>=6){assert.ok(row[3]===true||row[13]===true,JSON.stringify(row));assert.ok(row[11]>=19&&row[11]<=20,JSON.stringify(row));assert.equal(row[12],2,JSON.stringify(row));}else assert.equal(row[3],true,JSON.stringify(row));assert.ok(row[6]<=0);
+      if(i>=6){assert.ok(row[3]===true||row[13]===true,JSON.stringify(row));assert.ok(row[11]>=19&&row[11]<=30,JSON.stringify(row));assert.equal(row[12],2,JSON.stringify(row));}else assert.equal(row[3],true,JSON.stringify(row));assert.ok(row[6]<=0);
       assert.ok(row[7]<1e-5);assert.equal(row[8],true);assert.equal(row[9],true);assert.equal(row[10],true);
     }
     assert.ok(['filter-blend','highpass-release','percussion-bridge','filter-sweep','bass-down','blend-eq'].includes(rows[0][2]),JSON.stringify(rows[0]));

@@ -218,3 +218,11 @@ html[data-theme="papier"] .ondes-v2 .v2-controls-heading::after{content:"";flex:
 
 /* Third independent mode, full-width on narrow screens. */
 .ondes-v2 .player .ondes-shortcuts #quickUltraMix{grid-column:1/-1;min-height:72px}
+
+/* Les trois modes restent visibles en haut de Mix, y compris si UltraMix est indisponible. */
+.ondes-v2 .mix-mode-selector{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0 0 8px}
+.ondes-v2 .mix-mode-selector .switch{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:7px;min-height:72px;padding:9px 3px;border:2px solid var(--line,#626b61);border-radius:14px;font-weight:700;font-size:clamp(.75rem,3.2vw,.95rem);color:var(--ink,#27322f);background:var(--panel,#f5f2e8);cursor:pointer}
+.ondes-v2 .mix-mode-selector .switch:has(input:checked){background:#dcebef;border-color:#356a7d}
+.ondes-v2 .mix-mode-selector .switch:has(input:disabled){cursor:default}
+.ondes-v2 .mix-mode-selector .switch input{top:9px}
+.ondes-v2 .mix-mode-help{font-size:.82rem;margin:6px 0 10px}
