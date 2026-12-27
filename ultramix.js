@@ -365,6 +365,6 @@ export async function buildUltraMix({engine,A,B,separate,earliest,exitLimit,rece
   const verified=await engine.call({op:'ultraVerify',sr,L:resultL,R:resultR,span:p.span,nativeHead,nativeTail,clickRef},[resultL.buffer,resultR.buffer]);check(p.start);
   if(!verified.valid)return bad(verified.why);
   return {ok:true,plan:p,L:verified.L,R:verified.R,metrics:{peak:verified.peak,clicks:verified.clicks,maxJump:verified.maxJump,cloudCalls:usedCalls,requestSec:usedSec}};
- }catch(e){if(cancelled())throw e;return bad(String(e.message||e))}
+ }catch(e){if(cancelled())throw new Error('UltraMix remplacé',{cause:e});return bad(String(e.message||e))}
  finally{if(initialized)try{await engine.call({op:'ultraDispose'})}catch{}}
 }

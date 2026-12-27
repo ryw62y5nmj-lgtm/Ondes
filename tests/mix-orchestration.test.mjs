@@ -71,7 +71,7 @@ test('aucun chargement de modèle ou ping Modal au démarrage ; seule la sépara
  assert.ok(!app.includes('stemSepFor=')&&!app.includes('upgradeWithStems('));
  assert.ok(!app.includes('.cloudPing(')&&!app.includes('.ready(stemMsg)'));
  assert.equal((app.match(/\.cloudSeparate\(/g)||[]).length,1);
- assert.ok(section('const gmSepFor=', '// Le repli est un clip natif').includes('!gmOn()&&!ultraOn()'));
+ const sep=section('const advancedSepFor=', '// Le repli est un clip natif');assert.ok(sep.includes('!active()')&&sep.includes('cacheUid()!==owner')&&sep.includes("mode==='UltraMix'?ultraOn:gmOn"));
 });
 
 test('une ancienne préférence mélodie ne déclenche jamais Modal si GrandMix est désactivé',()=>{
@@ -81,4 +81,70 @@ test('une ancienne préférence mélodie ne déclenche jamais Modal si GrandMix 
  assert.equal(s.gm(),false);assert.equal(s.melody(),false);
  prefs.grandMix='1';assert.equal(s.gm(),true);assert.equal(s.melody(),true);
  ultra.checked=true;assert.equal(s.gm(),false);assert.equal(s.ultra(),true);
+});
+
+// Real UltraMix DSP/phrase planner with simulated PCM stems and a browser-like
+// scheduler. Account UI re-rendering and token refresh used to invalidate GMS.gen.
+import {buildUltraMix,ultraOps,ultraGains,ULTRA} from '../ultramix.js';
+import {viewCurve} from '../engine.js';
+function ultraHarness(invalidate=null){
+ const sr=4000,secs=180,signal=new AbortController(),events=[],nodes=new Map(),notes=[];
+ const track=(bpm,id)=>{
+  const beats=Array.from({length:Math.floor(secs*bpm/60)},(_,i)=>i*60/bpm);
+  const x=Float32Array.from({length:sr*secs},(_,i)=>.12*Math.sin(i*.14)+.07*Math.sin(i*.083)+.04*Math.sin(i*.22));
+  return {id,analysis:{durationSec:secs,audible:{start:0,end:secs},grid:{beatBPM:bpm,confidence:.85,pulsesPerBar:4,beats,downbeats:beats.filter((_,i)=>i%4===0)}},buffer:{length:x.length,duration:secs,sampleRate:sr,numberOfChannels:1,getChannelData:()=>x}};
+ };
+ const tracks=[track(105.3,'a'),track(98.1,'b')];
+ const chroma=note=>Float32Array.from({length:1800*12},(_,i)=>i%12===note?1:0);
+ const old={kind:'mix',j:1,tStart:150},base={res:{plan:{technique:'classic'}}},GMS={gen:10,sched:null,note:'',chroma:new Map([['a',chroma(1)],['b',chroma(6)]]),recentUltraProfiles:[]};
+ const gain=()=>({gain:{value:1,cancelScheduledValues(){},setValueAtTime(){}},connect(){},disconnect(){}});
+ const source=()=>({connect(){},disconnect(){},stop(){},start(...args){this.started=args}});
+ let mode=true,owner='user-one',tokens=0,calls=0,s;
+ const env={Float32Array,Math,performance,AbortController,ctx:{sampleRate:sr,currentTime:0,createGain:gain,createBufferSource:source,createBuffer:(c,length,sampleRate)=>({length,sampleRate,numberOfChannels:c,copyToChannel(){}})},
+   P:{gen:5,sched:old,srcA:source(),gainA:gain(),baseGain:1,startedAt:0,startPos:0},S:{cur:0,tracks,mix:base},GMS,ACC:{access:{active:true,is_admin:true}},
+   $:id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:false,checked:false});return nodes.get(id)},document:{body:{classList:{toggle(){}}}},ls:()=>null,
+   clientAI:()=>true,gmOn:()=>false,ultraOn:()=>mode,cloudUrl:()=> 'https://modal.invalid',cacheUid:()=>owner,
+   cacheTicket:()=>({owner}),stemFp:async()=>null,cloudStemBackend:()=> 'cloud',stemLookup:async()=>null,stemStore:()=>events.push('stored'),
+   cloudMB:0,stemsRuns:0,stemsSec:0,stemsAudioSec:0,cloudQual:()=> 'haute',diagnostic:()=>{},prepLog:n=>notes.push(n),
+   loadStems:async()=>({info:{cloud:{}},cloudSeparate:async(L,R,sr,_status,opts)=>{
+     calls++;events.push(['cloud',L.length/sr,opts.token]);
+     // Realistic concurrent account UI refresh, plus an unrelated GrandMix reset.
+     s.refreshView();s.clearGrandMix();
+     if(calls===1&&invalidate){
+       if(invalidate==='track')env.P.gen++;
+       if(invalidate==='mode')mode=false;
+       if(invalidate==='owner')owner='other-user';
+       if(invalidate==='abort')signal.abort();
+       if(invalidate==='server')throw Error('serveur indisponible');
+     }
+     return Object.fromEntries(Object.entries({vocals:.35,drums:.25,bass:.25,other:.15}).map(([k,g])=>[k,{L:Float32Array.from(L,x=>x*g),R:Float32Array.from(R,x=>x*g)}]));
+   }}),
+   A:{accessToken:async()=>{s.refreshView();return 'test-token-'+(++tokens)}},buildUltraMix,ultraGains,viewCurve,
+   getBuffer:async i=>tracks[i].buffer,gmTrackKey:t=>t.id,normGain:()=>1,intensityFor:()=> 'equilibre',time:t=>String(t),
+   loadChroma:async()=>null,saveChroma:async()=>{},curPos:()=>0,ready:()=>true,mixAllowed:()=>true,renderAll:()=>{},renderGm:()=>{},
+   grid:x=>x,masterIn:{},setCycle:()=>{},killSched:()=>{events.push('old-schedule-replaced');env.P.sched=null},onNativeEnded:()=>{},releaseFinishedMix:()=>{}
+ };
+ s=vm.createContext(env);
+ vm.runInContext(section('function applyView()', 'function renderAccount()')+section('function gmKill(', '// Séparation cloud réservée')+section('const advancedSepFor=', '// Le repli est un clip natif')+section("let ultraNote=", 'async function prepareGrandMix(')+section('function scheduleMix(){','async function scheduleGapless')+';this.refreshView=applyView;this.clearGrandMix=gmKill;this.prepare=prepareUltraMix;',s);
+ return {s,env,signal,events,old,base,notes,nodes,worker:{call:async m=>ultraOps[m.op](m)},calls:()=>calls};
+}
+test('UltraMix complet réellement rendu et programmé malgré les actualisations du compte et annulations GrandMix',async()=>{
+ const h=ultraHarness();h.s.refreshView();assert.equal(h.env.GMS.gen,10);
+ await h.s.prepare(5,h.signal.signal,h.worker);
+ const p=h.env.P.sched;
+ assert.notEqual(p,h.old);assert.ok(p.plan.ultra,h.nodes.get('ultraStatus')?.textContent);
+ assert.equal(p.plan.ultra.mode,'protected');assert.ok(p.plan.ultra.span>=60&&p.plan.ultra.span<=90);
+ assert.ok(h.calls()>=2&&h.calls()<=ULTRA.maxCalls);assert.ok(h.env.GMS.gen>10);
+ const cloud=h.events.filter(x=>Array.isArray(x));assert.ok(cloud.every(x=>x[1]<=30));assert.ok(cloud.reduce((sum,x)=>sum+x[1],0)<=ULTRA.maxCloudSec);
+ assert.equal(new Set(cloud.map(x=>x[2])).size,cloud.length);
+ assert.ok(h.events.includes('old-schedule-replaced'));assert.match(h.nodes.get('ultraStatus').textContent,/UltraMix prêt/);
+ assert.equal(p.srcB.started[1],p.resume);assert.equal(p.srcB.started[0],p.tSwap);
+});
+test('UltraMix arrête les futures demandes au changement réel de titre, compte, mode ou signal et conserve AutoMix',async()=>{
+ for(const why of ['track','mode','owner','abort','server']){
+  const h=ultraHarness(why);await h.s.prepare(5,h.signal.signal,h.worker);
+  assert.equal(h.calls(),1,why);assert.equal(h.env.P.sched,h.old,why);assert.equal(h.env.S.mix,h.base,why);
+  assert.ok(!h.events.includes('old-schedule-replaced'),why);
+  if(why==='server')assert.match(h.nodes.get('ultraStatus').textContent,/serveur indisponible/);
+ }
 });
