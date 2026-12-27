@@ -54,7 +54,7 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 @media(prefers-reduced-motion:reduce){.ondes-enhanced .ondes-view:not([hidden]),html[data-theme="papier"] .ondes-v2 .ondes-nav button[aria-selected=true],html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:none!important}}
 </style>
 <link rel="stylesheet" href="paper4d.css?v=2612272310">
-<link rel="stylesheet" href="paper-night.css?v=2612272345">
+<link rel="stylesheet" href="paper-night.css?v=2612272350">
 </head>
 <body class="vue-client ondes-v2">
 <main inert>
@@ -68,8 +68,11 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <button class="ondes-tab" type="button" id="tab-library" role="tab" aria-selected="false" aria-controls="view-library" tabindex="-1" data-view="library"><span class="ondes-tab-icon" aria-hidden="true"><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="#34454a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6 5l19 1 1 22-20-1z" fill="#f5df9e"/><path d="M10 11h11M10 16h11M10 21h7" fill="none"/><path d="M4 8v17" fill="none"/></svg></span><span>Titres</span></button>
 <button class="ondes-tab" type="button" id="tab-settings" role="tab" aria-selected="false" aria-controls="view-settings" tabindex="-1" data-view="settings"><span class="ondes-tab-icon" aria-hidden="true"><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="#34454a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6 5v22M16 5v22M26 5v22" fill="none"/><rect x="2" y="9" width="8" height="6" rx="2" fill="#b9dce8"/><rect x="12" y="18" width="8" height="6" rx="2" fill="#f3bd9e"/><rect x="22" y="7" width="8" height="6" rx="2" fill="#bde2ce"/></svg></span><span>Réglages</span></button>
 </nav>
-<button id="paper4dNight" class="paper-night-toggle admin-only" type="button" aria-label="Mode nuit" aria-pressed="false" hidden disabled><span class="paper-night-track" aria-hidden="true"><span class="paper-night-sun">☀</span><span class="paper-night-moon">☾</span><span class="paper-night-thumb"></span></span></button>
-<button class="v2-account" id="v2Account" type="button" data-open-view="settings" data-enhanced hidden><span aria-hidden="true">◉</span> Compte</button>
+<button id="paper4dNight" class="paper-night-toggle admin-only" type="button" aria-label="Mode nuit" aria-pressed="false" hidden disabled>
+  <span class="paper-night-sun" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" focusable="false"><circle cx="12" cy="12" r="4.3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2.2 2.2m9.6 9.6L19 19M19 5l-2.2 2.2m-9.6 9.6L5 19"/></svg></span>
+  <span class="paper-night-track" aria-hidden="true"><span class="paper-night-thumb"></span></span>
+  <span class="paper-night-moon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M20 15.3A8.4 8.4 0 0 1 8.7 4.1 8.8 8.8 0 1 0 20 15.3Z"/><path d="M16 3v4m-2-2h4m2 3v3m-1.5-1.5h3"/></svg></span>
+</button>
 </header>
 
 <p id="status" class="notice" role="status">Ajoute au moins deux titres pour tester AutoMix.</p>
@@ -317,7 +320,7 @@ window.addEventListener('error',function(e){
 },true);
 </script>
 <script defer src="sketch-ui.js?v=2612270600"></script>
-<script defer src="v2-ui.js?v=2612261800"></script>
+<script defer src="v2-ui.js?v=2612272350"></script>
 <script type="module" src="ondes-tune.js?v=2612270500"></script>
 <script type="module" src="app.js?v=2612272311"></script>
 
