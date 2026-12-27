@@ -111,9 +111,47 @@ test('donor vocal PCM has no effect on the actual render',async()=>{
 test('worker transfer ownership: only donor instruments reach init, native A buffers are not detached',async()=>{
  const h=fixture();h.build.separate.ownsBuffers=true;let inits=0,transfers=0;
  const r=await buildUltraMix({...h.build,engine:{call:async(m,tr=[])=>{
-  if(m.op==='ultraInit'){inits++;assert.deepEqual(Object.keys(m.stems).sort(),['bass','drums','other']);assert.equal(m.original,undefined);assert.equal(tr.length,6)}
+  if(m.op==='ultraInit'){inits++;assert.equal(m.stemPCM.length,6);assert.ok(m.stemPCM.every(b=>b instanceof ArrayBuffer&&b.byteLength===m.sampleCount*4));assert.equal(m.originalPCM,undefined);assert.equal(tr.length,6)}
   if(m.op==='ultraChunk'){transfers++;assert.equal(tr.length,10)}
   return ultraOps[m.op](structuredClone(m,{transfer:tr}));
  }}});
  assert.ok(r.ok,r.why);assert.equal(inits,r.plan.donors.length);assert.equal(transfers,r.plan.chunks.length);assert.equal(h.a.x.length,4000*180);
+});
+
+test('Safari input transport: exact buffers survive cloning, no donor audio is requested again',async()=>{
+ const h=fixture();h.build.separate.ownsBuffers=true;let init=0,chunks=0;
+ const r=await buildUltraMix({...h.build,copyTransport:true,engine:{call:async(m,tr=[])=>{
+  if(m.op==='ultraInit'||m.op==='ultraChunk'){
+   assert.equal(tr.length,0);assert.ok(m.stemPCM.every(b=>b instanceof ArrayBuffer&&b.byteLength===m.sampleCount*4));
+   if(m.op==='ultraInit')init++;else chunks++;
+  }
+  return ultraOps[m.op](structuredClone(m,{transfer:tr}));
+ }}});
+ assert.ok(r.ok,r.why);assert.equal(init,r.plan.donors.length);assert.equal(chunks,r.plan.chunks.length);assert.equal(h.calls.length,init+chunks);
+});
+test('invalid worker bank reports the affected role and expected bytes, never a stack trace',()=>{
+ const pcm=Array.from({length:6},()=>new ArrayBuffer(16));pcm[3]=new ArrayBuffer(12);
+ assert.throws(()=>ultraOps.ultraInit({stemPCM:pcm,sampleCount:4}),/Pistes donneur : bass incomplet.*attendu 16/);
+});
+test('real worker message protocol transports banks and chunks and returns clean errors',async()=>{
+ const {Worker}=await import('node:worker_threads');
+ const url=new URL('../engine-worker.js',import.meta.url).href;
+ const worker=new Worker(new URL('data:text/javascript,'+encodeURIComponent(`
+ import {parentPort} from 'node:worker_threads';
+ globalThis.self={postMessage:(data,transfer=[])=>parentPort.postMessage(data,transfer)};
+ await import(${JSON.stringify(url)});
+ parentPort.on('message', data=>self.onmessage({data}));
+ `)),{type:'module'});
+ let id=0;
+ const call=(m,tr=[])=>new Promise((resolve,reject)=>{
+  const current=++id;
+  const receive=r=>{if(r.id!==current)return;worker.off('message',receive);r.ok?resolve(r):reject(new Error(r.error))};
+  worker.on('message',receive);worker.postMessage({...m,id:current},tr);
+ });
+ try{
+  await assert.rejects(call({op:'ultraInit',stemPCM:Array.from({length:6},()=>new ArrayBuffer(4)),sampleCount:2}),e=>e.message==='Pistes donneur : drums incomplet (4 / 4 octets, attendu 8)');
+  const h=fixture();h.build.separate.ownsBuffers=true;
+  const r=await buildUltraMix({...h.build,copyTransport:true,engine:{call}});
+  assert.ok(r.ok,r.why);assert.equal(r.metrics.phase.length,r.plan.blocks.length);
+ }finally{await worker.terminate()}
 });
