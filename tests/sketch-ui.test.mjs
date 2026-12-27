@@ -70,8 +70,10 @@ function uiHarness() {
   add('next');
   add('mixEnabled', {type:'checkbox', checked:true});
   add('grandMix', {type:'checkbox'});
+  add('ultraMix', {type:'checkbox'});
   add('quickAutoMix', {status:new Element('autoStatus')});
   add('quickGrandMix', {status:new Element('grandStatus')});
+  add('quickUltraMix', {status:new Element('ultraStatus')});
   add('emptyLibrary', {hidden:true});
   add('openLibrary', {dataset:{openView:'library'}, hidden:true});
   add('librarySearch');
@@ -152,3 +154,5 @@ test('Sketch library search handles accents and dynamic engine rows without chan
   search.emit('input');
   assert.deepEqual(queue.children.map(r=>r.hidden),[false,false,false]);
 });
+
+test('UltraMix quick control uses the real preference and synchronizes its state',()=>{const {byId}=uiHarness();const input=byId.get('ultraMix'),quick=byId.get('quickUltraMix');assert.equal(input.checked,false);quick.click();assert.equal(input.checked,true);assert.equal(quick.getAttribute('aria-pressed'),'true');input.disabled=true;quick.click();assert.equal(input.checked,true);});

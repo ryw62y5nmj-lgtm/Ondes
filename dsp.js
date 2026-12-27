@@ -32,19 +32,19 @@ export function strongOnsets(L,R,sr){
  Fenêtre 70 ms, recouvrement 75 %, tolérance ±12 ms ; le critère est la ressemblance avec la continuation naturelle du bloc précédent.
  Verrouillage des attaques : quand une attaque forte entre dans la fenêtre, le bloc est placé pour qu'elle tombe exactement à son instant théorique,
  puis les blocs suivants prolongent le même passage tant qu'ils la contiennent (toutes les copies de l'attaque coïncident : pas de « flam », pas d'attaque doublée). */
-export function stretch(inL,inR,sr,startIn,n,rateAt,onsets=null){
-  const N=2*Math.round(0.07*sr/2),Hs=N/4,tol=Math.round(0.012*sr),D=4,len=inL.length;
+export function stretch(inL,inR,sr,startIn,n,rateAt,onsets=null,clock=null){
+  const N=2*Math.round(0.07*sr/2),Hs=N/4,tol=Math.max(4,Math.round((clock?.maxShiftSec??0.012)*sr)),D=4,len=inL.length;
   const win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=0.5-0.5*Math.cos(2*Math.PI*(i+0.5)/N);
   const dl=Math.floor(len/D),m=new Float32Array(dl);
   for(let i=0;i<dl;i++){let s=0;for(let j=0;j<D;j++)s+=inL[i*D+j]+inR[i*D+j];m[i]=s/(2*D)}
   const outL=new Float32Array(n+N),outR=new Float32Array(n+N),ws=new Float32Array(n+N);
-  const add=(pos,o)=>{for(let i=0;i<N;i++){const k=pos+i;if(k<0||k>=len)continue;const w=win[i];outL[o+i]+=inL[k]*w;outR[o+i]+=inR[k]*w;ws[o+i]+=w}};
+  const add=(pos,o)=>{if(clock?.trace)clock.trace.push([pos,o]);for(let i=0;i<N;i++){const k=pos+i;if(k<0||k>=len)continue;const w=win[i];outL[o+i]+=inL[k]*w;outR[o+i]+=inR[k]*w;ws[o+i]+=w}};
   let nominal=startIn,prev=Math.round(startIn);add(prev,0);
   const Nc=N>>1,Ncd=Nc/D|0;
   let oi=0,lockTau=-1,locks=0,skipped=0;
   const ons=onsets||new Int32Array(0);
   for(let o=Hs;o<n;o+=Hs){
-    nominal+=Hs*rateAt((o-Hs/2)/sr);
+    nominal=clock?.positionAt?clock.positionAt(o/sr):nominal+Hs*rateAt((o-Hs/2)/sr);
     const c0=Math.round(nominal),t0=prev+Hs;let chosen=c0,done=false;
     if(lockTau>=0){
       if(o<=lockTau+Hs&&t0>=0&&t0+N<len&&Math.abs(t0-c0)<=2*tol){chosen=t0;done=true}else lockTau=-1;

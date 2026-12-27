@@ -54,7 +54,7 @@
   const next = $('next');
   const miniPlay = $('miniPlay');
   const miniNext = $('miniNext');
-  const modes = [[$('mixEnabled'), $('quickAutoMix')], [$('grandMix'), $('quickGrandMix')]];
+  const modes = [[$('mixEnabled'), $('quickAutoMix')], [$('grandMix'), $('quickGrandMix')], [$('ultraMix'), $('quickUltraMix')]].filter(([input,proxy])=>input&&proxy);
   const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   function syncControls() {
     setText($('miniTitle'), $('current').textContent.trim() || 'Ondes');
