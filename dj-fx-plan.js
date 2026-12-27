@@ -131,3 +131,25 @@ export function planDjSequence(options={}){
  }
  return [first];
 }
+
+// UltraMix uses only instrumental buses. Effects land on a measured
+// downbeat; vocal phrasing is preserved because the vocal bus is never touched.
+export function planUltraGestures({blocks=[],history=[],seed=''}={}){
+ const candidates=['cut','gater','roll','filter-up','filter-down','echo','scratch','spinback','brake'];
+ const used=[],last=history.at(-1),selected=[];
+ // At most two gestures separated by at least one complete phrase.
+ const indices=blocks.length>=5?[1,blocks.length-2]:blocks.length>=3?[1]:[0];
+ for(const index of indices){
+  const block=blocks[index],g=block?.out;if(!g||g.length<17)continue;
+  const energy=block.metrics?.energy??.5;
+  const ordered=candidates.filter(t=>t!==last&&!used.includes(t)&&(!['scratch','spinback','brake'].includes(t)||energy>=.55)).sort((a,b)=>{
+   const rank=t=>history.filter(v=>v===t).length*2+hash(seed+':'+index+':'+t)/4294967295+(energy<.5&&['cut','gater','roll'].includes(t)?1:0);
+   return rank(a)-rank(b);
+  });
+  const type=ordered[0];if(!type)continue;
+  const end=g[12],count=['scratch','spinback','brake'].includes(type)?1:2,start=g[12-count],duration=end-start,beat=duration/count;
+  if(count===2&&Math.abs(g[11]-start-beat)>.025)continue;
+  used.push(type);selected.push({type,start,duration,end,beat,division:type==='roll'?.5:.25,depth:energy<.5?.38:.62,duty:.72,fadeSec:.045,edgeSec:.008,side:'instrumental'});
+ }
+ return selected;
+}
