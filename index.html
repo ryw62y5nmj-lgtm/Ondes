@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="style.css?v=2612241140">
 <link rel="stylesheet" href="sketch.css?v=2612270200">
 <link rel="stylesheet" href="theme.css?v=2">
-<link rel="stylesheet" href="v2.css?v=2612270700">
+<link rel="stylesheet" href="v2.css?v=2612272201">
 <style id="ondes-paper-motion">
 html[data-theme="papier"] .ondes-v2 .ondes-nav:not([hidden]){isolation:isolate;--paper-tab:0;gap:4px;padding-inline:8px}
 html[data-theme="papier"] .ondes-v2 .ondes-nav:has(#tab-mix[aria-selected="true"]){--paper-tab:1}
@@ -119,7 +119,7 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <div class="ondes-shortcuts" data-enhanced hidden>
 <button class="ondes-mode-shortcut" id="quickAutoMix" type="button" aria-pressed="true"><strong>AutoMix</strong><span>Activé</span></button>
 <button class="ondes-mode-shortcut" id="quickGrandMix" type="button" aria-pressed="false"><strong>GrandMix</strong><span>Désactivé</span></button>
-<button class="ondes-mode-shortcut" id="quickUltraMix" type="button" aria-pressed="false"><strong>UltraMix</strong><span>Désactivé</span></button>
+<button class="ondes-mode-shortcut" id="quickUltraMix" type="button" aria-pressed="false" hidden disabled><strong>UltraMix · en développement</strong><span>Désactivé</span></button>
 </div>
 <section class="v2-queue" aria-label="File d’attente" data-enhanced hidden>
 <div class="v2-queue-heading"><h2>File d’attente</h2><span id="v2QueueCount" class="muted">0 titres</span></div>
@@ -152,11 +152,12 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <div class="mix-mode-selector" role="group" aria-label="Modes de mixage">
 <label class="switch"><input id="mixEnabled" type="checkbox" checked><span class="switch-track"></span>AutoMix</label>
 <label class="switch" title="Annonce le titre suivant : version instrumentale avancée ou annonce rythmique locale si nécessaire"><input id="grandMix" type="checkbox"><span class="switch-track"></span>GrandMix</label>
-<label class="switch" title="Recomposition de A avec d’autres titres, avant AutoMix (cible 60–90 s)"><input id="ultraMix" type="checkbox"><span class="switch-track"></span>UltraMix</label>
+<label class="switch" id="ultraMixControl" hidden title="Recomposition de A avec d’autres titres, avant AutoMix (cible 60–90 s)"><input id="ultraMix" type="checkbox" disabled><span class="switch-track"></span>UltraMix</label>
 </div>
-<p class="muted mix-mode-help">AutoMix : 19–30 s, calcul local · UltraMix : A + 1 ou 2 donneurs avant AutoMix</p>
+<p class="muted mix-mode-help">AutoMix : 19–30 s, calcul local</p>
+<p id="ultraHelp" class="muted mix-mode-help" hidden>UltraMix · en développement (administration uniquement) : A + 1 ou 2 donneurs avant AutoMix.</p>
 <p id="ultraAvailability" class="muted mix-mode-help" role="status" hidden></p>
-<p id="ultraStatus" class="muted" role="status"></p>
+<p id="ultraStatus" class="muted" role="status" hidden></p>
 <div class="mix-context">
 <label for="playOrder">Ordre de lecture</label>
 <select id="playOrder"><option value="smart" selected>Aléatoire</option><option value="sequence">À la suite</option></select>
@@ -310,7 +311,7 @@ window.addEventListener('error',function(e){
 <script defer src="sketch-ui.js?v=2612270600"></script>
 <script defer src="v2-ui.js?v=2612261800"></script>
 <script type="module" src="ondes-tune.js?v=2612270500"></script>
-<script type="module" src="app.js?v=2612272000"></script>
+<script type="module" src="app.js?v=2612272201"></script>
 
 </body>
 </html>
