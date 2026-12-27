@@ -29,11 +29,37 @@ test('retains the voice while instruments are gradually replaced; three role/eff
  }
  assert.equal(new Set(history).size,3);
 });
-test('unsafe harmony, downbeats or stretching and short windows are rejected before cloud',()=>{
- assert.equal(planUltraMix(track(),track(),{...args,bChroma:chroma(6)}).ok,false);
+test('distant harmony selects a long protected relay, with no simultaneous tonal stems or voices',()=>{
+ for(const [a,b] of [[105,92.9],[92.9,105],[120,120],[80,150],[150,80],[85,160],[160,85]]){
+  const p=planUltraMix(track(a,240),track(b,240),{...args,bChroma:chroma(6)});
+  assert.ok(p.ok,p.why+' '+a+' → '+b);assert.equal(p.mode,'protected');assert.ok(p.span>=60&&p.span<=90);
+  assert.ok(p.requestSec<=ULTRA.maxCloudSec&&p.cloudCalls<=ULTRA.maxCalls);
+  for(let t=0;t<=p.T;t+=.05){
+   const {a,b}=ultraGains(p,t);
+   assert.ok(Math.max(a.bass,a.other,a.vocals)*Math.max(b.bass,b.other,b.vocals)<1e-10);
+   assert.ok(Math.abs(a.drums+b.drums-1)<1e-9);
+  }
+  for(const block of p.blocks){
+   assert.ok(track(b,240).grid.downbeats.includes(block.warpSource[0]));
+   assert.ok(track(b,240).grid.downbeats.includes(block.warpSource.at(-1)));
+   for(let j=1;j<block.warpOut.length;j++){const r=(block.warpSource[j]-block.warpSource[j-1])/(block.warpOut[j]-block.warpOut[j-1]);assert.ok(r>=1/ULTRA.protectedStretch&&r<=ULTRA.protectedStretch);}
+  }
+  assert.equal(p.blocks.at(-1).warpSource.at(-1),p.returnBeats[0]);
+  assert.equal(ultraSourceAt(p,p.span),p.returnBeats[0]);
+ }
+});
+test('octave beatmatching uses real subdivided beats and exact chronological return',()=>{
+ for(const [a,b,factor] of [[80,150,2],[150,80,.5]]){
+  const p=planUltraMix(track(a,240),track(b,240),args);assert.ok(p.ok,p.why);assert.equal(p.octave,factor);
+  const block=p.blocks[0];assert.equal(block.warpSource.length,16*factor+1);
+  for(let i=0;i<block.warpOut.length;i++)assert.ok(Math.abs(ultraSourceAt(p,block.warpOut[i])-block.warpSource[i])<1e-8||i===block.warpOut.length-1);
+ }
+});
+test('short window falls back only to a genuine 40–60 s remix; unreliable grids still refuse',()=>{
+ const p=planUltraMix(track(120,85),track(),args);assert.ok(p.ok,p.why);assert.ok(p.span>=40&&p.span<60);
  assert.equal(planUltraMix(track(120,65),track(),args).ok,false);
- assert.equal(planUltraMix(track(80),track(150),args).ok,false);
  assert.equal(planUltraMix({...track(),grid:{...track().grid,confidence:.2}},track(),args).ok,false);
+ const unknown=planUltraMix(track(),track(),{earliest:30});assert.ok(unknown.ok);assert.equal(unknown.mode,'protected');
 });
 test('full synthetic preparation, native joins and no more than five bounded requests',async()=>{
  const sr=4000,A=track(),B=track(108);
@@ -50,5 +76,10 @@ test('full synthetic preparation, native joins and no more than five bounded req
  assert.deepEqual(r.L.slice(-200),b.slice(resume-200,resume));
  assert.equal(r.L.length,r.R.length);assert.equal(r.plan.T,r.L.length/sr);
  const n=calls.length;
- const refused=await buildUltraMix({...opts,chroma:new Map([['a',chroma(1)],['b',chroma(6)]])});assert.equal(refused.ok,false);assert.equal(calls.length,n);
+ const protectedMix=await buildUltraMix({...opts,chroma:new Map([['a',chroma(1)],['b',chroma(6)]])});
+ assert.ok(protectedMix.ok,protectedMix.why);assert.equal(protectedMix.plan.mode,'protected');assert.ok(protectedMix.plan.span>=60);
+ assert.ok(calls.length-n<=ULTRA.maxCalls);assert.ok(calls.slice(n).reduce((a,b)=>a+b,0)<=120);
+ assert.ok(protectedMix.metrics.peak<=PEAK_CEILING*1.006);
+ assert.deepEqual(protectedMix.L.slice(0,200),a.slice(Math.round(protectedMix.plan.start*sr),Math.round(protectedMix.plan.start*sr)+200));
+ assert.deepEqual(protectedMix.L.slice(-200),b.slice(Math.round(protectedMix.plan.resume*sr)-200,Math.round(protectedMix.plan.resume*sr)));
 });
