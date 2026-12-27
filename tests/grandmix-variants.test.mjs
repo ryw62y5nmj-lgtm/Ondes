@@ -5,7 +5,7 @@ const W={nb:8,beat:.5,bar:2,T:16,beatT:Array.from({length:33},(_,i)=>i*.5)};
 test('five distinct variants rotate across compatible songs without repeating',()=>{
   const history=[];
   for(let i=0;i<5;i++)history.push(chooseGrandMixVariant({harmonicOk:true,aligned:true,history}));
-  assert.deepEqual(new Set(history),new Set(Object.keys(GM_VARIANTS)));
+  assert.deepEqual(new Set(history),new Set(Object.keys(GM_VARIANTS).filter(v=>v!=='vocalRelay')));
   for(const name of history){
     const gm={v:2,...W,...incomingStage(W,name,13),variant:name,donors:[{}],melodyRelease:{roles:GM_VARIANTS[name],t:13,duration:3,bar:2}};
     for(const role of ['other','drums','bass']){

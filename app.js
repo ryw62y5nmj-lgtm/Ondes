@@ -8,7 +8,7 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270400';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270500';
 import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270400';
 
 const $=id=>document.getElementById(id);
@@ -28,8 +28,8 @@ const techLabel=k=>TECHNIQUES[k]?.label||k||'—';
 const diversityKey='mix-diversity-v2';
 function loadDiversity(){
   try{const x=JSON.parse(ls(diversityKey)||'{}');const list=(key,n)=>Array.isArray(x[key])?x[key].filter(v=>typeof v==='string'&&v.length<=80).slice(-n):[];
-    return {tech:list('tech',8),profiles:list('profiles',12),gestures:list('gestures',12),variants:list('variants',8),combos:list('combos',12),placements:list('placements',6),patterns:list('patterns',6)}
-  }catch{return {tech:[],profiles:[],gestures:[],variants:[],combos:[],placements:[],patterns:[]}}
+    return {tech:list('tech',8),profiles:list('profiles',12),gestures:list('gestures',12),variants:list('variants',8),combos:list('combos',12),placements:list('placements',6),patterns:list('patterns',6),vocalCuts:list('vocalCuts',6)}
+  }catch{return {tech:[],profiles:[],gestures:[],variants:[],combos:[],placements:[],patterns:[],vocalCuts:[]}}
 }
 const previousMix=loadDiversity();
 const S={tracks:[],cur:-1,nextIdx:-1,playing:false,played:new Set(),history:[],mix:null,override:null,pairInten:{},pairTech:{},recentTechniques:previousMix.tech,recentProfiles:previousMix.profiles,recentGesturePairs:previousMix.gestures,nextId:1,seeking:false,loading:false,importing:false};
@@ -47,7 +47,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612270400');
+  const worker=createEngine('engine-worker.js?v=2612270500');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -85,7 +85,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612270400'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612270500'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -820,10 +820,10 @@ async function upgradeWithStems(base,gen){
    Le calage, les niveaux et la vérification sont gérés par grandmix.js. Le passage remixé est préparé à l'avance (séparation dans le
    cloud), puis joué à la place du titre : ses bords sont le son d'origine, le raccord se fait par un fondu de 6 ms entre deux signaux
    identiques. Il mène jusqu'à la transition : l'original revient sur le dernier temps fort avant elle, puis la transition se joue normalement. */
-const GMS={baseBuildSec:0,recentVariants:previousMix.variants,recentCombinations:previousMix.combos,recentPlacements:previousMix.placements,recentPatterns:previousMix.patterns,gen:0,sched:null,chroma:new Map(),lastMs:0,upgradeMs:0,rateByQuality:new Map(),note:''};
+const GMS={baseBuildSec:0,recentVariants:previousMix.variants,recentCombinations:previousMix.combos,recentPlacements:previousMix.placements,recentPatterns:previousMix.patterns,recentVocalCuts:previousMix.vocalCuts,gen:0,sched:null,chroma:new Map(),lastMs:0,upgradeMs:0,rateByQuality:new Map(),note:''};
 function saveDiversity(){
   ls(diversityKey,JSON.stringify({tech:S.recentTechniques.slice(-8),profiles:S.recentProfiles.slice(-12),gestures:S.recentGesturePairs.slice(-12),
-    variants:GMS.recentVariants.slice(-8),combos:GMS.recentCombinations.slice(-12),placements:GMS.recentPlacements.slice(-6),patterns:GMS.recentPatterns.slice(-6)}));
+    variants:GMS.recentVariants.slice(-8),combos:GMS.recentCombinations.slice(-12),placements:GMS.recentPlacements.slice(-6),patterns:GMS.recentPatterns.slice(-6),vocalCuts:GMS.recentVocalCuts.slice(-6)}));
 }
 const gmTrackKey=t=>t.hash||('id'+t.id);
 function gmEstimateSec(quality,sec){
@@ -997,7 +997,7 @@ async function prepareGrandMix(why,signal,worker){
   if(reserve&&at+gmEstimateSec(quality,Math.min(16,Math.max(4,handoff-sc.plan.exit.time)))+2>=reserveDeadline){keep('délai de calcul cloud insuffisant');return}
   diagnostic('gm-start',{availableSec:Math.max(0,Math.round(limit-at)),quality});
   prepLog('GrandMix · préparation avancée ('+(why||'titre en cours')+')');
-  const common={engine:worker,maxBars,allowShort:full,recoverVariants:full,deadline:reserveDeadline,recentVariants:GMS.recentVariants,recentCombinations:GMS.recentCombinations,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn()&&ls('grandMix')!=='1',A:{key:keyOf(tr),name:tr.name,analysis:grandMixGrid(tr.analysis,sc.plan.exit.time,sc.plan),buffer:tr.buffer},cands, separate:gmSepFor(gen,signal,quality),
+  const common={engine:worker,maxBars,allowShort:full,recoverVariants:full,deadline:reserveDeadline,recentVariants:GMS.recentVariants,recentCombinations:GMS.recentCombinations,recentPatterns:GMS.recentVocalCuts,originalGrid:tr.analysis.grid,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:melodyPreviewOn()&&ls('grandMix')!=='1',A:{key:keyOf(tr),name:tr.name,analysis:grandMixGrid(tr.analysis,sc.plan.exit.time,sc.plan),buffer:tr.buffer},cands, separate:gmSepFor(gen,signal,quality),
     estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
   let res;
   try{
@@ -1026,7 +1026,7 @@ async function prepareGrandMix(why,signal,worker){
         const render=()=>buildTransition(ctx,worker,{analysis:tr.analysis,buffer:a},{analysis:trackB.analysis,buffer:trackB.buffer},local,
           {requireMeasuredAlign:true,lockClock:true,check:()=>{if(cancelled()||P.sched!==sc)throw Error('Raccord remplacé')}});
         let rendered=await render();
-        if(!rendered.plan.verifier.passed&&!cancelled()&&P.sched===sc&&t0-ctx.currentTime>4){
+        if(!res.gm.vocalRelay&&!rendered.plan.verifier.passed&&!cancelled()&&P.sched===sc&&t0-ctx.currentTime>4){
           // Refaire uniquement le rendu local, sans nouvel appel cloud. Conserver
           // le même tempo, le même point de reprise et les mêmes contrôles.
           for(let ch=0;ch<2;ch++){
@@ -1078,6 +1078,7 @@ async function prepareGrandMix(why,signal,worker){
   const finish=()=>{
     if(GMS.sched?.gm!==res.gm)return;
     rememberGrandMixPlacement(clip.plan.grandMixPlacement);
+    if(res.gm.vocalRelay){GMS.recentVocalCuts.push(res.gm.pattern);GMS.recentVocalCuts=GMS.recentVocalCuts.slice(-6)}
     if(res.gm.variant){GMS.recentVariants.push(res.gm.variant);GMS.recentVariants=GMS.recentVariants.slice(-8);GMS.recentCombinations.push(sc.plan.technique+'|'+res.gm.variant);GMS.recentCombinations=GMS.recentCombinations.slice(-12)}
     if(gmOwner&&gmOwner===learningUid()&&Object.keys(gmRoles).length){
       lastGmDone={owner:gmOwner,roles:gmRoles};renderGmFeedback();
@@ -1101,7 +1102,7 @@ function renderGm(force=false){
     const h=document.createElement('div');h.className='gm-head';h.innerHTML='<b>GrandMix</b>';const p=document.createElement('div');p.className='gm-note';p.textContent=GMS.note;el.append(h,p);return}
   if(gmBuilt===g&&!force)return;gmBuilt=g;el.hidden=false;el.replaceChildren();
   const gm=g.gm,nm=d=>esc((gm.donors[d]?.name||'?').replace(/\.(mp3|flac|wav|m4a|aac)$/i,''));
-  const h=document.createElement('div');h.className='gm-head';h.innerHTML='<b>GrandMix'+(gm.integrated?(gm.placement==='before'?' · avant et pendant':' · pendant AutoMix'):gm.recovery?' · annonce locale':'')+'</b><span>'+time(gm.displayStart??gm.w0)+' → '+time(gm.displayEnd??gm.w1)+' · '+(gm.nb?gm.nb+' mesures':g.metrics.events+' attaques')+'</span>';
+  const h=document.createElement('div');h.className='gm-head';h.innerHTML='<b>GrandMix'+(gm.vocalRelay?' · relais vocal':gm.integrated?(gm.placement==='before'?' · avant et pendant':' · pendant AutoMix'):gm.recovery?' · annonce locale':'')+'</b><span>'+time(gm.displayStart??gm.w0)+' → '+time(gm.displayEnd??gm.w1)+' · '+(gm.nb?gm.nb+' mesures':g.metrics.events+' attaques')+'</span>';
   const strip=document.createElement('div');strip.className='gm-strip';
   for(const s of gm.stages){const d=document.createElement('span');d.style.flexGrow=String(s.t1-s.t0);d.style.background=GM_COL[gmKind(s)];strip.append(d)}
   const cur=document.createElement('i');cur.id='gmCursor';strip.append(cur);
@@ -1776,7 +1777,7 @@ $('incomingMelody').addEventListener('change',()=>{
   GMS.note='';rePrep(on?'mélodie anticipée activée':'mélodie anticipée désactivée');renderGm(true)
 });
 $('pairPick').addEventListener('change',()=>{const v=$('pairPick').value,cur=S.tracks[S.cur];S.override=v&&cur?{from:cur.id,to:+v}:null;rePrep('titre suivant choisi')});
-$('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;S.played.clear();S.history=[];S.recentTechniques=[];S.recentProfiles=[];S.recentGesturePairs=[];GMS.recentVariants=[];GMS.recentCombinations=[];GMS.recentPlacements=[];GMS.recentPatterns=[];saveDiversity();S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
+$('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;S.played.clear();S.history=[];S.recentTechniques=[];S.recentProfiles=[];S.recentGesturePairs=[];GMS.recentVariants=[];GMS.recentCombinations=[];GMS.recentPlacements=[];GMS.recentPatterns=[];GMS.recentVocalCuts=[];saveDiversity();S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName||'')){e.preventDefault();togglePlay()}});
 // préférences mémorisées
 {const o=ls('order')==='shuffle'?'smart':ls('order');if(o&&['sequence','smart'].includes(o))$('playOrder').value=o;
