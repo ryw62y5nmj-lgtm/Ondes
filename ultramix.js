@@ -11,7 +11,7 @@ const PROFILES=[
  {id:'aerien',order:['other','drums','bass'],times:[.02,.25,.49],effect:'filter'},
  {id:'relance',order:['drums','other','bass'],times:[.10,.32,.50],effect:'cut'}
 ];
-export const ULTRA=Object.freeze({minSec:60,maxSec:90,maxRequestSec:30,maxCloudSec:120,maxCalls:5,pad:.65,overlap:.045,maxStretch:1.28});
+export const ULTRA=Object.freeze({minSec:60,maxSec:90,shortMinSec:40,protectedStretch:1.45,maxRequestSec:30,maxCloudSec:120,maxCalls:5,pad:.65,overlap:.045,maxStretch:1.28});
 const nearest=(a,t)=>{let l=0,r=a.length-1;while(r-l>1){let m=(l+r)>>1;if(a[m]<t)l=m;else r=m}return Math.abs(a[l]-t)<=Math.abs(a[r]-t)?l:r};
 function grid(a){
  const g=a?.grid,b=g?.beats,d=g?.downbeats;
@@ -26,16 +26,44 @@ const profileOf=recent=>[...PROFILES].sort((a,b)=>{
  const score=p=>recent.filter(x=>x===p.id).length+(recent.at(-1)===p.id?10:0);
  return score(a)-score(b);
 })[0];
-function compatibleRates(a,b){
- return a.slice(1).every((x,i)=>{const r=(b[i+1]-b[i])/(x-a[i]);return r>=1/ULTRA.maxStretch&&r<=ULTRA.maxStretch});
+function compatibleRates(a,b,max=ULTRA.maxStretch){
+ return a.slice(1).every((x,i)=>{const r=(b[i+1]-b[i])/(x-a[i]);return r>=1/max&&r<=max});
 }
 const bad=why=>({ok:false,why});
-// Source windows have actual sample-aligned measured downbeats and 4-bar
-// blocks. The last donor block ALWAYS precedes the final native B phrase.
+// A true four-bar output phrase can match 2, 4 or 8 native donor bars.
+// Fractional anchors describe subdivisions, never invented source downbeats.
+function donorBlock(b,start,factor){
+ const native=b.beats.slice(start,start+16*factor+1);
+ if(native.length!==16*factor+1)return null;
+ const source=Array.from({length:17},(_,i)=>{
+  const j=i*factor,k=Math.floor(j),f=j-k;
+  return f?native[k]+f*(native[k+1]-native[k]):native[k];
+ });
+ // Include the actual extra beats of a double-time donor in the warp map.
+ return {source,native,factor};
+}
+function warpAnchors(out,donor){
+ if(donor.factor===2)return {warpOut:Array.from({length:33},(_,j)=>j%2?(out[(j-1)/2]+out[(j+1)/2])/2:out[j/2]),warpSource:donor.native};
+ if(donor.factor===.5)return {warpOut:out.filter((_,j)=>j%2===0),warpSource:donor.native};
+ return {warpOut:out,warpSource:donor.source};
+}
+function phraseChroma(fr,t){return [0,4,8,12].map(i=>barChroma(fr,t[i],t[i+4]));}
+function makeChunks(times,start,T){
+ const chunks=[];let first=0;
+ while(first<times.length){
+  let last=first+1;
+  while(last<times.length&&times[last].at(-1)-times[first][0]+2*ULTRA.pad+2*ULTRA.overlap<26)last++;
+  chunks.push({from:Math.max(0,times[first][0]-start-(first?ULTRA.overlap:0)),to:Math.min(T,times[last-1].at(-1)-start+(last<times.length?ULTRA.overlap:0)),coreFrom:times[first][0]-start,coreTo:times[last-1].at(-1)-start});
+  first=last;
+ }
+ return chunks;
+}
+// Priority: measured harmony, then a protected rhythmic recomposition.
+// A protected plan never overlaps tonal stems from opposing keys.
 export function planUltraMix(A,B,{earliest=0,exitLimit=Infinity,recent=[],aChroma,bChroma}={}){
  const a=grid(A),b=grid(B);
  if(!a||!b)return bad('grilles de mesures insuffisamment fiables');
- if(!aChroma?.length||!bChroma?.length)return bad('harmonie locale non mesurée');
+ const measured=!!(aChroma?.length&&bChroma?.length);
  const aEnd=Math.min(A.audible?.end??A.durationSec,A.durationSec,exitLimit),aStart=Math.max(25,(A.audible?.start??0)+16,earliest);
  const bStart=B.audible?.start??0,bEnd=Math.min(B.audible?.end??B.durationSec,B.durationSec);
  if(!Number.isFinite(aEnd+bEnd))return bad('durées indisponibles');
@@ -43,74 +71,99 @@ export function planUltraMix(A,B,{earliest=0,exitLimit=Infinity,recent=[],aChrom
  for(let e=a.db.length-1;e>=0;e--){
   const end=a.db[e];if(a.beats[end]>aEnd-.35)continue;
   if(aEnd-a.beats[end]>Math.max(7,480/a.bpm))break;
-  for(let n=4;n<=16;n++){ // n 4-bar blocks, within 60–90s
+  for(let n=2;n<=24;n++){
    const start=end-16*n;
    if(start<0||!fourBars(a,start,n*4)||!validBeats(a.beats,start,end))continue;
    const T=a.beats[end]-a.beats[start];
-   if(T<ULTRA.minSec||T>ULTRA.maxSec||a.beats[start]<aStart)continue;
-   // Each four-bar block must fit in a bounded cloud chunk with padding.
-   if(Array.from({length:n},(_,k)=>a.beats[start+16*(k+1)]-a.beats[start+16*k]).some(x=>x+2*ULTRA.pad+2*ULTRA.overlap>ULTRA.maxRequestSec))continue;
-   options.push({start,end,n,T,score:Math.abs(T-72)+.5*(aEnd-a.beats[end])});
+   if(T<ULTRA.shortMinSec||T>ULTRA.maxSec||a.beats[start]<aStart)continue;
+   const times=Array.from({length:n},(_,i)=>a.beats.slice(start+16*i,start+16*i+17));
+   if(times.some(t=>t.at(-1)-t[0]+2*ULTRA.pad+2*ULTRA.overlap>ULTRA.maxRequestSec))continue;
+   const chunks=makeChunks(times,a.beats[start],T);
+   if(chunks.length+1>ULTRA.maxCalls)continue;
+   const aCost=chunks.reduce((n,c)=>n+c.to-c.from+2*ULTRA.pad,0);
+   options.push({start,end,n,T,times,chunks,aCost,score:Math.abs(T-66)+.5*(aEnd-a.beats[end])});
   }
  }
  options.sort((x,y)=>x.score-y.score);
- if(!options.length)return bad('pas de fenêtre de 60 à 90 s avant la fin');
- const profile=profileOf(recent),bars=(fr,t)=>[0,4,8,12].map(i=>barChroma(fr,t[i],t[i+4]));
- for(const w of options.slice(0,12)){
-  const aTimes=Array.from({length:w.n},(_,i)=>a.beats.slice(w.start+16*i,w.start+16*i+17));
-  const aBars=aTimes.map(t=>bars(aChroma,t));
-  // Try banks of two distinct 4-bar blocks, then one. Include two
-  // chronological return bars and context, all within one separation call.
-  let best=null;
-  for(const bankBars of [8,4])for(const start of b.db){
-   const end=start+bankBars*4,ret=end+8;
+ if(!options.length)return bad('pas de fenêtre musicale d’au moins 40 s avant la fin');
+ const profile=profileOf(recent),banks=[];
+ // Evaluate octave-related tempos on actual beat grids, with bounded stretching.
+ for(const factor of [1,2,.5]){
+  const nominal=a.bpm*factor/b.bpm;
+  if(nominal<1/ULTRA.protectedStretch||nominal>ULTRA.protectedStretch)continue;
+  for(const count of [2,1])for(const start of b.db){
+   const bankBars=4*factor*count,end=start+bankBars*4,ret=end+8;
    if(!validBeats(b.beats,start,ret)||!fourBars(b,start,bankBars+2))continue;
    const startTime=b.beats[start],endTime=b.beats[ret];
-   if(startTime<bStart||startTime>bStart+30||endTime>bEnd-2||endTime-startTime+2*ULTRA.pad>ULTRA.maxRequestSec)continue;
-   const bank=Array.from({length:bankBars/4},(_,j)=>b.beats.slice(start+16*j,start+16*j+17));
-   const bBars=bank.map(t=>bars(bChroma,t));
-   const chosen=[];let score=0,okay=true;
-   for(let i=0;i<w.n;i++){
-    const final=i===w.n-1;
-    const c=bank.map((t,j)=>({j,h:harmScore(aBars[i],bBars[j],0)}))
-     .filter(x=>(!final||x.j===bank.length-1)&&compatibleRates(aTimes[i],bank[x.j])&&grandMixHarmonyOk(x.h))
-     .sort((x,y)=>(y.h.score-(chosen.at(-1)===y.j?.14:0))-(x.h.score-(chosen.at(-1)===x.j?.14:0)));
-    if(!c.length){okay=false;break}
-    chosen.push(c[0].j);score+=c[0].h.score;
-   }
-   if(!okay)continue;
-   score=score/w.n+(bank.length===2?.06:0)-.002*(startTime-bStart);
-   if(!best||score>best.score)best={score,bank,chosen,returnBeats:b.beats.slice(end,ret+1)};
+   const cost=endTime-startTime+2*ULTRA.pad;
+   if(startTime<bStart||startTime>bStart+30||endTime>bEnd-2||cost>ULTRA.maxRequestSec)continue;
+   const bank=Array.from({length:count},(_,j)=>donorBlock(b,start+16*factor*j,factor));
+   if(bank.some(x=>!x))continue;
+   // Prefer audible, rhythmically active donor passages over a quiet intro.
+   // Analysis activity is a ranking hint, not proof of stem availability.
+   const activity=B.perBar?.activity;
+   const rhythm=bank.map((_,j)=>{
+    const from=b.db.indexOf(start+16*factor*j),values=activity?.slice(from,from+4*factor).filter(Number.isFinite)||[];
+    return values.length?values.reduce((sum,v)=>sum+clamp(v,0,1),0)/values.length:.5;
+   });
+   banks.push({bank,factor,returnBeats:b.beats.slice(end,ret+1),cost,startTime,rhythm,bBars:measured?bank.map(t=>phraseChroma(bChroma,t.source)):null});
   }
-  if(!best)continue;
-  const start=a.beats[w.start],end=a.beats[w.end],lastBeat=a.beats[w.end]-a.beats[w.end-1];
-  const blocks=aTimes.map((t,i)=>({out:t.map(x=>x-start),source:best.bank[best.chosen[i]],bank:best.chosen[i]}));
-  const chunks=[];let first=0;
-  while(first<blocks.length){
-   let last=first+1;
-   while(last<blocks.length&&blocks[last].out.at(-1)-blocks[first].out[0]+2*ULTRA.pad+2*ULTRA.overlap<26)last++;
-   chunks.push({from:Math.max(0,blocks[first].out[0]-(first?ULTRA.overlap:0)),to:Math.min(w.T,blocks[last-1].out.at(-1)+(last<blocks.length?ULTRA.overlap:0)),coreFrom:blocks[first].out[0],coreTo:blocks[last-1].out.at(-1)});
-   first=last;
-  }
-  const bankFrom=best.bank[0][0],bankTo=best.returnBeats.at(-1),request=(bankTo-bankFrom+2*ULTRA.pad)+chunks.reduce((n,c)=>n+c.to-c.from+2*ULTRA.pad,0);
-  if(chunks.length+1>ULTRA.maxCalls||request>ULTRA.maxCloudSec)continue;
-  // Voice disappears in the final two measured bars, then B returns
-  // to native speed over one bar and plays one native bar at the exact
-  // source sample before handing off to native playback.
-  const vocalStart=a.beats[w.end-8]-start;
-  const returnOut=[0];
-  for(let i=0;i<8;i++){
-   const native=best.returnBeats[i+1]-best.returnBeats[i];
-   const q=i>=4?1:smooth(i/3);
-   returnOut.push(returnOut.at(-1)+native*q+lastBeat*(1-q));
-  }
-  const effectBeat=a.beats[w.end-2]-start;
-  return {ok:true,start,end,span:w.T,profile,blocks,chunks,bankFrom,bankTo,returnBeats:best.returnBeats,returnOut,vocalStart,effectBeat,
-   nativeAt:returnOut[4],resume:best.returnBeats.at(-1),T:w.T+returnOut.at(-1),barCount:w.n*4,requestSec:request,cloudCalls:chunks.length+1,tempoA:a.bpm,tempoB:b.bpm};
  }
- return bad('aucune banque de phrases compatible avec les accords et le tempo');
+ if(!banks.length)return bad('aucune banque de mesures compatible avec le tempo et le budget audio');
+ // Try long harmonic, long protected, then shorter windows in the same order.
+ for(const long of [true,false])for(const mode of ['harmonic','protected']){
+  if(mode==='harmonic'&&!measured)continue;
+  for(const w of options.filter(w=>(w.T>=ULTRA.minSec)===long)){
+   const aBars=measured?w.times.map(t=>phraseChroma(aChroma,t)):null;
+   let best=null;
+   for(const candidate of banks){
+    const {bank,bBars,cost,startTime,rhythm}=candidate;
+    if(w.aCost+cost>ULTRA.maxCloudSec)continue;
+    const chosen=[];let score=0,okay=true;
+    for(let i=0;i<w.n;i++){
+     const final=i===w.n-1;
+     const c=bank.map((t,j)=>({j,h:measured?harmScore(aBars[i],bBars[j],0):{score:0},rate:(t.source.at(-1)-t.source[0])/(w.times[i].at(-1)-w.times[i][0])}))
+      .filter(x=>(!final||x.j===bank.length-1)&&((m)=>compatibleRates(m.warpOut,m.warpSource,mode==='harmonic'?ULTRA.maxStretch:ULTRA.protectedStretch))(warpAnchors(w.times[i],bank[x.j]))&&(mode==='protected'||grandMixHarmonyOk(x.h)))
+      .map(x=>({...x,rank:(mode==='harmonic'?x.h.score:.12*Math.max(0,x.h.score))+.20*rhythm[x.j]-.45*Math.abs(Math.log(x.rate))-(chosen.at(-1)===x.j?.14:0)}))
+      .sort((x,y)=>y.rank-x.rank);
+     if(!c.length){okay=false;break}
+     chosen.push(c[0].j);score+=c[0].rank;
+    }
+    if(!okay)continue;
+    score=score/w.n+(bank.length===2?.06:0)-.002*(startTime-bStart);
+    if(!best||score>best.score)best={...candidate,score,chosen};
+   }
+   if(!best)continue;
+   const start=a.beats[w.start],end=a.beats[w.end],lastBeat=(a.beats[w.end]-a.beats[w.end-1])/best.factor;
+   const blocks=w.times.map((t,i)=>{
+    const d=best.bank[best.chosen[i]],out=t.map(x=>x-start);
+    // For double-time use real donor offbeats as intermediate anchors;
+    // for half-time use only real donor beats, not a fictional attack.
+    const {warpOut,warpSource}=warpAnchors(out,d);
+    return {out,source:d.source,warpOut,warpSource,bank:best.chosen[i]};
+   });
+   const bankFrom=best.bank[0].native[0],bankTo=best.returnBeats.at(-1);
+   const vocalStart=a.beats[w.end-8]-start,tonalSwitch=a.beats[w.end-4]-start;
+   const returnOut=[0];
+   for(let i=0;i<8;i++){
+    const native=best.returnBeats[i+1]-best.returnBeats[i],q=i>=4?1:smooth(i/3);
+    returnOut.push(returnOut.at(-1)+native*q+lastBeat*(1-q));
+   }
+   const effectBeat=a.beats[w.end-(mode==='protected'?6:2)]-start;
+   return {ok:true,start,end,span:w.T,profile,mode,octave:best.factor,blocks,chunks:w.chunks,bankFrom,bankTo,returnBeats:best.returnBeats,returnOut,vocalStart,tonalSwitch,effectBeat,
+    nativeAt:returnOut[4],resume:best.returnBeats.at(-1),T:w.T+returnOut.at(-1),barCount:w.n*4,requestSec:w.aCost+best.cost,cloudCalls:w.chunks.length+1,tempoA:a.bpm,tempoB:b.bpm};
+  }
+ }
+ return bad('aucune banque rythmique mesurée dans les limites de calage et de séparation');
 }
 export function ultraGains(p,t){
+ if(p.mode==='protected'&&t<p.span){
+  const drumStart=p.span*p.profile.times[p.profile.order.indexOf('drums')];
+  const d=smooth((t-drumStart)/Math.min(10,p.span*.18));
+  const leave=1-smooth((t-p.vocalStart)/Math.max(.001,p.tonalSwitch-p.vocalStart));
+  const enter=smooth((t-p.tonalSwitch)/Math.max(.001,p.span-p.tonalSwitch));
+  return {a:{vocals:leave,drums:1-d,bass:leave,other:leave},b:{vocals:0,drums:d,bass:enter,other:enter}};
+ }
  const a={vocals:1-smooth((t-p.vocalStart)/Math.max(.001,p.span-p.vocalStart))},b={vocals:0};
  for(let i=0;i<3;i++){
   const r=p.profile.order[i],v=smooth((t-p.span*p.profile.times[i])/Math.min(10,p.span*.18));
@@ -122,7 +175,7 @@ export function ultraGains(p,t){
 export function ultraSourceAt(p,t){
  if(t>=p.span)return interp(p.returnOut,p.returnBeats,t-p.span);
  const block=p.blocks.find(b=>t<b.out.at(-1))||p.blocks.at(-1);
- return interp(block.out,block.source,t);
+ return interp(block.warpOut||block.out,block.warpSource||block.source,t);
 }
 function interp(x,y,t){
  if(t<=x[0])return y[0]+(t-x[0])*(y[1]-y[0])/(x[1]-x[0]);
@@ -147,7 +200,7 @@ function warpBank(bank,sr,out,source,extra=0,roles=ROLES){
  const rate=t=>{let i=1;while(i<o.length-1&&t>o[i])i++;return (s[i]-s[i-1])/(o[i]-o[i-1])};
  if(roles.length===ROLES.length){
   const lo=clamp(Math.round(s[0]*sr),0,bank.ref.L.length),hi=clamp(Math.round(s.at(-1)*sr),lo,bank.ref.L.length);
-  for(const k of ROLES)if(rms(bank.stems[k].L,bank.stems[k].R,lo,hi)<.0025)throw Error('Bloc instrumental inaudible ('+k+')');
+  for(const k of ROLES)if(k==='drums'&&rms(bank.stems[k].L,bank.stems[k].R,lo,hi)<.0025)throw Error('Batterie de la banque inaudible');
  }
  const trace=[],positionAt=t=>sr*interp(o,s,t);
  // Only a small padded source segment is analysed per bank; the same
@@ -162,7 +215,7 @@ function bankState(stems,ref,offset,sr,gain){
  if(!validStems(stems,ref.L.length))throw Error('Pistes entrantes incomplètes');
  const instrumental={L:new Float32Array(ref.L.length),R:new Float32Array(ref.L.length)};
  for(const k of ROLES){
-  const v=stems[k];if(rms(v.L,v.R)<.003)throw Error('Piste entrante inaudible ('+k+')');
+  const v=stems[k];if(k==='drums'&&rms(v.L,v.R)<.003)throw Error('Batterie entrante inaudible');
   for(let i=0;i<v.L.length;i++){instrumental.L[i]+=v.L[i];instrumental.R[i]+=v.R[i]}
  }
  return {stems,ref:instrumental,raw:ref,offset,levels:null,onsets:strongOnsets(instrumental.L,instrumental.R,sr),gain};
@@ -181,13 +234,18 @@ function renderChunk(m,bank){
  // at the start even if the separation has reconstruction residual.
  for(let i=0;i<n;i++){
   const t=(clip0+i)/sr,k=abs0-base+i,g=ultraGains(p,t);let l=original.L[k],r=original.R[k];
-  for(const role of ROLES){l-=g.b[role]*A[role].L[k];r-=g.b[role]*A[role].R[k]}
+  for(const role of ROLES){l-=(1-g.a[role])*A[role].L[k];r-=(1-g.a[role])*A[role].R[k]}
   l-=(1-g.a.vocals)*aV.L[k];r-=(1-g.a.vocals)*aV.R[k];
+  if(p.mode==='protected'){
+   let residualL=original.L[k]-aV.L[k],residualR=original.R[k]-aV.R[k];
+   for(const role of ROLES){residualL-=A[role].L[k];residualR-=A[role].R[k]}
+   l-=(1-g.a.vocals)*residualL;r-=(1-g.a.vocals)*residualR;
+  }
   if(t>p.effectBeat){
    const wet=smooth((t-p.effectBeat)/Math.max(.05,p.span-p.effectBeat));
    if(filter){l+=wet*g.a.vocals*(filter.L[k]-aV.L[k]);r+=wet*g.a.vocals*(filter.R[k]-aV.R[k])}
    if(p.profile.effect==='echo'){
-    const d=Math.round((p.span-p.effectBeat)*sr*.25);if(k>=d){const x=.22*wet*(1-smooth((t-p.span+.12)/.12));l+=x*aV.L[k-d];r+=x*aV.R[k-d]}
+    const d=Math.round((p.span-p.effectBeat)*sr*.25);if(k>=d){const x=.22*wet*(p.mode==='protected'?g.a.vocals:1-smooth((t-p.span+.12)/.12));l+=x*aV.L[k-d];r+=x*aV.R[k-d]}
    }
    if(p.profile.effect==='cut'){
     const q=(t-p.effectBeat)/Math.max(.001,p.span-p.effectBeat),gate=1-.65*Math.sin(Math.PI*clamp(q,0,1))**2;
@@ -201,7 +259,7 @@ function renderChunk(m,bank){
  for(let bi=0;bi<p.blocks.length;bi++){
   const b=p.blocks[bi],bs=Math.round(b.out[0]*sr),be=Math.round(b.out.at(-1)*sr),over=bi<p.blocks.length-1?edgeN:0;
   if(be+over<=clip0||bs>=clip0+n)continue;
-  const warped=warpBank(bank,sr,b.out,b.source,edgeN/sr);
+  const warped=warpBank(bank,sr,b.warpOut||b.out,b.warpSource||b.source,edgeN/sr);
   if(bi===p.blocks.length-1&&to>=p.span-.0001){
    const offset=be-bs;
    bank.spliceTail={L:new Float32Array(edgeN),R:new Float32Array(edgeN)};
@@ -270,10 +328,12 @@ export async function buildUltraMix({engine,A,B,separate,earliest,exitLimit,rece
  const check=deadline=>{if(cancelled())throw Error('UltraMix remplacé');if(Number.isFinite(deadline)&&position()>deadline-2)throw Error('UltraMix prêt trop tard')};
  try{
   check();const sr=A.buffer.sampleRate;if(B.buffer.sampleRate!==sr)return bad('fréquences audio différentes');
-  const gA=await precomputeGrandMixChroma(A,engine,chroma,{cancelled,loadChroma,saveChroma});check();
-  const gB=await precomputeGrandMixChroma(B,engine,chroma,{cancelled,loadChroma,saveChroma});check();
+  const getChroma=async(track)=>{try{return await precomputeGrandMixChroma(track,engine,chroma,{cancelled,loadChroma,saveChroma})}catch(e){check();log('UltraMix · harmonie non mesurée, relais protégé');return null}};
+  const gA=await getChroma(A);check();
+  const gB=await getChroma(B);check();
   const p=planUltraMix(A.analysis,B.analysis,{earliest:Math.max(earliest,position()+3),exitLimit,recent,aChroma:gA,bChroma:gB});
   if(!p.ok)return p;
+  log('UltraMix · '+(p.mode==='protected'?'relais rythmique protégé':'recomposition harmonique')+' · '+Math.round(p.span)+' s');
   if(p.T*sr>4.8e6)return bad('limite mémoire du rendu UltraMix');
   const sep=async(x,label)=>{check(p.start);if(x.L.length>ULTRA.maxRequestSec*sr||usedCalls>=ULTRA.maxCalls||usedSec+x.L.length/sr>ULTRA.maxCloudSec)throw Error('budget séparation dépassé');usedCalls++;usedSec+=x.L.length/sr;log(label);const s=await separate(x.L,x.R,sr,Math.max(1,p.start-position()-2));check(p.start);return s};
   // One donor bank, sequential bounded A chunks, no parallel cloud jobs.

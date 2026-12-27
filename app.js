@@ -8,7 +8,7 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {buildUltraMix,ultraGains,ultraSourceAt} from './ultramix.js?v=2612270600';
+import {buildUltraMix,ultraGains,ultraSourceAt} from './ultramix.js?v=2612270800';
 import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612270500';
 import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612270700';
 
@@ -48,7 +48,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612270600');
+  const worker=createEngine('engine-worker.js?v=2612270800');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -86,7 +86,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612270600'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612270800'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -962,10 +962,10 @@ function makeUltraResult(r){
   buffer.copyToChannel(r.L,0);buffer.copyToChannel(r.R,1);
   const pts=side=>Array.from({length:Math.ceil(u.T*2)+1},(_,i)=>{const t=Math.min(u.T,i/2),g=ultraGains(u,t)[side];return {t,v:(g.vocals+g.drums+g.bass+g.other)/4}});
   const plan={ultra:u,technique:'UltraMix',align:true,clipStart:u.start,exit:{time:u.start},entry:{time:u.bankFrom},preSec:0,
-    T:u.T,Lo:u.span,inputSpan:u.bankTo-u.bankFrom,tempo:{tA:u.tempoA,tB:u.tempoB,k:1},rate:{points:[[0,u.tempoA/u.tempoB],[u.span,u.tempoA/u.tempoB],[u.T,1]]},
+    T:u.T,Lo:u.span,inputSpan:u.bankTo-u.bankFrom,tempo:{tA:u.tempoA,tB:u.tempoB,k:1/(u.octave||1)},rate:{points:[[0,u.tempoA*(u.octave||1)/u.tempoB],[u.span,u.tempoA*(u.octave||1)/u.tempoB],[u.T,1]]},
     automation:[{target:'A.gain',points:pts('a')},{target:'B.gain',points:pts('b')}],
     effects:[{type:'ultraVoice',gesture:u.profile.effect,start:u.effectBeat,end:u.span},{type:'tempoBack',start:u.span,end:u.span+u.nativeAt}],
-    explanation:['Réarrangement sur '+u.barCount+' mesures · '+(new Set(u.blocks.map(b=>b.bank)).size)+' blocs sources distincts','Relais vocal puis lecture native à '+time(u.resume)],
+    explanation:[(u.mode==='protected'?'Relais rythmique protégé · tonalités séparées · ':'Recomposition harmonique · ')+'Réarrangement sur '+u.barCount+' mesures · '+(new Set(u.blocks.map(b=>b.bank)).size)+' blocs sources distincts','Relais vocal puis lecture native à '+time(u.resume)],
     verifier:{passed:true,truePeakDb:20*Math.log10(r.metrics.peak)},ultraMetrics:r.metrics};
   return {plan,buffer,resume:u.resume};
 }
@@ -989,7 +989,7 @@ async function prepareUltraMix(gen,signal,worker){
     const old=S.mix;
     S.mix={i,j,res:makeUltraResult(r),inten:intensityFor(i,j)};
     if(!scheduleMix()){S.mix=old;ultraInfo('UltraMix prêt trop tard · raccord précédent conservé');return}
-    ultraInfo('UltraMix prêt · '+Math.round(r.plan.span)+' s de recomposition · relais vers '+time(r.plan.resume));
+    ultraInfo('UltraMix prêt · '+Math.round(r.plan.span)+' s · '+(r.plan.mode==='protected'?'relais rythmique protégé':'recomposition harmonique')+' · relais vers '+time(r.plan.resume));
     prepLog('UltraMix · '+r.metrics.cloudCalls+' fenêtres de séparation · '+Math.round(r.metrics.requestSec)+' s maximum traitées');renderAll();
   }catch(e){if(gen===P.gen&&!signal.aborted)ultraInfo('UltraMix indisponible : '+String(e.message||e).slice(0,100)+' · raccord précédent conservé')}
 }
@@ -1361,11 +1361,11 @@ function renderMix(){
   }
   if(m.res.plan.ultra){
     const p=m.res.plan,u=p.ultra;
-    $('strategyName').textContent='UltraMix · '+({groove:'Groove',aerien:'Aérien',relance:'Relance'})[u.profile.id];
+    $('strategyName').textContent='UltraMix · '+(u.mode==='protected'?'Relais protégé · ':'')+({groove:'Groove',aerien:'Aérien',relance:'Relance'})[u.profile.id];
     $('overlapDuration').textContent=seconds(u.T);
     $('loopCount').textContent=u.blocks.length+' blocs de 4 mesures';
-    $('mixReason').textContent='Recomposition sur '+u.barCount+' mesures · voix sortante puis relais vocal';
-    $('tempoRoute').textContent='Tempo '+frNum(u.tempoA)+' → '+frNum(u.tempoB)+' BPM · reprise native à '+time(u.resume);
+    $('mixReason').textContent='Recomposition sur '+u.barCount+' mesures · '+(u.mode==='protected'?'batterie synchronisée puis relais des tonalités':'voix sortante puis relais vocal');
+    $('tempoRoute').textContent='Tempo '+frNum(u.tempoA)+' → '+frNum(u.tempoB)+' BPM · '+(u.octave===2?'double temps · ':u.octave===.5?'demi-temps · ':'')+'reprise native à '+time(u.resume);
     $('graphLabel').textContent='Part des pistes A / B dans le réarrangement';
     $('stemStatus').textContent='Rendu vérifié · pic '+frNum(p.verifier.truePeakDb)+' dB · '+p.ultraMetrics.cloudCalls+' fenêtres';
     $('planDetail').textContent=p.explanation.join(' · ');
@@ -1735,7 +1735,7 @@ function frame(){
     const p=sc.plan,u=p.ultra;dt=clamp(ctx.currentTime-sc.tClip,0,u.T);
     const g=ultraGains(u,dt);va=Object.values(g.a).reduce((a,b)=>a+b,0)/4;vb=Object.values(g.b).reduce((a,b)=>a+b,0)/4;
     pos=Math.min(u.end,u.start+dt);bPos=ultraSourceAt(u,dt);
-    aTempo=u.tempoA;bTempo=dt<u.span?u.tempoA:u.tempoA+(u.tempoB-u.tempoA)*clamp((dt-u.span)/u.nativeAt,0,1);
+    aTempo=u.tempoA;const matched=u.tempoA*(u.octave||1);bTempo=dt<u.span?matched:matched+(u.tempoB-matched)*clamp((dt-u.span)/u.nativeAt,0,1);
     $('transitionPhase').textContent=dt<u.vocalStart?'UltraMix · recomposition':dt<u.span?'UltraMix · relais vocal':'UltraMix · retour natif';
     $('transitionClock').textContent=time(dt)+' / '+time(u.T);$('mixProgress').value=dt/u.T;
     setCycle('En cours');drawGraph(p,dt);$('outTempo').textContent=playedTempo(a,aTempo);$('inTempo').textContent=playedTempo(nxt,bTempo);
