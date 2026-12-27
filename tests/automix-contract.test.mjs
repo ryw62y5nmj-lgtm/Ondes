@@ -17,7 +17,7 @@ test('contrat AutoMix: toutes les propositions alignées durent 19–20s, balaye
   const r=planTransition(x,y,'equilibre',opts);assert.ok(r.ok,a+' → '+b+': '+r.reason);
   for(const p of r.plans){
    assert.deepEqual(autoMixContractViolations(p),[],JSON.stringify([a,b,p.technique]));
-   assert.ok(p.align&&p.fixedAutoMix&&p.T>=19&&p.T<=20&&p.bands);
+   assert.ok(p.align&&p.fixedAutoMix&&p.T>=19&&p.T<=20&&p.spectralSweep&&!p.bands);
    assert.ok(p.Lo<p.T&&p.rate.points.at(-1)[1]===1);
    const wanted=p.overlapBars/p.tempo.k*240/p.tempo.tB;
    assert.ok(Math.abs(integrate(p.rate.points,p.Lo)-wanted)<.02,JSON.stringify([a,b,p.tempo,p.overlapBars,wanted,integrate(p.rate.points,p.Lo)]));
