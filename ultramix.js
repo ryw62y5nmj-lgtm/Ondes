@@ -340,73 +340,86 @@ function gestureBus(L,R,sr,g){
  }
  return {L:l,R:r};
 }
+// A quiet optional stem must never force its original counterpart out.
+ // The donor's drums remain compulsory: phase evidence cannot be invented.
+const ROLE_FLOOR=.0025;
+function audibleRole(stem,gain,sr){
+ const all=rms(stem.L,stem.R)*gain;
+ if(!Number.isFinite(all)||all<ROLE_FLOOR)return false;
+ // A long breakdown is not a suitable replacement. Allow normal musical
+ // rests, but require measurable content in at least half the phrase.
+ const step=Math.max(1,Math.round(sr*1.5));let heard=0,total=0;
+ for(let i=0;i<stem.L.length;i+=step){const end=Math.min(stem.L.length,i+step);if(end-i<step*.3&&total)continue;total++;if(rms(stem.L,stem.R,i,end)*gain>=ROLE_FLOOR)heard++}
+ return heard>=Math.ceil(total/2);
+}
+function availableRoles(block,warped,bank,sr){
+ if(!audibleRole(warped.drums,bank.gain,sr))throw Error('batterie donneur inaudible');
+ return block.roles.filter(role=>role==='drums'||audibleRole(warped[role],bank.gain,sr));
+}
 function renderChunk(m,banks){
  const {sr,plan:p,from,to,offset,gainA,sampleCount}=m,n=Math.round(to*sr)-Math.round(from*sr);
  const A=unpackStems(m.stemPCM,sampleCount,ALL_ROLES,'Pistes A');
  const original=unpackStems(m.originalPCM,sampleCount,['native'],'Signal original').native;
  const L=new Float32Array(n),R=new Float32Array(n),BL=new Float32Array(n),BR=new Float32Array(n),clip0=Math.round(from*sr),base=Math.round(p.start*sr)-Math.round(offset*sr)+clip0;
- // Raw residual is only used on native edges. During recomposition it
- // is suppressed to avoid a hidden original bass in the instrumental bus.
- let blockIndex=0,block=p.blocks[0],bass=block.roles.includes('bass'),other=block.roles.includes('other');
- for(let i=0;i<n;i++){
-  const k=base+i,t=(clip0+i)/sr;
-  while(blockIndex<p.blocks.length-1&&t>=block.out.at(-1)){block=p.blocks[++blockIndex];bass=block.roles.includes('bass');other=block.roles.includes('other')}
-  const v=envelope(block,t),ab=bass?1-smooth(v*2):1,ao=other?1-v:1,ad=1-v,wet=Math.max(v,1-ab);
-  const d=A.drums,o=A.other,b=A.bass,voice=A.vocals;
-  const residualL=original.L[k]-voice.L[k]-d.L[k]-o.L[k]-b.L[k],residualR=original.R[k]-voice.R[k]-d.R[k]-o.R[k]-b.R[k];
-  L[i]=(residualL*(1-wet)+ad*d.L[k]+ao*o.L[k])*gainA;
-  R[i]=(residualR*(1-wet)+ad*d.R[k]+ao*o.R[k])*gainA;
-  BL[i]=ab*b.L[k]*gainA;BR[i]=ab*b.R[k]*gainA;
- }
- const aOns=strongOnsets(A.drums.L,A.drums.R,sr);
- const phase=[];
+ const aOns=strongOnsets(A.drums.L,A.drums.R,sr),phase=[],resolved=[];
  for(const b of p.blocks){
   const bs=Math.round(b.out[0]*sr),be=Math.round(b.out.at(-1)*sr);
   if(be<=clip0||bs>=clip0+n)continue;
   const bank=banks.get(b.donor);if(!bank)throw Error('banque absente');
   const warped=warpBank(bank,sr,b.warpOut,b.warpSource,0,b.roles);
   const donor=ultraPhaseEvidence(strongOnsets(warped.drums.L,warped.drums.R,sr),b.warpOut.map(t=>t-b.warpOut[0]),sr);
-  // Only test the full phrase in its owning chunk (overlap edge may not
-  // contain all of its native A samples).
-  if(bs>=clip0&&be<=clip0+n){
+  const owns=bs>=clip0&&be<=clip0+n;
+  if(owns){
    const native=ultraPhaseEvidence(aOns,b.out.map(t=>p.start+t-offset),sr);
    if(!native.valid||!donor.valid||Math.abs(native.center-donor.center)>35)throw Error('calage de phrase non confirmé : '+b.donor);
    phase.push({donor:b.donor,native,warped:donor});
   }
-  const levels=Object.fromEntries(b.roles.map(role=>{
-   const lo=clamp(base+bs-clip0,0,A[role].L.length),hi=clamp(lo+be-bs,lo,A[role].L.length),
-    a=rms(A[role].L,A[role].R,lo,hi)*gainA,d=rms(warped[role].L,warped[role].R)*bank.gain;
-   if(d<.0025)throw Error('piste donneur inaudible : '+role);
-   const db=20*Math.log10(Math.max(.003,a)/d);
-   return [role,10**(clamp(db,-4,4)/20)];
-  }));
+  const lo=clamp(base+bs-clip0,0,A.drums.L.length),hi=clamp(lo+be-bs,lo,A.drums.L.length);
+  const levels={},roles=availableRoles(b,warped,bank,sr).filter(role=>{
+   const a=rms(A[role].L,A[role].R,lo,hi)*gainA,d=rms(warped[role].L,warped[role].R)*bank.gain;
+   // If the maximum safe makeup gain still leaves an optional donor more
+   // than 12 dB below A, preserve A rather than carving a hole in the mix.
+   if(owns&&role!=='drums'&&d*10**(.2)<a*.25)return false;
+   levels[role]=10**(clamp(20*Math.log10(Math.max(.003,a)/d),-4,4)/20);
+   return true;
+  });
+  if(owns)resolved.push({start:b.out[0],donor:b.donor,roles});
+  const bass=roles.includes('bass'),other=roles.includes('other');
   for(let i=Math.max(0,bs-clip0);i<Math.min(n,be-clip0);i++){
-   const k=clip0+i-bs,v=envelope(b,(clip0+i)/sr);
-   for(const role of b.roles){const g=(role==='bass'?smooth(v*2-1):v)*bank.gain*levels[role];if(role==='bass'){BL[i]+=g*(warped[role].L[k]||0);BR[i]+=g*(warped[role].R[k]||0)}else{L[i]+=g*(warped[role].L[k]||0);R[i]+=g*(warped[role].R[k]||0)}}
+   const k=base+i,t=(clip0+i)/sr,j=clip0+i-bs,v=envelope(b,t),ab=bass?1-smooth(v*2):1,ao=other?1-v:1,ad=1-v,wet=Math.max(v,1-ab);
+   const d=A.drums,o=A.other,bassA=A.bass,voice=A.vocals;
+   const residualL=original.L[k]-voice.L[k]-d.L[k]-o.L[k]-bassA.L[k],residualR=original.R[k]-voice.R[k]-d.R[k]-o.R[k]-bassA.R[k];
+   L[i]=(residualL*(1-wet)+ad*d.L[k]+ao*o.L[k])*gainA;
+   R[i]=(residualR*(1-wet)+ad*d.R[k]+ao*o.R[k])*gainA;
+   BL[i]=ab*bassA.L[k]*gainA;BR[i]=ab*bassA.R[k]*gainA;
+   for(const role of roles){const g=(role==='bass'?smooth(v*2-1):v)*bank.gain*levels[role];if(role==='bass'){BL[i]+=g*(warped[role].L[j]||0);BR[i]+=g*(warped[role].R[j]||0)}else{L[i]+=g*(warped[role].L[j]||0);R[i]+=g*(warped[role].R[j]||0)}}
   }
  }
  let bus={L,R};
  for(const g of p.gestures){if(g.start>=from&&g.end<=to)bus=gestureBus(bus.L,bus.R,sr,{...g,start:g.start-from})}
  for(let i=0;i<n;i++){bus.L[i]+=A.vocals.L[base+i]*gainA+BL[i];bus.R[i]+=A.vocals.R[base+i]*gainA+BR[i]}
- return {...bus,phase,transfer:[bus.L.buffer,bus.R.buffer]};
+ return {...bus,phase,resolved,transfer:[bus.L.buffer,bus.R.buffer]};
 }
 const activeBanks=new Map();
 function verifyBankBlocks(bank,blocks,sr){
+ const roles=[];
  for(const b of blocks){
-  const warped=warpBank(bank,sr,b.warpOut,b.warpSource,0,['drums']);
+  const warped=warpBank(bank,sr,b.warpOut,b.warpSource,0,b.roles);
   const evidence=ultraPhaseEvidence(strongOnsets(warped.drums.L,warped.drums.R,sr),b.warpOut.map(t=>t-b.warpOut[0]),sr);
   if(!evidence.valid)throw Error('calage donneur non confirmé');
+  roles.push({start:b.out[0],donor:b.donor,roles:availableRoles(b,warped,bank,sr)});
  }
+ return roles;
 }
 export const ultraOps={
  ultraInit(m){
   const bank=stemBank(m);
-  verifyBankBlocks(bank,m.blocks,m.sr);
-  activeBanks.set(m.bank.key,bank);return {}
+  const resolved=verifyBankBlocks(bank,m.blocks,m.sr);
+  activeBanks.set(m.bank.key,bank);return {resolved}
  },
  ultraValidate(m){
   const bank=activeBanks.get(m.key);if(!bank)throw Error('banque absente');
-  verifyBankBlocks(bank,m.blocks,m.sr);return {}
+  return {resolved:verifyBankBlocks(bank,m.blocks,m.sr)}
  },
  ultraDrop(m){activeBanks.delete(m.key);return {}},
  ultraChunk(m){return renderChunk(m,activeBanks)},
@@ -451,6 +464,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const s=await separate(x.L,x.R,sr,Math.max(1,deadline-position()-2));check(deadline);return s;
   };
   let clickRef=2;
+  const resolveRoles=(blocks,entries)=>{for(const entry of entries||[]){const b=blocks.find(b=>b.donor===entry.donor&&b.out[0]===entry.start);if(!b)continue;const omitted=b.roles.filter(k=>!entry.roles.includes(k));if(omitted.length){b.roles=entry.roles.slice();b.heldRoles=[...new Set([...(b.heldRoles||[]),...omitted])];log('UltraMix · ' + omitted.map(k=>k==='bass'?'basse':'instruments').join(' + ')+' de A conservée(s) · donneur trop faible')}}};
   const prepareBank=async bank=>{
    const t=ranked.find(r=>r.track.key===bank.key).track;
    // Decode one donor at a time; only its bounded window reaches the cloud.
@@ -459,7 +473,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const stems=await sep(x,'UltraMix · donneur '+bank.name,p.start);
    if(!validStems(stems,x.L.length))throw Error('pistes donneur incomplètes');
    const sampleCount=x.L.length,stemPCM=packStems(stems,ROLES);
-   await engine.call({op:'ultraInit',sr,bank,blocks:p.blocks.filter(b=>b.donor===bank.key),stemPCM,sampleCount,offset:x.offset,gain:t.gain?.()??1},transferPCM(stemPCM,separate.ownsBuffers));check(p.start);loaded.add(bank.key);
+   const preflight=await engine.call({op:'ultraInit',sr,bank,blocks:p.blocks.filter(b=>b.donor===bank.key),stemPCM,sampleCount,offset:x.offset,gain:t.gain?.()??1},transferPCM(stemPCM,separate.ownsBuffers));check(p.start);resolveRoles(p.blocks,preflight.resolved);loaded.add(bank.key);
   };
   // If D fails, keep C's already prepared exact bank. No fresh cloud budget
   // on retries; no repeated A separation.
@@ -476,7 +490,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    for(const candidate of recovery.plans){
     check();if(position()>candidate.start-2)continue;
     try{
-     await engine.call({op:'ultraValidate',key:bank.key,sr,blocks:candidate.blocks});check();
+     const validated=await engine.call({op:'ultraValidate',key:bank.key,sr,blocks:candidate.blocks});check();resolveRoles(candidate.blocks,validated.resolved);
      if(position()>candidate.start-2){failure='préparation trop tardive';continue}
      p=candidate;break;
     }catch(e){check();failure=String(e.message||e);log('UltraMix · repli : '+failure)}
@@ -498,7 +512,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const sampleCount=x.L.length;
    if(!validStems(stems,sampleCount))throw Error('Pistes A incomplètes avant rendu');
    const stemPCM=packStems(stems,ALL_ROLES),originalPCM=[pcmBuffer(x.L),pcmBuffer(x.R)];
-   const r=await engine.call({op:'ultraChunk',sr,plan:p,stemPCM,originalPCM,sampleCount,offset:x.offset,from:c.from,to:c.to,gainA},copyTransport?[]:[...new Set([...originalPCM,...transferPCM(stemPCM,separate.ownsBuffers)])]);check(p.start);pPhase.push(...r.phase);
+   const r=await engine.call({op:'ultraChunk',sr,plan:p,stemPCM,originalPCM,sampleCount,offset:x.offset,from:c.from,to:c.to,gainA},copyTransport?[]:[...new Set([...originalPCM,...transferPCM(stemPCM,separate.ownsBuffers)])]);check(p.start);pPhase.push(...r.phase);resolveRoles(p.blocks,r.resolved);
    const off=Math.round(c.from*sr),end=Math.min(N,off+r.L.length);
    for(let j=off;j<end;j++){
     const t=j/sr,w=i&&t<c.coreFrom+ULTRA.overlap?smooth((t-c.from)/Math.max(.001,c.coreFrom+ULTRA.overlap-c.from)):1;

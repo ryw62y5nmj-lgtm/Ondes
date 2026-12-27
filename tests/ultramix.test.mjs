@@ -192,3 +192,52 @@ test('71.5 BPM: recovery uses a real four-bar phrase under the remaining single-
  assert.equal(p.barCount,4);assert.ok(Math.abs(p.T-x)<1e-8);assert.ok(p.requestSec<=16);
  assert.equal(p.cloudCalls,1);assert.equal(p.donors[0].key,'C');
 });
+test('quiet or silent donor bass keeps original A bass at unity and does not invalidate the full UltraMix',async()=>{
+ const render=async value=>{
+  const h=fixture();let calls=0;
+  const r=await buildUltraMix({...h.build,separate:async(...a)=>{
+   const stems=await h.build.separate(...a);
+   if(++calls<=2){stems.bass.L.fill(value);stems.bass.R.fill(-value)}
+   return stems;
+  }});
+  assert.ok(r.ok,r.why);assert.equal(r.plan.donors.length,2);
+  assert.equal(calls,2+r.plan.chunks.length);assert.equal(r.metrics.cloudCalls,calls);
+  const held=r.plan.blocks.filter(b=>b.heldRoles?.includes('bass'));assert.ok(held.length);
+  for(const b of held){assert.ok(!b.roles.includes('bass'));assert.ok(b.roles.includes('drums'));const g=ultraGains(r.plan,(b.out[0]+b.out.at(-1))/2);assert.equal(g.a.bass,1);assert.equal(g.d.bass,0)}
+  assert.equal(r.metrics.phase.length,r.plan.blocks.length);assert.ok(r.metrics.peak<=PEAK_CEILING*1.006);
+  return {r,h};
+ };
+ const zero=await render(0),quiet=await render(.0005);
+ assert.deepEqual(zero.r.L,quiet.r.L);assert.deepEqual(zero.r.R,quiet.r.R);
+ const end=Math.round(zero.r.plan.resume*4000);assert.deepEqual(zero.r.L.slice(-200),zero.h.a.x.slice(end-200,end));
+});
+test('silent melodic donor and bass preserve A instruments; drums alone still make a verified mix',async()=>{
+ const h=fixture();let calls=0;
+ const r=await buildUltraMix({...h.build,separate:async(...a)=>{
+  const stems=await h.build.separate(...a);
+  if(++calls<=2)for(const k of ['bass','other']){stems[k].L.fill(0);stems[k].R.fill(0)}
+  return stems;
+ }});
+ assert.ok(r.ok,r.why);
+ assert.ok(r.plan.blocks.every(b=>b.roles.length===1&&b.roles[0]==='drums'));
+ for(const b of r.plan.blocks){const g=ultraGains(r.plan,(b.out[0]+b.out.at(-1))/2);assert.equal(g.a.bass,1);assert.equal(g.a.other,1);assert.equal(g.d.bass,0);assert.equal(g.d.other,0)}
+ assert.equal(calls,2+r.plan.chunks.length);
+});
+test('silent drums do not bypass the phase check or request A separation',async()=>{
+ const h=fixture();let calls=0;
+ const r=await buildUltraMix({...h.build,separate:async(...a)=>{
+  const stems=await h.build.separate(...a);calls++;stems.drums.L.fill(0);stems.drums.R.fill(0);return stems;
+ }});
+ assert.equal(r.ok,false);assert.match(r.why,/batterie donneur inaudible/);assert.equal(calls,2);
+});
+test('donor bass above absolute floor but too quiet relative to A is removed before attenuating A',async()=>{
+ const h=fixture();let calls=0;
+ const r=await buildUltraMix({...h.build,separate:async(...a)=>{
+  const stems=await h.build.separate(...a);
+  if(++calls<=2){stems.bass.L.fill(.003);stems.bass.R.fill(.003)}
+  else{stems.bass.L.fill(.08);stems.bass.R.fill(.08)}
+  return stems;
+ }});
+ assert.ok(r.ok,r.why);const held=r.plan.blocks.filter(b=>b.heldRoles?.includes('bass'));assert.ok(held.length);
+ for(const b of held){const g=ultraGains(r.plan,(b.out[0]+b.out.at(-1))/2);assert.equal(g.a.bass,1);assert.equal(g.d.bass,0)}
+});
