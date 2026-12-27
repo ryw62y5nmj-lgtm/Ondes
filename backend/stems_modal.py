@@ -63,6 +63,9 @@ class Stems:
                 access = await client.post(url+"/rest/v1/rpc/my_access",headers=headers,json={})
                 if access.status_code != 200:
                     raise HTTPException(403,"Access unavailable")
+                member = auth.json().get("id")
+                if not member:
+                    raise HTTPException(401,"Invalid account")
                 data = access.json()
                 if not isinstance(data,dict) or not data.get("active"):
                     raise HTTPException(403,"Inactive account")
@@ -80,5 +83,26 @@ class Stems:
                     raw.extend(chunk)
                 if not raw or len(raw)%4:
                     raise HTTPException(400,"Invalid stereo PCM")
+                # Enable only after applying stem_budget_v4.sql and provisioning the
+                # service key in the server secret. Fail closed if configured.
+                if os.environ.get("ONDES_STEM_BUDGET_ENABLED") == "1":
+                    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+                    if not key:
+                        raise HTTPException(503,"Stem quota unavailable")
+                    try:
+                        member_cap = int(os.environ.get("ONDES_USER_MONTH_AUDIO_SEC","7200"))*1000
+                        workspace_cap = int(os.environ.get("ONDES_WORKSPACE_MONTH_AUDIO_SEC","36000"))*1000
+                        audio_ms = (len(raw)*1000+44100*4-1)//(44100*4)
+                        async with httpx.AsyncClient(timeout=10) as client:
+                            quota = await client.post(url+"/rest/v1/rpc/reserve_stem_budget_v4",
+                                headers={"apikey":key,"Authorization":"Bearer "+key},
+                                json={"p_member":member,"p_audio_ms":audio_ms,"p_member_limit_ms":member_cap,
+                                    "p_workspace_limit_ms":workspace_cap})
+                        if quota.status_code != 200:
+                            raise HTTPException(503,"Stem quota unavailable")
+                        if quota.json() is not True:
+                            raise HTTPException(429,"Monthly stem quota reached")
+                    except (httpx.HTTPError,ValueError):
+                        raise HTTPException(503,"Stem quota unavailable")
                 return Response(await run_in_threadpool(separate,raw,fmt,qual),media_type="application/octet-stream")
         return api

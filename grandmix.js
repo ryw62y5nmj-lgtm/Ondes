@@ -1,3 +1,4 @@
+import {tempoRelation,separationBudget} from './intelligence-v4.js';
 import {mathematicalScore,acousticCompatibility} from './mathematical-intelligence.js?v=2612262500';
 /* Ondes — GrandMix.
    Deux titres : la voix reste celle de A et B fournit soit la mélodie,
@@ -9,9 +10,9 @@ import {mathematicalScore,acousticCompatibility} from './mathematical-intelligen
    - le niveau (chaque piste remplacée au niveau de celle qu'elle remplace) ;
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
-import {incomingSourceAt,leadElapsedAtSource,rateIntegral} from './mix-clock.js?v=2612262500';
+import {incomingSourceAt,leadElapsedAtSource,rateIntegral} from './mix-clock.js?v=2612272000';
 import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612262500';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612272000';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
@@ -31,7 +32,7 @@ export const GM={
   chromaCacheEntries:96,chromaCacheBytes:8*1024*1024, // spectres uniquement, jamais de PCM dans ce cache
   marginSec:1.0,        // son d'origine au début du clip, avant le premier changement
   tailSec:0.75,         // son d'origine à la fin du clip, après le retour
-  sepMaxSec:36,         // longueur maximale d'un envoi au serveur de séparation (il en accepte 40)
+  sepMaxSec:30,maxSepCalls:4,maxCloudSec:120, // budget par préparation
   chunkSec:26,          // le passage est séparé et rendu par morceaux de 26 s au plus (mémoire du téléphone)
   sepPadSec:2,        // contexte de part et d'autre de chaque morceau séparé (bords de la séparation)
   vocHpHz:140,          // voix du titre en cours filtrée sous 140 Hz quand la batterie vient d'un autre titre (fuite de grosse caisse)
@@ -49,7 +50,7 @@ export function beatAt(beats,x){ // instant du temps d'indice fractionnaire x (p
   if(x>=n-1)return beats[n-1]+(x-n+1)*(beats[n-1]-beats[n-2]);
   const i=Math.floor(x),f=x-i;return beats[i]+(beats[i+1]-beats[i])*f;
 }
-export function tempoFit(a,b,plan){const tA=plan?.tempo?.tA??a.grid.beatBPM,tB=plan?.tempo?.tB??b.grid.beatBPM;if(!Number.isFinite(tA)||!Number.isFinite(tB)||tA<=0||tB<=0)return null;let best=null;for(const k of Number.isFinite(plan?.tempo?.k)&&plan.tempo.k>0?[plan.tempo.k]:[1,0.5,2]){const gap=tB*k/tA-1;if(!best||Math.abs(gap)<Math.abs(best.gap)-1e-9)best={k,gap}}return best}
+export function tempoFit(a,b,plan){const fit=tempoRelation(plan?.tempo?.tA??a.grid.beatBPM,plan?.tempo?.tB??b.grid.beatBPM,{factors:Number.isFinite(plan?.tempo?.k)&&plan.tempo.k>0?[plan.tempo.k]:[1,.5,2]});return fit?{k:fit.k,gap:fit.gap}:null}
 // Apply the user's cap to the actual deformation of each synchronized deck,
 // symmetrically in both directions. The octave-normalized raw gap is only a
 // fallback when no rate curve exists (for example during an early preview).
@@ -943,12 +944,14 @@ export function eligibleGrandMixVariants({harmonicOk=false,aligned=false,melodyO
 }
 // Après la seule séparation du donneur, tester les pistes réellement présentes.
 // Ne jamais choisir une piste absente ou une combinaison exclue par la phase/harmonie.
-export function chooseAudibleGrandMixVariant(preferred,eligible,stems){
+export function chooseAudibleGrandMixVariant(preferred,eligible,stems,history=[]){
   const rms=role=>{const x=stems?.[role];if(!x?.L||!x?.R||!x.L.length)return 0;let p=0,n=0;for(let i=0;i<Math.min(x.L.length,x.R.length);i+=8){p+=x.L[i]**2+x.R[i]**2;n+=2}return n?Math.sqrt(p/n):0};
   const energy=Object.fromEntries(ROLES.map(r=>[r,rms(r)]));
   const top=Math.max(0,...Object.values(energy));
   const valid=v=>eligible.includes(v)&&GM_VARIANTS[v].every(r=>Number.isFinite(energy[r])&&energy[r]>=Math.max(10**(-55/20),top*.04));
-  return [preferred,'groove','drums','percussion','melody','hybrid'].find(valid)||null;
+  const alternatives=['groove','drums','percussion','melody','hybrid','vocalRelay'].filter(valid);
+  alternatives.sort((a,b)=>history.slice(-6).filter(v=>v===a).length-history.slice(-6).filter(v=>v===b).length);
+  return valid(preferred)?preferred:alternatives[0]||null;
 }
 export function chooseGrandMixVariant({harmonicOk=false,aligned=false,melodyOnly=false,wideTempo=false,vocalRelayOk=false,overlapOnly=false,preferGroove=false,history=[],comboHistory=[],technique='',bias=()=>0}={}){
   const eligible=eligibleGrandMixVariants({harmonicOk,aligned,melodyOnly,wideTempo,vocalRelayOk});
@@ -1057,7 +1060,8 @@ async function buildGrandMixAttempt(o){
   const scheduleAt=Math.min(W.w0,o.incomingPlan?.clipStart??o.incomingPlan.exit.time,o.deadline??Infinity)-GM.marginSec;
   const stop=()=>{if(o.cancelled?.())throw new Error('GrandMix remplacé');if(typeof o.position==='function'&&o.position()>=scheduleAt-1)throw Object.assign(new Error('GrandMix trop tard : passage non programmé'),{code:'GM_LATE'})};
   const timing=partial=>({sepCalls:info.sep,sepMs:Math.round(info.sepMs),durationSec:W.T,ms:Math.round(now()-T0),partial});
-  const sepTimed=async(L,R,sr)=>{stop();const t=now();info.sep++;try{return await separate(L,R,sr,typeof o.position==='function'?Math.max(1,scheduleAt-o.position()-1):120)}finally{info.sepMs+=now()-t}};
+  const budget=separationBudget({maxCalls:GM.maxSepCalls,maxSeconds:GM.maxCloudSec,maxRequest:GM.sepMaxSec});
+  const sepTimed=async(L,R,sr)=>{stop();if(!budget.reserve(L.length/sr))throw Error("GrandMix : budget de séparation atteint");const t=now();info.sep++;try{return await separate(L,R,sr,typeof o.position==='function'?Math.max(1,scheduleAt-o.position()-1):120)}finally{info.sepMs+=now()-t}};
   try{stop();
   const anchor=incomingMelodyAnchor(aa,next.analysis,W,o.incomingPlan);
   if(!anchor)return {ok:false,why:'préambule du titre suivant trop court pour le raccord'};
@@ -1184,7 +1188,7 @@ async function buildGrandMixAttempt(o){
     for(const [i,w] of dWin.entries()){stop();if(!w){DD.push(null);continue}
       const d=DS[i],st=await sepTimed(d.L.slice(w[0]-d.i0,w[1]-d.i0),d.R.slice(w[0]-d.i0,w[1]-d.i0),sr);stop();
       if(k===0&&i===0&&o.recoverVariants){
-        const replacement=chooseAudibleGrandMixVariant(gm.variant,eligibleVariants,st);
+        const replacement=chooseAudibleGrandMixVariant(gm.variant,eligibleVariants,st,o.recentVariants||[]);
         if(!replacement)return {ok:false,why:'aucune piste compatible audible après séparation',metrics:timing(true)};
         if(replacement!==gm.variant){log('GrandMix : '+gm.variant+' → '+replacement+' (piste entrante faible, mêmes pistes calculées)');setVariant(replacement)}
       }
