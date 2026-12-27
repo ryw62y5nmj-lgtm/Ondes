@@ -75,3 +75,18 @@ test('Nuit utilise la même texture, un bouton accessible et une palette isolée
   assert.match(css,/ondes-papier-logo-night.svg/);
   assert.doesNotMatch(css,/data:image|#mixGraph|#waveB\b|#wave\b/);
 });
+
+test('Raccourcis AutoMix/GrandMix et playlist partagent les palettes jour/nuit',()=>{
+  const css=get('paper-night.css'), html=get('index.html');
+  assert.match(html,/paper-night\.css\?v=2612272345/);
+  const shared=':is(#quickAutoMix,#quickGrandMix)[aria-pressed="true"]';
+  assert.ok(css.includes(shared+'{'));
+  assert.ok(css.includes(shared+'>span{'));
+  for(const name of ['paper-mode-on','paper-mode-on-ink','paper-mode-on-pill','paper-mode-on-pill-ink','paper-queue-row','paper-queue-active','paper-queue-next','paper-queue-button','paper-queue-option-ink']){
+    assert.equal((css.match(new RegExp('--'+name+':','g'))||[]).length,2,name);
+  }
+  assert.match(css,/#queue li\.track\{\s*background-color:var\(--paper-queue-row\)/);
+  assert.match(css,/#queue li\.track\.active\{background-color:var\(--paper-queue-active\)/);
+  assert.match(css,/#queue li\.track\.next:not\(\.active\)\{background-color:var\(--paper-queue-next\)/);
+  assert.match(css,/#queue :is\(\.bpm-toggle,\.remove,\.track-option\)\{\s*background-color:var\(--paper-queue-button\)/);
+});

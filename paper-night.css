@@ -82,3 +82,72 @@ html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-nav button[aria
   }
   html[data-theme="papier"].paper4d .ondes-v2 .topbar:has(#paper4dNight:not([hidden])){column-gap:4px}
 }
+
+/* Contrôles et bibliothèque : une palette commune pour les deux modes 4D.
+   Les identifiants neutralisent les anciennes exceptions AutoMix sans toucher aux autres thèmes. */
+html[data-theme="papier"].paper4d{
+  --paper-mode-on:#d6ebe0;
+  --paper-mode-on-ink:#285d46;
+  --paper-mode-on-border:#3d4b44;
+  --paper-mode-on-pill:#84c7ad;
+  --paper-mode-on-pill-ink:#284f3e;
+  --paper-queue-row:#fffaf0;
+  --paper-queue-active:#dcece8;
+  --paper-queue-next:#f7ecdb;
+  --paper-queue-button:#f5eddf;
+  --paper-queue-option-ink:#286b7c;
+}
+html[data-theme="papier"].paper4d.paper4d-night{
+  --paper-mode-on:#31544b;
+  --paper-mode-on-ink:#ccf0db;
+  --paper-mode-on-border:#83b8a2;
+  --paper-mode-on-pill:#a5dabb;
+  --paper-mode-on-pill-ink:#19382e;
+  --paper-queue-row:#30383b;
+  --paper-queue-active:#354c4c;
+  --paper-queue-next:#403b35;
+  --paper-queue-button:#394346;
+  --paper-queue-option-ink:#a1d9e5;
+}
+html[data-theme="papier"].paper4d .ondes-v2 .ondes-shortcuts :is(#quickAutoMix,#quickGrandMix)[aria-pressed="true"]{
+  background-color:var(--paper-mode-on);
+  background-repeat:repeat,no-repeat;
+  background-size:260px 260px,100% 100%;
+  background-blend-mode:multiply,normal;
+  color:var(--paper-mode-on-ink);
+  border-color:var(--paper-mode-on-border);
+}
+html[data-theme="papier"].paper4d .ondes-v2 .ondes-shortcuts :is(#quickAutoMix,#quickGrandMix)[aria-pressed="true"]>span{
+  background-color:var(--paper-mode-on-pill);
+  color:var(--paper-mode-on-pill-ink);
+  border-color:var(--paper-mode-on-border);
+}
+html[data-theme="papier"].paper4d .ondes-v2 .ondes-shortcuts :is(#quickAutoMix,#quickGrandMix):disabled{
+  opacity:.68;
+}
+html[data-theme="papier"].paper4d .ondes-v2 #queue li.track{
+  background-color:var(--paper-queue-row);
+  color:var(--text);
+  border-bottom-color:var(--line);
+}
+html[data-theme="papier"].paper4d .ondes-v2 #queue li.track.active{background-color:var(--paper-queue-active)}
+html[data-theme="papier"].paper4d .ondes-v2 #queue li.track.next:not(.active){background-color:var(--paper-queue-next)}
+html[data-theme="papier"].paper4d .ondes-v2 #queue li.track .name>button{
+  color:var(--text);
+  background:none;
+}
+html[data-theme="papier"].paper4d .ondes-v2 #queue li.track.active .name>button{color:var(--accent)}
+html[data-theme="papier"].paper4d .ondes-v2 #queue li.track.next:not(.active) .name>button{color:var(--second)}
+html[data-theme="papier"].paper4d .ondes-v2 #queue .track-meta .tag{color:var(--muted)}
+html[data-theme="papier"].paper4d .ondes-v2 #queue .track-meta .tag.warn{color:var(--warn)}
+html[data-theme="papier"].paper4d .ondes-v2 #queue :is(.bpm-toggle,.remove,.track-option){
+  background-color:var(--paper-queue-button);
+  color:var(--text);
+  border-color:var(--line);
+}
+html[data-theme="papier"].paper4d .ondes-v2 #queue .track-option{color:var(--paper-queue-option-ink)}
+html[data-theme="papier"].paper4d .ondes-v2 #queue .track-option[aria-pressed="true"]{
+  background-color:var(--paper-mode-on);
+  color:var(--paper-mode-on-ink);
+  border-color:var(--paper-mode-on-border);
+}
