@@ -35,3 +35,11 @@ test('GrandMix : annonce intégrée au PCM vérifié, sans superposition de lect
  }
  assert.equal(calls,2);
 });
+
+test('GrandMix demeure actif sur le secours AutoMix sans calage BPM confirmé',async()=>{
+ const sr=8000,x=Float32Array.from({length:sr*19},(_,i)=>.14*Math.sin(i*2*Math.PI*180/sr)),y=Float32Array.from({length:sr*30},(_,i)=>.2*Math.sin(i*2*Math.PI*1200/sr));
+ const p={continuity:'native',align:false,preSec:1,T:18,Lo:18,beatSec:.5,exit:{time:11},clipStart:10,entry:{time:0},rate:{points:[[0,1],[18,1]]}};
+ const r=await buildJoinedGrandMixRecovery({engine:{call:async m=>gmOps[m.op](m)},base:{plan:p,buffer:buffer(x,sr)},A:{analysis:{}},B:{analysis:{},buffer:buffer(y,sr),key:'b',idx:1,name:'B'}});
+ assert.ok(r.ok,r.why);assert.equal(r.metrics.sepCalls,0);assert.equal(r.L.length,x.length);assert.equal(r.L[0],x[0]);assert.equal(r.L.at(-1),x.at(-1));
+ assert.ok(r.L.some((v,i)=>Math.abs(v-x[i])>.001));
+});
