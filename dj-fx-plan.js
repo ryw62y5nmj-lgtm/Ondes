@@ -73,16 +73,18 @@ export function doubleDropCurves(t,lo,bar){
 // appartient au moteur de transition. Les paires ordonnées sont diversifiées.
 export const RHYTHMIC_GESTURES=Object.freeze(['gater','cut','roll','scratch','spinback','brake']);
 export const gesturePairKey=seq=>(seq||[]).map(g=>g.type).join('>');
-export function requiredGestureSequence({align,Lo,beatSec,beatTimes,seed='',mode='auto',recentPairs=[],doubleDrop=null}={}){
+export function requiredGestureSequence({align,Lo,beatSec,beatTimes,seed='',mode='auto',recentPairs=[],doubleDrop=null,sweepProfile=0,intensity='equilibre',harmonicClash=false}={}){
   if(!align||!Number.isFinite(Lo)||!(beatSec>.05))return [];
   const grid=gestureBeatGrid(beatTimes,Lo,beatSec);
   const recent=recentPairs.slice(-8),frequency=t=>recent.reduce((n,k)=>n+k.split('>').filter(x=>x===t).length,0);
+  const texture=t=>['scratch','spinback','brake'].includes(t),last=recent.at(-1)?.split('>')||[];
   const pairs=[];
   for(const a of RHYTHMIC_GESTURES)for(const b of (doubleDrop?['double-drop']:RHYTHMIC_GESTURES)){
     if(a===b)continue;
     const k=a+'>'+b;
     const prefer=RHYTHMIC_GESTURES.includes(mode)&&a!==mode&&b!==mode?100:0;
-    const score=prefer+recent.filter(x=>x===k).length*12+(recent.at(-1)===k?20:0)+(frequency(a)+frequency(b))*.45+hash(seed+':'+k)/4294967295;
+    const reverse=b+'>'+a;
+    const score=prefer+recent.filter(x=>x===k||x===reverse).length*12+(last.includes(a)?3:0)+(last.includes(b)?3:0)+(texture(a)&&texture(b)?2.5:0)+(frequency(a)+frequency(b))*.65+hash(seed+':'+k)/4294967295;
     pairs.push({a,b,score});
   }
   pairs.sort((a,b)=>a.score-b.score);
@@ -95,16 +97,20 @@ export function requiredGestureSequence({align,Lo,beatSec,beatTimes,seed='',mode
       const end=grid[i+count];if(!Number.isFinite(end)||end>until-.02)continue;
       const duration=end-t,beat=duration/count;
       if(!(beat>.05)||count===2&&Math.abs(grid[i+1]-t-beat)>.025)continue;
-      return {type,side:'A',start:t,duration,beat,division:type==='scratch'?.5:.25,depth:one?.55:type==='gater'?.70:.80,duty:type==='cut'?.75:.55};
+      const nuance=intensity==='dj'?1:intensity==='discret'?.66:.84;
+      const depth=(one?.52:type==='gater'?.64:.70)*nuance*(harmonicClash?.90:1);
+      const division=type==='scratch'?.5:type==='roll'?(sweepProfile%2?.5:.25):(.25+(sweepProfile%2)*.25);
+      return {type,side:'A',start:t,duration,beat,division,depth,duty:type==='cut'?.78:.62,fadeSec:.045,edgeSec:.008};
     }
     return null;
   };
-  const last=doubleDrop?Math.min(doubleDrop.start,Lo*.60):Lo*.57;
-  if(last<3*beatSec)return [];
+  const boundary=doubleDrop?Math.min(doubleDrop.start,Lo*.60):Lo*.62;
+  if(boundary<3*beatSec)return [];
+  const arrangement=[[.12,.33],[.18,.43],[.09,.46],[.21,.39],[.12,.51],[.23,.48]][Math.abs(sweepProfile)%6]||[.16,.34];
   for(const {a,b} of pairs){
-    const first=gesture(a,Math.min(Lo*.16,last*.30),last*.48);if(!first)continue;
+    const first=gesture(a,Math.min(Lo*arrangement[0],boundary*.37),boundary*.54);if(!first)continue;
     if(doubleDrop)return [first,{type:'double-drop',side:'AB',start:doubleDrop.start,duration:doubleDrop.duration,beat:beatSec}];
-    const second=gesture(b,Lo*.34,last);
+    const second=gesture(b,Lo*arrangement[1],boundary);
     if(second&&second.start>=first.start+first.duration+Math.min(beatSec,.30)-1e-8)return [first,second];
   }
   return [];

@@ -10,7 +10,7 @@ import {mathematicalScore,acousticCompatibility} from './mathematical-intelligen
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
 import {incomingSourceAt,leadElapsedAtSource,rateIntegral} from './mix-clock.js?v=2612262500';
-import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612270300';
+import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
 import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612262500';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -568,10 +568,23 @@ export function joinedRecoveryBeats(plan,a,b,start,end){
   }
   return raw.sort((x,y)=>x-y).filter((t,i,v)=>!i||t-v[i-1]>.10);
 }
-export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],cancelled=()=>false}){
+// Trois phrasés du repli local : ce sont des accents sur les attaques
+// réelles de B, pas de fausses pistes séparées. Pas de nouvelle requête IA.
+export const LOCAL_GM_PATTERNS=Object.freeze(['pulsation','contre-accents','montée']);
+export function chooseLocalGmPattern(recent=[]){
+  const list=recent.slice(-6);
+  return [...LOCAL_GM_PATTERNS].sort((a,b)=>list.filter(x=>x===a).length-list.filter(x=>x===b).length+
+    4*(Number(a===list.at(-1))-Number(b===list.at(-1))))[0];
+}
+export function localGmAccent(pattern,k,total){
+  if(pattern==='contre-accents')return [.48,1,.48,.92][k%4];
+  if(pattern==='montée')return (.56+.44*clamp(k/Math.max(1,total-1),0,1))*[1,.74,.92,.78][k%4];
+  return [1,.72,.92,.72][k%4];
+}
+export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],recentPatterns=[],cancelled=()=>false}){
   const plan=base.plan,buf=base.buffer,donor=B.buffer,sr=buf.sampleRate,bsr=donor.sampleRate;
   if(!plan.align||!Number.isFinite(plan.T)||cancelled())return {ok:false,why:'raccord indisponible'};
-  const w=joinedRecoveryPlacement(plan,recent),start=Math.max(0,Math.round(w.start*sr)),end=Math.min(buf.length,Math.round(w.end*sr)),n=end-start,T=n/sr;
+  const w=joinedRecoveryPlacement(plan,recent),pattern=chooseLocalGmPattern(recentPatterns),start=Math.max(0,Math.round(w.start*sr)),end=Math.min(buf.length,Math.round(w.end*sr)),n=end-start,T=n/sr;
   if(T<3.2||T>30.02)return {ok:false,why:'fenêtre intégrée indisponible'};
   const beatT=joinedRecoveryBeats(plan,A.analysis,B.analysis,start/sr,end/sr);
   const entry=plan.entry.time,first=B.analysis?.audible?.start??0,last=donor.duration??donor.length/bsr;
@@ -584,7 +597,7 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],can
     const bL=pcmChannel(donor,0).slice(j0,j1),bR=pcmChannel(donor,1).slice(j0,j1);
     const donorBeats=(B.analysis?.grid?.beats||[]).filter(t=>t>=j0/bsr&&t<j1/bsr-.06).map(t=>t-j0/bsr);
     const L=pcmChannel(buf,0).slice(start,end),R=pcmChannel(buf,1).slice(start,end);
-    r=await engine.call({op:'gmRecovery',sr,bsr,L,R,bL,bR,beatT:beatT.length>=4?beatT:null,donorBeats,playbackGain:1,T,joined:true},[L.buffer,R.buffer,bL.buffer,bR.buffer]);
+    r=await engine.call({op:'gmRecovery',sr,bsr,L,R,bL,bR,beatT:beatT.length>=4?beatT:null,donorBeats,playbackGain:1,T,joined:true,pattern},[L.buffer,R.buffer,bL.buffer,bR.buffer]);
     if(r.recoveryOk??r.ok)break;
   }
   if(cancelled())return {ok:false,why:'préparation remplacée'};
@@ -595,7 +608,7 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],can
   const peak=estimatedTruePeak(outL,outR);
   if(!Number.isFinite(peak)||peak>PEAK_CEILING*10**(.05/20))return {ok:false,why:'crête du clip intégré trop haute'};
   const beat=w.beat,bar=w.bar,nb=beatT.length>=4?Math.floor(beatT.length/4):null,fade=Math.min(1.2,T/3);
-  const gm={v:2,recovery:true,integrated:true,placement:w.mode,variant:'percussion',amount:r.amount,w0:0,w1:T,T,nb:nb||null,beat,bar,beatT,oT0:0,
+  const gm={v:2,recovery:true,integrated:true,placement:w.mode,pattern,variant:'percussion',amount:r.amount,w0:0,w1:T,T,nb:nb||null,beat,bar,beatT,oT0:0,
     stages:[{u0:0,u1:(nb||4)/4,t0:0,t1:T,src:{other:'A',drums:0,bass:'A'}}],cuts:[],
     melodyRelease:{donor:0,roles:['drums'],t:T-fade,duration:fade,bar},
     donors:[{key:B.key,idx:B.idx,name:B.name,roles:['drums'],shift:0,startSec:beg,note:'annonce audio filtrée, sans séparation IA'}]};
@@ -633,12 +646,12 @@ function recoveryRender(m){
   const fade=m.joined?Math.min(1.2,T/3):Math.min(T/3,Math.max(.55,T*.12)),env=t=>smoothstep(t/fade)*smoothstep((T-t)/fade);
   let events=0;
   for(let k=0;k<targets.length;k++){
-    const t=targets[k],i0=Math.round(t*sr),d=donors[k%donors.length],j0=Math.round(d.t*bsr);
+    const t=targets[k],i0=Math.round(t*sr),offset=m.joined&&m.pattern==='contre-accents'?1:0,d=donors[(k+offset)%donors.length],j0=Math.round(d.t*bsr);
     const dur=Math.min(snippetSec,(targets[k+1]??T)-t-.008,T-t);
     if(!(dur>.025))continue;
     const len=Math.round(dur*sr),attack=Math.min(.006,dur*.2),release=Math.min(.035,dur*.4);
     for(let i=0;i<len&&i0+i<n;i++){
-      const u=i/sr,q=j0+u*bsr,w=smoothstep(u/attack)*smoothstep((dur-u)/release)*env(t+u);
+      const u=i/sr,q=j0+u*bsr,w=smoothstep(u/attack)*smoothstep((dur-u)/release)*env(t+u)*(m.joined?localGmAccent(m.pattern,k,targets.length):1);
       DL[i0+i]+=w*cubicAt(H,q);DR[i0+i]+=w*cubicAt(J,q);
     }
     events++;
@@ -909,8 +922,8 @@ export function chooseGrandMixVariant({harmonicOk=false,aligned=false,melodyOnly
   const score=v=>{
     const i=recent.lastIndexOf(v),repeat=i<0?0:1+(i+1)/recent.length;
     const roles=GM_VARIANTS[v],learn=roles.reduce((n,r)=>n+(Number(bias(r==='other'?'melody':r))||0),0)/roles.length;
-    const combined=comboHistory.slice(-12).filter(c=>c===technique+'|'+v).length;
-    return (v===(preferGroove?'groove':'melody')?.2:0)+learn*.25-repeat-combined*.65;
+    const combined=comboHistory.slice(-12).filter(c=>c===technique+'|'+v).length,frequency=recent.filter(x=>x===v).length;
+    return (v===(preferGroove?'groove':'melody')?.2:0)+learn*.25-repeat-frequency*.6-combined*.65-(recent.at(-1)===v?3:0);
   };
   return eligible.sort((a,b)=>score(b)-score(a))[0];
 }

@@ -4,9 +4,9 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612262500';
-import {stemGains,zpf,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270300';
+import {stemGains,zpf,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
-import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612270100';
+import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612270400';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
 export const CONFIG={exitLeadSec:9.5,stemMarginSec:2.0,stemDuckDb:6,exitLead:{hpfHz:180,lpfHz:5000,lowGain:0.5,highGain:0.63},
@@ -62,7 +62,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612270300'){
+export function createEngine(url='engine-worker.js?v=2612270400'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -775,22 +775,43 @@ export function fixedAutoMixTiming(span,bars,ratio,baseRate){
 // Une seule famille d'enveloppes pilote les deux platines. Les anciens
 // gains à paliers et la bascule des graves de 0,2 s sont remplacés, y
 // compris dans les variantes de secours et les rendus avec pistes IA.
+// Profils audibles indépendants du nom historique de la technique.
+// Tous partagent le même point de séparation ; aucune famille n'ajoute un cut.
+// Les valeurs sont bornées autour des courbes validées pour garder le niveau.
+export const SWEEP_PROFILES=Object.freeze([
+  {name:'Équilibré',prep:3.2,high:.24,mid:.48,pivot:.63,a:1.55,b:.80},
+  {name:'Entrée aérienne',prep:3.8,high:.19,mid:.43,pivot:.60,a:1.65,b:.72},
+  {name:'Relais tardif',prep:2.6,high:.28,mid:.50,pivot:.67,a:1.82,b:.84},
+  {name:'Ouverture progressive',prep:3.5,high:.22,mid:.46,pivot:.61,a:1.42,b:.91},
+  {name:'Passage médiums prolongé',prep:3.0,high:.20,mid:.51,pivot:.65,a:1.72,b:.76},
+  {name:'Montée rythmique',prep:2.8,high:.26,mid:.43,pivot:.59,a:1.46,b:.70}
+]);
+export function chooseSweepProfile(tech,seed,stats={},recent=[],context={}){
+  const last=recent.slice(-6).map(k=>Number(String(k).split('|').at(-1)));
+  const rank=i=>{
+    const f=last.filter(v=>v===i).length,idx=last.lastIndexOf(i);
+    const x=stats['sweep|'+tech+'|'+i]||stats[tech+'|'+i%3]||{},raw=Number(x.n)||0,n=clamp(raw,0,40),ok=clamp(Number(x.ok)||0,0,Math.max(0,raw));
+    const learn=(2+(raw>0?ok/raw*n:0))/(4+n);
+    const musical=(context.clash&&[1,5].includes(i)?-.25:0)+(context.calmB&&[2,4].includes(i)?-.16:0);
+    return 3*f+(idx===last.length-1&&idx>=0?5:0)+(idx>=0?1.6*(idx+1)/last.length:0)-.5*learn+musical+hash(seed+':sweep:'+tech+':'+i)*.16;
+  };
+  return SWEEP_PROFILES.map((_,i)=>i).sort((a,b)=>rank(a)-rank(b))[0];
+}
 export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,beat=.5,{preSec=3,dropTime=null,preferredSwap=null}={}){
-  const n=Math.abs(profile)%3,variant=['bass-down','blend-eq','filter-blend','highpass-release','filter-sweep','percussion-bridge','long-blend'].indexOf(tech);
+  const shape=SWEEP_PROFILES[Math.abs(profile)%SWEEP_PROFILES.length]||SWEEP_PROFILES[0];
   const smooth=q=>{q=clamp(q,0,1);return q*q*(3-2*q)};
-  const skew=[-.04,0,.04][n]+(variant<0?0:((variant%3)-1)*.025);
-  const P=Math.max(0,preSec),prep=Math.min(P,3.2),startHz=9000;
+  const P=Math.max(0,preSec),prep=Math.min(P,shape.prep),startHz=9000;
   // Une fréquence commune, une seule division spectrale. Les faders
   // ouvrent B tôt et terminent A tard : ils ne refont pas le partage EQ.
-  const pivot=clamp((preferredSwap??dropTime??L*(.63+skew))/L,.55,.72);
+  const pivot=clamp((preferredSwap??dropTime??L*shape.pivot)/L,.55,.72);
   const endLow=Math.min(.87,pivot+.15);
-  const anchors=[[0,startHz],[.24+skew,2600],[.48+skew,650],[pivot,150],[endLow,55],[1,25]];
+  const anchors=[[0,startHz],[shape.high,2600],[Math.min(shape.mid,pivot-.08),650],[pivot,150],[endLow,55],[1,25]];
   const hz=q=>{let i=1;while(i<anchors.length-1&&q>anchors[i][0])i++;
     const [a,x]=anchors[i-1],[b,y]=anchors[i],v=clamp((q-a)/(b-a),0,1);
     // log-linear entre les points : aucun palier ni coupure.
     return x*Math.pow(y/x,v)};
   const pts=fn=>Array.from({length:201},(_,i)=>Pt(L*i/200,fn(i/200)));
-  const cutoff=pts(hz),aShape=(soft?1.9:1.55)+skew,bShape=(soft?.62:.80)+skew;
+  const cutoff=pts(hz),aShape=soft?Math.max(1.9,shape.a):shape.a,bShape=soft?Math.min(.62,shape.b):shape.b;
   const curves=[
     {target:'A.gain',points:pts(q=>Math.cos(Math.PI/2*Math.pow(smooth(q),aShape)))},
     {target:'B.gain',points:pts(q=>Math.sin(Math.PI/2*Math.pow(smooth(q),bShape)))},
@@ -1251,15 +1272,16 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     const sourceRate=c.aRate?.rA??1;
     const beatTimes=[0,...(a.grid.beats||[]).filter(t=>t>c.t0+1e-4&&t<=c.t1+1e-4).map(t=>(t-c.t0)/sourceRate)];
     if(fixed){
-      extra.sweepProfile=extra.dominanceProfile??chooseDominanceProfile(tech,seed,opts.profileStats,opts.recentProfiles);extra.dominanceProfile=extra.sweepProfile;
+      extra.sweepProfile=chooseSweepProfile(tech,seed,opts.profileStats,opts.recentProfiles,{clash:H.tier==='clash',calmB:!!F&&F.calmB>.3});extra.dominanceProfile=extra.sweepProfile%3;
+      extra.sweepProfileName=SWEEP_PROFILES[extra.sweepProfile].name;
       lead=applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat,{preSec:c.aRate?.P??0,dropTime:doubleDrop?.time});
       extra.bands=false;extra.spectralSweep=true;
       delete extra.vox;delete extra.dynZone;delete extra.refSwitch;delete extra.allowBassOverlap;delete extra.cuts;
       ex.splice(0,ex.length,'Préparation du sortant : ses aigus diminuent avant le mélange. Ensuite, un seul point de séparation descend de 9 kHz à 25 Hz : A garde les fréquences inférieures, B reçoit les supérieures.',H.text);
-      ex.push('AutoMix : balayage croisé des fréquences, durée 19 à 20 secondes.');
+      ex.push('AutoMix : profil '+extra.sweepProfileName+' · durée 19 à 20 secondes.');
     }
     const dropGesture=doubleDrop?{start:doubleDrop.time,duration:c.barSec}:null;
-    const djSequence=!fixed&&doubleDrop?[]:planDjSequence({beatTimes,required:fixed,mode:opts.djFxMode||'auto',intensity,technique:tech,align:sync&&c.mode!=='echo',Lo:c.Lo,beatSec:beat,effects,seed:a.id+'|'+b.id+'|'+tech,route,recentPairs:opts.recentGesturePairs,doubleDrop:dropGesture});
+    const djSequence=!fixed&&doubleDrop?[]:planDjSequence({beatTimes,required:fixed,mode:opts.djFxMode||'auto',intensity,technique:tech,align:sync&&c.mode!=='echo',Lo:c.Lo,beatSec:beat,effects,seed:a.id+'|'+b.id+'|'+tech,route,recentPairs:opts.recentGesturePairs,sweepProfile:extra.sweepProfile,harmonicClash:H.tier==='clash',doubleDrop:dropGesture});
     const djFx=djSequence.at(-1)||null;
     for(const djFx of djSequence){if(djFx.type==='double-drop')continue;effects.push({type:'djGesture',start:djFx.start,end:djFx.start+djFx.duration,gesture:djFx.type,mode:djFx.mode});ex.push('Geste DJ sur le sortant : '+(djFx.mode==='highpass'?'passe-haut, ':'')+djFx.type+'.')}
     return {ok:true,fixedAutoMix:fixed,grandMixRequested:!!opts.grandMixLongRelay,...(route?{route,policy,evidence:c.evidence}:{}),djFx,djSequence,doubleDrop,intensity,intensityAuto:!!opts.autoReason,length:opts.length||null,entryMode,technique:tech,tempo:{...tm,tA:tm.tA,tB:tm.tB,gapPct:+(tm.gap*100).toFixed(2)},harmony:H,
@@ -1947,7 +1969,7 @@ export async function buildBest(ctx,engine,A,B,plans,opts={}){
       continue
     }
     const v=r.plan.verifier;
-    log.push({technique:p.technique,dominanceProfile:p.dominanceProfile,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
+    log.push({technique:p.technique,dominanceProfile:p.dominanceProfile,sweepProfile:p.sweepProfile,N:p.overlapBars,exitBar:p.exit.bar,entryBar:p.entry.bar,passed:v.passed,violations:v.violations});
     if(v.passed){if(p.fallback)r.plan.explanation=[...(r.plan.explanation||[]),'Repli après essais : '+log.slice(0,-1).map(x=>x.skipped||x.violations?.join(', ')).filter(Boolean).slice(0,4).join(' ; ')];r.plan.attempts=log.filter(x=>!x.skipped).length;r.plan.buildTotalMs=Math.round(performance.now()-t0);r.plan.attemptLog=log;
       // séparation IA (expérimental, administrateur) : même plan, rendu refait avec les 4 pistes ; en cas d'échec, la transition normale est gardée
       if(p.spectralSweep||p.policy&&!p.policy.separate)return r;

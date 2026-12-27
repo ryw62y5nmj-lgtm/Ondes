@@ -32,12 +32,12 @@ export function applyDjEffect(L,R,sr,plan){
   if(end<=start||depth===0)return {L,R};
   const outL=new Float32Array(L),outR=new Float32Array(R),len=end-start,
     beat=plan.beat*sr,period=Math.max(2,Math.round(beat*clamp(finite(plan.division,0.5),0.0625,32))),
-    edge=Math.max(1,Math.min(Math.round(sr*0.02),Math.floor(len/3))),
+    edge=Math.max(1,Math.min(Math.round(sr*clamp(finite(plan.fadeSec,.02),.005,.09)),Math.floor(len/3))),
     wet=i=>depth*Math.min(smooth((i+1)/edge),smooth((len-i)/edge));
   const mix=(i,l,r,w)=>{const k=start+i;outL[k]=L[k]+w*(l-L[k]);outR[k]=R[k]+w*(r-R[k])};
   if(plan.type==='gater'||plan.type==='cut'){
     const duty=clamp(finite(plan.duty,plan.type==='gater'?0.55:0.75),0,1),
-      open=Math.round(period*duty),fade=Math.max(1,Math.min(Math.round(sr*0.004),Math.floor(open/2),Math.floor((period-open)/2)));
+      open=Math.round(period*duty),fade=Math.max(1,Math.min(Math.round(sr*clamp(finite(plan.edgeSec,.004),.002,.015)),Math.floor(open/2),Math.floor((period-open)/2)));
     for(let i=0;i<len;i++){
       const p=i%period;
       const g=open===period?1:open===0?0:p<open?
@@ -85,7 +85,7 @@ export function applyDjEffect(L,R,sr,plan){
       let l=read(L,p),r=read(R,p);
       if(plan.type==='roll'){
         // Raccord court à chaque répétition, prélevé en fin de fragment.
-        const phase=i%span,xf=Math.max(1,Math.min(Math.round(sr*0.008),Math.floor(span/4)));
+        const phase=i%span,xf=Math.max(1,Math.min(Math.round(sr*clamp(finite(plan.edgeSec,.008),.004,.016)),Math.floor(span/4)));
         if(phase<xf){
           const w=smooth((phase+1)/xf),prev=start-xf+phase;
           l=read(L,prev)*(1-w)+l*w;r=read(R,prev)*(1-w)+r*w;
