@@ -217,16 +217,19 @@ function bankOptions(A,w,row,aChroma,bChroma,fixed=null){
 // One instrumental donor per phrase; native intro, rises, peak, breath,
 // native return. A donor can only play measured, harmonically checked blocks.
 function arrange(w,banks,recent){
- const n=w.times.length,blocks=[],used=new Set();
+ const n=w.times.length,blocks=[],used=new Set();let run=0;
  for(let i=0;i<n;i++){
   const out=w.times[i].map(x=>x-w.start);
   const scene=i===0?'intro':i===n-1?'retour':i===n-2&&n>=5?'respiration':i<Math.ceil(n/2)?'montee':'temps-fort';
-  const score=b=>b.blocks[i].score-(used.has(b.key)?8:0)-(blocks.at(-1)?.donor===b.key?5:0);
-  const choices=banks.filter(b=>b.blocks[i]).sort((a,b)=>score(b)-score(a));
+  const previous=blocks.at(-1)?.donor,missing=banks.length-used.size;
+  // Hold a coherent groove for at least eight measures when possible;
+  // do not alternate donors merely because a new four-bar cell begins.
+  const score=b=>b.blocks[i].score+(b.key===previous&&run<2?24:0)-(used.has(b.key)&&run>=2?8:0);
+  const choices=banks.filter(b=>b.blocks[i]&&(n-i>missing||!used.has(b.key))).sort((a,b)=>score(b)-score(a));
   const picked=choices[0];
   if(!picked)return null;
-  used.add(picked.key);
-  blocks.push({out,scene,donor:picked.key,...picked.blocks[i],roles:scene==='respiration'?['drums']:scene==='intro'?['drums','other']:ROLES.slice()});
+  run=picked.key===previous?run+1:1;used.add(picked.key);
+  blocks.push({out,scene,donor:picked.key,...picked.blocks[i],roles:scene==='intro'?['drums','other']:ROLES.slice()});
  }
  if(used.size!==banks.length)return null;
  // Structural phrases group 1, 2 or 4 consecutive four-bar cells.
@@ -283,21 +286,24 @@ export function recoveryUltraPlans(A,ranked,retained,original,{earliest,exitLimi
  }
  return {plans,why:plans.length?'':'harmonie ou tempo incompatibles sur les phrases restantes'};
 }
-// Continuous gains: donor fades in/out inside each phrase. Bass is
-// exclusive, fading A down before donor up (and the reverse on return).
-function envelope(b,t){
- if(!b||t<b.out[0]||t>=b.out.at(-1))return 0;
- const len=b.out.at(-1)-b.out[0],q=(t-b.out[0])/len,edge=b.scene==='intro'?.32:b.scene==='retour'?.32:.12;
- return Math.min(smooth(q/edge),smooth((1-q)/edge))*(b.scene==='respiration'?.65:1);
+// A role is introduced once per continuous run, not once per four-bar cell.
+// The arrangement can change donor/phrase without returning to native A.
+function roleCurve(p,b,role){
+ if(!b?.roles.includes(role))return ()=>0;
+ const i=p.blocks.indexOf(b);let first=i,last=i;
+ while(first>0&&p.blocks[first-1].roles.includes(role))first--;
+ while(last+1<p.blocks.length&&p.blocks[last+1].roles.includes(role))last++;
+ const start=p.blocks[first].out[0],end=p.blocks[last].out.at(-1);
+ const edge=Math.min((end-start)/2,Math.max(.35,Math.min(2,(b.out[4]-b.out[0]))));
+ return t=>Math.min(smooth((t-start)/edge),smooth((end-t)/edge));
+}
+function roleGains(p,b,role,t){
+ const v=roleCurve(p,b,role)(t);
+ return role==='bass'?{a:1-smooth(v*2),d:smooth(v*2-1)}:{a:1-v,d:v};
 }
 export function ultraGains(p,t){
  const b=p.blocks.find(b=>t>=b.out[0]&&t<b.out.at(-1)),a={vocals:1,drums:1,bass:1,other:1},d={vocals:0,drums:0,bass:0,other:0};
- if(!b)return {a,d};
- const v=envelope(b,t);
- for(const role of b.roles){
-  if(role==='bass'){a[role]=1-smooth(v*2);d[role]=smooth(v*2-1)}
-  else{a[role]=1-v;d[role]=v}
- }
+ if(b)for(const role of b.roles){const g=roleGains(p,b,role,t);a[role]=g.a;d[role]=g.d}
  return {a,d};
 }
 export function ultraSourceAt(p,t){return clamp(p.start+t,p.start,p.end)}
@@ -322,6 +328,36 @@ export function ultraPhaseEvidence(onsets,beats,sr){
  const reliable=windows.filter(w=>w.ok),bad=reliable.filter(w=>Math.abs(w.ms)>35);
  const center=median(reliable.map(w=>w.ms)),drift=reliable.filter(w=>Math.abs(w.ms-center)>35);
  return {windows,center,valid:reliable.length>=3&&Math.abs(center)<=30&&bad.length<=1&&drift.length<=1};
+}
+// Robust phase model from real attacks, allowing one different rhythmic
+// motif. Fit a small linear drift only if three windows agree.
+export function ultraAttackClock(onsets,beats,sr){
+ const ev=ultraPhaseEvidence(onsets,beats,sr);
+ const points=ev.windows.map((w,i)=>({...w,t:(beats[Math.floor(i*(beats.length-1)/4)]+beats[Math.floor((i+1)*(beats.length-1)/4)])/2})).filter(w=>w.ok);
+ if(points.length<3)return null;
+ const slopes=[0,...points.flatMap((a,i)=>points.slice(i+1).map(b=>(b.ms-a.ms)/(b.t-a.t)))].filter(s=>Math.abs(s)<=8);
+ const origin=points[0].t;
+ const models=slopes.map(slope=>{
+  const center=median(points.map(w=>w.ms-slope*(w.t-origin))),at=t=>center+slope*(t-origin);
+  const errors=points.map(w=>Math.abs(w.ms-at(w.t))),inliers=errors.filter(e=>e<=22);
+  return {at,center,slope,support:inliers.length,loss:inliers.reduce((a,b)=>a+b,0)+Math.abs(slope)*.3};
+ }).filter(x=>x.support>=3&&beats.every(t=>Math.abs(x.at(t))<=95)).sort((a,b)=>b.support-a.support||a.loss-b.loss);
+ return models[0]||null;
+}
+function donorAnchors(bank,b,sr,native=null){
+ const source=b.warpSource.map(t=>t-bank.offset),clock=ultraAttackClock(bank.onsets,source,sr);
+ if(!clock)throw Error('attaques donneur insuffisamment stables');
+ const anchored=b.warpSource.map((t,i)=>{
+  const j=Math.min(i,b.warpSource.length-2),rate=(b.warpSource[j+1]-b.warpSource[j])/(b.warpOut[j+1]-b.warpOut[j]);
+  const target=native?native.at(b.warpOut[i]):0;
+  return t+(clock.at(source[i])-target*rate)/1000;
+ });
+ if(!compatibleRates(b.warpOut,anchored,ULTRA.protectedStretch))throw Error('étirement local hors limites');
+ return anchored;
+}
+function relativePhase(native,donor){
+ const paired=native.windows.map((a,i)=>a.ok&&donor.windows[i].ok?donor.windows[i].ms-a.ms:NaN).filter(Number.isFinite);
+ return paired.length>=3&&Math.abs(median(paired))<=18&&paired.filter(x=>Math.abs(x)>28).length<=1;
 }
 function stemBank(m){
  const {sampleCount,sr,offset,gain}=m;
@@ -357,42 +393,65 @@ function availableRoles(block,warped,bank,sr){
  return block.roles.filter(role=>role==='drums'||audibleRole(warped[role],bank.gain,sr));
 }
 function renderChunk(m,banks){
- const {sr,plan:p,from,to,offset,gainA,sampleCount}=m,n=Math.round(to*sr)-Math.round(from*sr);
+ const {sr,plan,from,to,offset,gainA,sampleCount}=m,n=Math.round(to*sr)-Math.round(from*sr);
  const A=unpackStems(m.stemPCM,sampleCount,ALL_ROLES,'Pistes A');
  const original=unpackStems(m.originalPCM,sampleCount,['native'],'Signal original').native;
+ const p={...plan,blocks:plan.blocks.map(b=>({...b,roles:b.roles.slice()}))};
  const L=new Float32Array(n),R=new Float32Array(n),BL=new Float32Array(n),BR=new Float32Array(n),clip0=Math.round(from*sr),base=Math.round(p.start*sr)-Math.round(offset*sr)+clip0;
+ // Resolve optional roles for every complete phrase in this chunk before
+ // computing envelopes, so neighbouring gains agree on the same boundary.
+ for(const b of p.blocks){
+  const bs=Math.round(b.out[0]*sr),be=Math.round(b.out.at(-1)*sr);
+  if(bs<clip0||be>clip0+n)continue;
+  const lo=base+bs-clip0,hi=lo+be-bs;
+  b.roles=b.roles.filter(role=>role==='drums'||!Number.isFinite(b.roleRms?.[role])||b.roleRms[role]*10**.2>=rms(A[role].L,A[role].R,lo,hi)*gainA*.25);
+ }
  const aOns=strongOnsets(A.drums.L,A.drums.R,sr),phase=[],resolved=[];
  for(const b of p.blocks){
   const bs=Math.round(b.out[0]*sr),be=Math.round(b.out.at(-1)*sr);
   if(be<=clip0||bs>=clip0+n)continue;
   const bank=banks.get(b.donor);if(!bank)throw Error('banque absente');
-  const warped=warpBank(bank,sr,b.warpOut,b.warpSource,0,b.roles);
-  const donor=ultraPhaseEvidence(strongOnsets(warped.drums.L,warped.drums.R,sr),b.warpOut.map(t=>t-b.warpOut[0]),sr);
   const owns=bs>=clip0&&be<=clip0+n;
+  const nativeBeats=b.out.map(t=>p.start+t-offset),nativeModel=owns?ultraAttackClock(aOns,nativeBeats,sr):null;
+  if(owns&&!nativeModel)throw Error('grille de A non confirmée');
+  const nativeClock=nativeModel?{at:t=>nativeModel.at(p.start+t-offset)}:null;
+  const anchors=donorAnchors(bank,b,sr,nativeClock),warped=warpBank(bank,sr,b.warpOut,anchors,0,b.roles);
+  const hits=strongOnsets(warped.drums.L,warped.drums.R,sr);
   if(owns){
-   const native=ultraPhaseEvidence(aOns,b.out.map(t=>p.start+t-offset),sr);
-   if(!native.valid||!donor.valid||Math.abs(native.center-donor.center)>35)throw Error('calage de phrase non confirmé : '+b.donor);
+   // Compare on the common pulse, not on two different subdivisions.
+   const common=b.warpOut.filter(t=>b.out.some(x=>Math.abs(x-t)<1e-6));
+   const native=ultraPhaseEvidence(aOns,common.map(t=>p.start+t-offset),sr);
+   const donor=ultraPhaseEvidence(hits,common.map(t=>t-b.warpOut[0]),sr);
+   const all=ultraPhaseEvidence(hits,b.warpOut.map(t=>t-b.warpOut[0]+nativeClock.at(t)/1000),sr);
+   if(!relativePhase(native,donor)||!all.valid)throw Error('calage de phrase non confirmé : '+b.donor);
    phase.push({donor:b.donor,native,warped:donor});
   }
   const lo=clamp(base+bs-clip0,0,A.drums.L.length),hi=clamp(lo+be-bs,lo,A.drums.L.length);
   const levels={},roles=availableRoles(b,warped,bank,sr).filter(role=>{
    const a=rms(A[role].L,A[role].R,lo,hi)*gainA,d=rms(warped[role].L,warped[role].R)*bank.gain;
-   // If the maximum safe makeup gain still leaves an optional donor more
-   // than 12 dB below A, preserve A rather than carving a hole in the mix.
-   if(owns&&role!=='drums'&&d*10**(.2)<a*.25)return false;
    levels[role]=10**(clamp(20*Math.log10(Math.max(.003,a)/d),-4,4)/20);
    return true;
   });
   if(owns)resolved.push({start:b.out[0],donor:b.donor,roles});
-  const bass=roles.includes('bass'),other=roles.includes('other');
+  // Do not rebuild a fade for every phrase. A short splice is only
+  // needed at a bank loop/change (the native clock is never cut).
+  const idx=p.blocks.indexOf(b),prev=p.blocks[idx-1],next=p.blocks[idx+1];
+  const continuous=(a,z)=>a&&z&&a.donor===z.donor&&Math.abs(a.warpSource.at(-1)-z.warpSource[0])<.001;
+  const splice=(role,t)=>{
+   const left=prev?.roles.includes(role)&&!continuous(prev,b),right=next?.roles.includes(role)&&!continuous(b,next);
+   return Math.min(left?smooth((t-b.out[0])/.009):1,right?smooth((b.out.at(-1)-t)/.009):1);
+  };
+  const curves=Object.fromEntries(ROLES.map(role=>[role,roles.includes(role)?roleCurve(p,b,role):()=>0]));
   for(let i=Math.max(0,bs-clip0);i<Math.min(n,be-clip0);i++){
-   const k=base+i,t=(clip0+i)/sr,j=clip0+i-bs,v=envelope(b,t),ab=bass?1-smooth(v*2):1,ao=other?1-v:1,ad=1-v,wet=Math.max(v,1-ab);
+   const k=base+i,t=(clip0+i)/sr,j=clip0+i-bs;
+   const vd=curves.drums(t)*splice('drums',t),vo=curves.other(t)*splice('other',t),vb=curves.bass(t);
+   const db=smooth(vb*2-1)*splice('bass',t),ab=1-smooth(vb*2),ad=1-vd,ao=1-vo,wet=Math.max(vd,1-ab,vo);
    const d=A.drums,o=A.other,bassA=A.bass,voice=A.vocals;
    const residualL=original.L[k]-voice.L[k]-d.L[k]-o.L[k]-bassA.L[k],residualR=original.R[k]-voice.R[k]-d.R[k]-o.R[k]-bassA.R[k];
    L[i]=(residualL*(1-wet)+ad*d.L[k]+ao*o.L[k])*gainA;
    R[i]=(residualR*(1-wet)+ad*d.R[k]+ao*o.R[k])*gainA;
    BL[i]=ab*bassA.L[k]*gainA;BR[i]=ab*bassA.R[k]*gainA;
-   for(const role of roles){const g=(role==='bass'?smooth(v*2-1):v)*bank.gain*levels[role];if(role==='bass'){BL[i]+=g*(warped[role].L[j]||0);BR[i]+=g*(warped[role].R[j]||0)}else{L[i]+=g*(warped[role].L[j]||0);R[i]+=g*(warped[role].R[j]||0)}}
+   for(const role of roles){const g=(role==='bass'?db:role==='drums'?vd:vo)*bank.gain*levels[role];if(role==='bass'){BL[i]+=g*(warped[role].L[j]||0);BR[i]+=g*(warped[role].R[j]||0)}else{L[i]+=g*(warped[role].L[j]||0);R[i]+=g*(warped[role].R[j]||0)}}
   }
  }
  let bus={L,R};
@@ -404,10 +463,10 @@ const activeBanks=new Map();
 function verifyBankBlocks(bank,blocks,sr){
  const roles=[];
  for(const b of blocks){
-  const warped=warpBank(bank,sr,b.warpOut,b.warpSource,0,b.roles);
+  const warped=warpBank(bank,sr,b.warpOut,donorAnchors(bank,b,sr),0,b.roles);
   const evidence=ultraPhaseEvidence(strongOnsets(warped.drums.L,warped.drums.R,sr),b.warpOut.map(t=>t-b.warpOut[0]),sr);
   if(!evidence.valid)throw Error('calage donneur non confirmé');
-  roles.push({start:b.out[0],donor:b.donor,roles:availableRoles(b,warped,bank,sr)});
+  roles.push({start:b.out[0],donor:b.donor,roles:availableRoles(b,warped,bank,sr),roleRms:Object.fromEntries(b.roles.map(k=>[k,rms(warped[k].L,warped[k].R)*bank.gain]))});
  }
  return roles;
 }
@@ -464,7 +523,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const s=await separate(x.L,x.R,sr,Math.max(1,deadline-position()-2));check(deadline);return s;
   };
   let clickRef=2;
-  const resolveRoles=(blocks,entries)=>{for(const entry of entries||[]){const b=blocks.find(b=>b.donor===entry.donor&&b.out[0]===entry.start);if(!b)continue;const omitted=b.roles.filter(k=>!entry.roles.includes(k));if(omitted.length){b.roles=entry.roles.slice();b.heldRoles=[...new Set([...(b.heldRoles||[]),...omitted])];log('UltraMix · ' + omitted.map(k=>k==='bass'?'basse':'instruments').join(' + ')+' de A conservée(s) · donneur trop faible')}}};
+  const resolveRoles=(blocks,entries)=>{for(const entry of entries||[]){const b=blocks.find(b=>b.donor===entry.donor&&b.out[0]===entry.start);if(!b)continue;if(entry.roleRms)b.roleRms=entry.roleRms;const omitted=b.roles.filter(k=>!entry.roles.includes(k));if(omitted.length){b.roles=entry.roles.slice();b.heldRoles=[...new Set([...(b.heldRoles||[]),...omitted])];log('UltraMix · ' + omitted.map(k=>k==='bass'?'basse':'instruments').join(' + ')+' de A conservée(s) · donneur trop faible')}}};
   const prepareBank=async bank=>{
    const t=ranked.find(r=>r.track.key===bank.key).track;
    // Decode one donor at a time; only its bounded window reaches the cloud.

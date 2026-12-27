@@ -241,3 +241,47 @@ test('donor bass above absolute floor but too quiet relative to A is removed bef
  assert.ok(r.ok,r.why);const held=r.plan.blocks.filter(b=>b.heldRoles?.includes('bass'));assert.ok(held.length);
  for(const b of held){const g=ultraGains(r.plan,(b.out[0]+b.out.at(-1))/2);assert.equal(g.a.bass,1);assert.equal(g.d.bass,0)}
 });
+
+test('no pendulum: drums remain fully transferred across every internal four-bar boundary',()=>{
+ const p=plan();assert.ok(p.ok,p.why);
+ for(const b of p.blocks.slice(1)){
+  const t=b.out[0];
+  for(const delta of [-.4,-.01,0,.01,.4]){
+   const g=ultraGains(p,t+delta);assert.equal(g.a.drums,0);assert.equal(g.d.drums,1);
+   assert.equal(g.a.vocals,1);assert.equal(g.d.vocals,0);
+  }
+ }
+ assert.equal(ultraGains(p,0).a.drums,1);assert.equal(ultraGains(p,p.T).a.drums,1);
+});
+test('attack clock corrects a consistent phase error and ignores one displaced motif',async()=>{
+ const {ultraAttackClock}=await import('../ultramix.js');
+ const sr=48000,beats=Array.from({length:17},(_,i)=>.65+i*.5);
+ const ons=Int32Array.from(beats.slice(0,-1).map((t,i)=>Math.round((t+.057+(i>=4&&i<8?-.07:0))*sr)));
+ const c=ultraAttackClock(ons,beats,sr);assert.ok(c);assert.ok(Math.abs(c.at(5)-57)<3);
+ const unstable=Int32Array.from(beats.slice(0,-1).map((t,i)=>Math.round((t+[-.08,.07,-.04,.04][Math.floor(i/4)])*sr)));
+ assert.equal(ultraAttackClock(unstable,beats,sr),null);
+});
+test('actual unequal BPM and independent beat offsets are corrected in the rendered drum stems',async()=>{
+ const h=fixture(),sr=4000,secs=180;
+ const make=(key,bpm,delay)=>{
+  const t=track(key,bpm,secs),period=60/bpm;
+  const x=Float32Array.from({length:sr*secs},(_,i)=>{
+   const q=((i/sr-delay)%period+period)%period;
+   return .022*Math.sin(2*Math.PI*180*i/sr)+(q<.052?.45*Math.exp(-q/.016)*Math.sin(2*Math.PI*105*q):0);
+  });
+  const buffer={length:x.length,duration:secs,sampleRate:sr,numberOfChannels:1,getChannelData:()=>x};
+  return {...t,buffer,load:async()=>buffer,x};
+ };
+ const a=make('A',120,.032),c=make('C',108,-.038);
+ const r=await buildUltraMix({...h.build,A:a,candidates:[c],
+  chroma:new Map([['A',chroma(1)],['C',chroma(1)]])});
+ assert.ok(r.ok,r.why);assert.ok(r.metrics.phase.length);
+ for(const x of r.metrics.phase)assert.ok(Math.abs(x.native.center-x.warped.center)<=18);
+ assert.ok(r.plan.blocks.every(b=>Math.abs((b.warpSource[1]-b.warpSource[0])/(b.warpOut[1]-b.warpOut[0])-120/108)<.001)); // source-time per output-time is 120/108
+});
+test('arrangement does not deliberately restore all native instruments during the middle of UltraMix',()=>{
+ const p=plan();assert.ok(p.ok,p.why);
+ assert.ok(p.blocks.slice(1).every(b=>b.roles.includes('bass')&&b.roles.includes('other')));
+ assert.equal(p.blocks[0].donor,p.blocks[1].donor);
+ for(const b of p.blocks.slice(2)){const t=b.out[0];assert.equal(ultraGains(p,t-.02).d.other,1);assert.equal(ultraGains(p,t+.02).d.other,1)}
+});
