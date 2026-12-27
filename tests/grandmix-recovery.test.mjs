@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildGrandMixRecovery,recoveryWindow,gmOps,gmGains,joinedGrandMixWindow,chooseAudibleGrandMixVariant,eligibleGrandMixVariants} from '../grandmix.js';
+import {buildGrandMixRecovery,recoveryWindow,gmOps,gmGains,joinedGrandMixWindow,chooseAudibleGrandMixVariant,eligibleGrandMixVariants,chooseGrandMixVariant} from '../grandmix.js';
 import {PEAK_CEILING,estimatedTruePeak} from '../dsp.js';
 const song=(bpm=120,duration=110)=>{
  const beats=Array.from({length:Math.floor(duration*bpm/60)+1},(_,i)=>60*i/bpm);
@@ -63,4 +63,16 @@ test('le worker renvoie un verdict de repli exploitable même lorsque le donneur
  const A=make(8000,120,100,8).getChannelData(0),B=new Float32Array(8000*8);
  self.onmessage({data:{id:123,op:'gmRecovery',sr:8000,bsr:8000,L:A,R:A,bL:B,bR:B,beatT:Array.from({length:16},(_,i)=>i*.5),donorBeats:[],playbackGain:1}});
  assert.equal(response.ok,true);assert.equal(response.recoveryOk,false);assert.equal(response.id,123);
+});
+
+test('mélodie privilégiée, jamais obligatoire : une incompatibilité change la famille de pistes',()=>{
+ assert.equal(chooseGrandMixVariant({preferMelody:true,harmonicOk:true,aligned:true}),'melody');
+ assert.ok(['percussion','drums'].includes(chooseGrandMixVariant({preferMelody:true,harmonicOk:false,aligned:true})));
+});
+test('titre ambiant sans pulsation ni grille : annonce sonore douce réelle, non synchronisation déclarée',()=>{
+ const sr=8000,L=Float32Array.from({length:sr*8},(_,i)=>.16*Math.sin(i*2*Math.PI*180/sr)),B=Float32Array.from({length:sr*8},(_,i)=>.16*Math.sin(i*2*Math.PI*460/sr));
+ const r=gmOps.gmRecovery({sr,bsr:sr,L,R:L,bL:B,bR:B,beatT:null,donorBeats:[],playbackGain:1});
+ assert.ok(r.ok,r.why);assert.equal(r.metrics.texture,true);assert.equal(r.metrics.gridBased,false);
+ assert.equal(r.L[0],L[0]);assert.equal(r.L.at(-1),L.at(-1));
+ assert.ok(r.L.some((x,i)=>Math.abs(x-L[i])>.001));assert.ok(r.metrics.peakValid);
 });
