@@ -7,11 +7,12 @@ const get=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
 function fixture(entries=[]){
   const prefs=new Map(entries),classes=new Set(),panel={},toggle={addEventListener(_,fn){this.change=fn}};
   const themeColor={content:'#f8f6ec'};
+  const nightButton={addEventListener(_,fn){this.click=fn},setAttribute(key,v){this[key]=v}};
   const root={classList:{toggle:(key,on)=>on?classes.add(key):classes.delete(key)}};
-  const ctrl=createPaper4d({root,panel,toggle,read:k=>prefs.get(k),write:(k,v)=>prefs.set(k,v),themeColor});
+  const ctrl=createPaper4d({root,panel,toggle,read:k=>prefs.get(k),write:(k,v)=>prefs.set(k,v),themeColor,nightButton});
   const sync=(uid,active=true,isAdmin=true,asClient=false)=>ctrl.sync({uid,active,isAdmin,asClient});
   const enable=on=>{toggle.checked=on;toggle.change()};
-  return {prefs,classes,panel,toggle,sync,enable,themeColor};
+  return {prefs,classes,panel,toggle,sync,enable,themeColor,nightButton};
 }
 test('Papier 4D est inactif par défaut et réversible sans compte client',()=>{
   const h=fixture();assert.equal(h.panel.hidden,true);assert.equal(h.toggle.disabled,true);
@@ -49,4 +50,28 @@ test('Matières isolées, géométrie inchangée hors entête ancré',()=>{
   }
   assert.ok(css.length<180_000,'texture légère pour iPhone');
   assert.match(css,/data:image\/webp;base64,/);
+});
+
+test('Nuit animée, réversible et mémorisée uniquement pour le compte admin 4D',()=>{
+  const h=fixture();assert.equal(h.nightButton.hidden,true);
+  h.sync('admin');assert.equal(h.nightButton.hidden,true);
+  h.enable(true);assert.equal(h.nightButton.hidden,false);
+  h.nightButton.click();assert.ok(h.classes.has('paper4d-night'));assert.equal(h.nightButton['aria-pressed'],'true');assert.equal(h.themeColor.content,'#202629');
+  assert.equal(h.prefs.get('paper4d-night-admin'),'1');
+  h.enable(false);assert.ok(!h.classes.has('paper4d-night'));assert.equal(h.nightButton.hidden,true);
+  h.enable(true);assert.ok(h.classes.has('paper4d-night'));
+  h.sync('admin',true,true,true);assert.ok(!h.classes.has('paper4d-night'));assert.equal(h.themeColor.content,'#f8f6ec');
+  h.nightButton.click();assert.ok(!h.classes.has('paper4d-night'));
+  h.sync('other');h.enable(true);assert.ok(!h.classes.has('paper4d-night'));
+  h.sync('admin');assert.ok(h.classes.has('paper4d-night'));
+  h.nightButton.click();assert.ok(!h.classes.has('paper4d-night'));assert.equal(h.themeColor.content,'#f4ead7');
+});
+test('Nuit utilise la même texture, un bouton accessible et une palette isolée',()=>{
+  const css=get('paper-night.css'),html=get('index.html');
+  assert.match(html,/id="paper4dNight"[^>]+aria-label="Mode nuit" aria-pressed="false" hidden disabled/);
+  assert.match(css,/prefers-reduced-motion:reduce/);
+  assert.match(css,/paper4d\.paper4d-night/);
+  assert.match(css,/color-scheme:dark/);
+  assert.match(css,/ondes-papier-logo-night.svg/);
+  assert.doesNotMatch(css,/data:image|#mixGraph|#waveB\b|#wave\b/);
 });
