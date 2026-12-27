@@ -1,23 +1,47 @@
-/* Papier Croquis 4D — Nuit. Palette opt-in, sans changement du moteur. */
+/* Papier Croquis 4D — commutateur néomorphique : soleil, coulisse creusée, lune. */
 html[data-theme="papier"].paper4d .paper-night-toggle{
   display:inline-flex;align-items:center;justify-content:center;flex:none;
-  min-width:64px;min-height:44px;padding:4px 5px;
+  margin-inline-start:auto;min-width:0;min-height:44px;padding:4px 0;gap:8px;
   background:transparent;border:0;box-shadow:none;
+  color:#756e61;
+  -webkit-tap-highlight-color:transparent;
 }
 html[data-theme="papier"].paper4d .paper-night-toggle[hidden]{display:none}
-.paper-night-track{
-  position:relative;display:grid;grid-template-columns:1fr 1fr;align-items:center;
-  width:58px;height:30px;border-radius:20px;border:1.5px solid #6c7369;
-  background:#d9e7e5;box-shadow:inset 0 2px 4px #29312d45,0 1px 0 #fff8;
-  color:#34454a;overflow:hidden;
+html[data-theme="papier"].paper4d .paper-night-toggle:focus-visible{
+  outline:2px solid var(--accent);outline-offset:3px;border-radius:20px;
 }
-.paper-night-sun,.paper-night-moon{font-size:19px;line-height:1;text-align:center;z-index:1}
-.paper-night-thumb{position:absolute;z-index:0;left:2px;top:2px;width:23px;height:23px;border-radius:50%;background:#ffe5a0;box-shadow:0 2px 3px #312c2559,inset 0 1px 1px #fff9;transition:transform .32s cubic-bezier(.2,.8,.25,1),background .25s}
-.paper-night-toggle[aria-pressed="true"] .paper-night-thumb{transform:translateX(27px);background:#d6e0e5}
-.paper-night-toggle[aria-pressed="true"] .paper-night-track{background:#263c49;color:#e3ddbd;border-color:#789396}
-.paper-night-toggle[aria-pressed="true"] .paper-night-moon{color:#24343f}
-.paper-night-toggle:active .paper-night-track{scale:.95}
-@media(prefers-reduced-motion:reduce){.paper-night-thumb{transition:none}.paper-night-toggle:active .paper-night-track{scale:1}}
+.paper-night-sun,.paper-night-moon{display:grid;place-items:center;flex:none;width:24px;height:24px;transition:color .25s ease}
+.paper-night-sun svg,.paper-night-moon svg{display:block;width:100%;height:100%}
+.paper-night-track{
+  position:relative;display:block;flex:none;width:58px;height:30px;
+  border-radius:999px;border:1px solid #c2bfb7;
+  background:linear-gradient(145deg,#d4d2cb,#e1ded7);
+  box-shadow:inset 2px 3px 6px #7f7c735e,inset -2px -2px 4px #fff9,0 1px 2px #fff8;
+  transition:background .28s ease,box-shadow .28s ease,border-color .28s ease;
+}
+.paper-night-thumb{
+  position:absolute;left:2px;top:2px;width:24px;height:24px;border-radius:50%;
+  background:linear-gradient(145deg,#fffdfa,#e5e3dd);
+  box-shadow:2px 3px 5px #625e5366,inset 0 1px 2px #fff,inset 0 -1px 2px #bdbab1a0;
+  transform:translateX(0);
+  transition:transform .34s cubic-bezier(.22,.82,.24,1),background .28s ease,box-shadow .28s ease;
+}
+.paper-night-toggle[aria-pressed="false"] .paper-night-sun{color:#5d5446}
+html[data-theme="papier"].paper4d.paper4d-night .paper-night-toggle{color:#a1aba9}
+.paper-night-toggle[aria-pressed="true"] .paper-night-track{
+  background:linear-gradient(145deg,#182024,#242d30);border-color:#3d494c;
+  box-shadow:inset 2px 3px 6px #080d10bd,inset -2px -2px 4px #7d8b8d32,0 1px 2px #87999738;
+}
+.paper-night-toggle[aria-pressed="true"] .paper-night-thumb{
+  transform:translateX(28px);background:linear-gradient(145deg,#a4aeaf,#677577);
+  box-shadow:-2px 3px 6px #080d10b3,inset 0 1px 2px #c7d2d192,inset 0 -1px 2px #394245a0;
+}
+.paper-night-toggle[aria-pressed="true"] .paper-night-moon{color:#e4e9e5}
+.paper-night-toggle:active:not(:disabled) .paper-night-thumb{scale:.93}
+@media(prefers-reduced-motion:reduce){
+  .paper-night-track,.paper-night-thumb,.paper-night-sun,.paper-night-moon{transition:none}
+  .paper-night-toggle:active:not(:disabled) .paper-night-thumb{scale:1}
+}
 html[data-theme="papier"].paper4d.paper4d-night{
   color-scheme:dark;
   --paper4d-base:#202629;--paper4d-card:#30383b;--paper4d-header:#252e31;
@@ -77,10 +101,11 @@ html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-nav button[aria
 @keyframes nightTabBounce{0%{transform:scale(.94)}65%{transform:scale(1.025)}100%{transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){html[data-theme="papier"].paper4d.paper4d-night .ondes-v2 .ondes-nav button[aria-selected="true"]{animation:none!important}}
 @media(max-width:400px){
-  html[data-theme="papier"].paper4d .ondes-v2 .topbar:has(#paper4dNight:not([hidden])) .canva-wordmark{
-    width:clamp(108px,34vw,142px)
-  }
-  html[data-theme="papier"].paper4d .ondes-v2 .topbar:has(#paper4dNight:not([hidden])){column-gap:4px}
+  html[data-theme="papier"].paper4d .ondes-v2 .topbar:has(#paper4dNight:not([hidden])){column-gap:8px}
+}
+@media(max-width:340px){
+  html[data-theme="papier"].paper4d .paper-night-toggle{gap:5px}
+  .paper-night-sun,.paper-night-moon{width:21px;height:21px}
 }
 
 /* Contrôles et bibliothèque : une palette commune pour les deux modes 4D.
