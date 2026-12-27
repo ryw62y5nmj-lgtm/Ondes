@@ -1,11 +1,16 @@
 /* Apparence expérimentale, sans dépendance audio. Une préférence locale par administrateur. */
-export function createPaper4d({root,panel,toggle,read,write}){
+export function createPaper4d({root,panel,toggle,read,write,themeColor}){
   let owner=null,enabled=false;
+  const classicColor=themeColor?.content||'#f8f6ec';
   const render=()=>{
     panel.hidden=!owner;
     toggle.disabled=!owner;
     toggle.checked=!!owner&&enabled;
     root.classList.toggle('paper4d',toggle.checked);
+    if(themeColor){
+      const color=toggle.checked?'#f4ead7':classicColor;
+      if(themeColor.content!==color)themeColor.content=color;
+    }
   };
   toggle.addEventListener('change',()=>{
     if(!owner){render();return}
