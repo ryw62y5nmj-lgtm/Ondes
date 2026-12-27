@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r backend/requirements.txt pytest==8.3.5
-      - run: python -m pytest backend/test_main.py
+      - run: PYTHONPATH=backend python -m pytest backend/test_main.py backend/test_stem_quota.py backend/test_modal_billing.py
   frontend:
     runs-on: ubuntu-latest
     steps:
