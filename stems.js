@@ -103,14 +103,6 @@ export async function separate(L,R,sr,onStatus,opts={}){
 }
 
 // ---------- Séparation dans le cloud (serveur Ondes sur Modal, carte graphique Nvidia T4) ----------
-// Une seule échelle pour les deux canaux. Ne jamais modifier les buffers de lecture.
-function transportScale(L,R){
-  let peak=0;
-  for(let i=0;i<L.length;i++)peak=Math.max(peak,Math.abs(L[i]),Math.abs(R[i]));
-  if(!Number.isFinite(peak))throw Error('Signal audio non fini');
-  return Math.max(1,peak*32768/32767);
-}
-
 // Mélange cohérent : répartir le résidu selon l'énergie, sans le concentrer
 // sur les instruments. Coefficients stéréo communs, interpolés entre fenêtres.
 // Corriger uniquement une copie faible et fortement corrélée voix/instruments.
@@ -181,7 +173,12 @@ async function cloudSeparateOne(L,R,sr,onStatus,{url,token,qual='pro',timeoutMs=
   const check=()=>{if(signal?.aborted)throw new Error('préparation remplacée')};check();
   if(!url)throw new Error('adresse du serveur absente');
   if(!token)throw new Error('connexion au compte requise');
-  const [l,r]=await resample(L,R,sr,SR);check();const scale=transportScale(l,r),body=toPCM(l,r,scale),t0=performance.now(),n=l.length;
+  const [l,r]=await resample(L,R,sr,SR);check();
+  // Échelle stéréo commune pour protéger les crêtes sans toucher au lecteur.
+  let peak=0;
+  for(let i=0;i<l.length;i++)peak=Math.max(peak,Math.abs(l[i]),Math.abs(r[i]));
+  if(!Number.isFinite(peak))throw Error('Signal audio non fini');
+  const scale=Math.max(1,peak*32768/32767),body=toPCM(l,r,scale),t0=performance.now(),n=l.length;
   const ask=async fmt=>{check();const ac=new AbortController(),abort=()=>ac.abort(),to=setTimeout(abort,timeoutMs);signal?.addEventListener('abort',abort,{once:true});
     onStatus?.('Séparation dans le cloud : envoi de '+(body.length/1e6).toFixed(1).replace('.',',')+' Mo…');
     try{const res=await fetch(url.replace(/\/+$/,'')+'/separate',{method:'POST',body,signal:ac.signal,cache:'no-store',
