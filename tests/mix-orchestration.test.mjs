@@ -212,3 +212,11 @@ test('GrandMix mélodie privilégiée : conserve une annonce locale si le cloud 
   assert.deepEqual(events,integrated==='ok'?['integrated','advanced']:['integrated','standalone','advanced']);
  }
 });
+
+test('écouter la transition réutilise GrandMix intégré dès avant les cuts',async()=>{
+ const prepared={owner:'u',start:96},res={plan:{clipStart:100,grandMixIntegrated:true},buffer:{},grandMixPrepared:prepared},calls=[];
+ const s=vm.createContext({S:{cur:0,nextIdx:1,tracks:[{},{}],mix:{i:0,j:1,res}},P:{srcA:{}},ready:()=>true,gmOn:()=>true,cacheUid:()=> 'u',startTrack:(...args)=>calls.push(args)});
+ vm.runInContext(section('async function tryMix(', '\n}')+'\n};this.tryMix=tryMix;',s);
+ await s.tryMix();
+ assert.equal(calls.length,1);assert.equal(calls[0][1],94);assert.equal(calls[0][2].mix,res);
+});
