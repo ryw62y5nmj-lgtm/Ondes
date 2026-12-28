@@ -38,7 +38,7 @@ test('GrandMix melodic preference preserves rhythm and spacing',()=>{
  for(let i=0;i<12;i++)history.push(chooseGrandMixVariant({rhythmPriority:true,preferMelody:true,aligned:true,harmonicOk:true,history}));
  assert.ok(history.every(v=>GM_VARIANTS[v].includes('drums')));
  assert.equal(history.indexOf('hybrid'),3);
- assert.equal(history.filter(v=>v==='hybrid').length,2);
+ assert.deepEqual(history.filter(v=>GM_VARIANTS[v].includes('other')),['hybrid','drumLead']);
 });
 test('UltraMix keeps a full duet, prefers a full solo over a short duet, retains fallback',()=>{
  const pick=(a,b)=>chooseUltraPlan(n=>({ok:!!(n===2?a:b),T:n===2?a:b,n}),2).n;
@@ -51,4 +51,27 @@ test('Shared analysis preserves every sample across slices',async()=>{
  let seen;
  await precomputeGrandMixChroma({key:'test',buffer},{call:async({mono})=>{seen=mono;return {frames:new Float32Array(12)}}},new Map());
  assert.deepEqual(seen,monoForChroma(x,x,48000));
+});
+
+import {applyFixedSweep} from '../engine.js';
+test('AutoMix spectral handoff stays monotone and matched across all profiles',()=>{
+ for(let k=0;k<8;k++)for(const pivot of [.55,.72]){
+  const curves=[];
+  applyFixedSweep(curves,[],19.5,'filter-blend',k,true,.5,{preferredSwap:19.5*pivot});
+  const get=target=>curves.find(c=>c.target===target).points.map(p=>p.v);
+  const a=get('A.lpfHz');
+  assert.deepEqual(a,get('B.hpfHz'));
+  assert.ok(a.every((v,i)=>Number.isFinite(v)&&v>0&&(!i||v<=a[i-1])));
+  for(const name of ['A.gain','B.gain']){
+   const g=get(name);
+   assert.ok(g.every((v,i)=>v>=0&&v<=1&&(!i||Math.abs(v-g[i-1])<.015)));
+  }
+ }
+});
+test('External tempo cannot replace a measured grid with missing or unstable evidence',()=>{
+ const a={score:.95,mi:1,observed:.85,cv:.02,hit:.92,meter:{pulsesPerBar:4,confidence:.9}};
+ for(const cv of [undefined,.12]){
+  const b={...a,mi:.5,score:.91,cv};
+  assert.equal(selectTempoConsensus([a,b],120),a);
+ }
 });

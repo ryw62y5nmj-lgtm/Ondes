@@ -504,7 +504,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   const chroma=[],key=keyOf(mono,bars,chroma);
   return {
-    version:'v9-tempo12',id,durationSec:+dur.toFixed(3),
+    version:'v9-tempo13',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
@@ -522,7 +522,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
 
 // Choose a complete locally measured grid, never multiply displayed BPM alone.
 export function selectTempoConsensus(trials,referenceBpm){
- const valid=trials.filter(t=>Number.isFinite(t.mi)&&t.mi>0&&Number.isFinite(t.score)&&t.meter);
+ const valid=trials.filter(t=>Number.isFinite(t.mi)&&t.mi>0&&Number.isFinite(60/t.mi)&&Number.isFinite(t.score)&&t.meter);
  const initial=valid.reduce((top,t)=>!top||t.score>top.score?t:top,null);if(!initial)return initial;
  // Prefer an independently supported octave over an unstable near tie.
  const stable=valid.filter(t=>t.meter.pulsesPerBar&&t.hit>=.9&&t.cv<=.025&&
@@ -536,7 +536,11 @@ export function selectTempoConsensus(trials,referenceBpm){
  if(gap<.035)return best;
  const octave=[.5,2].some(f=>Math.abs(bpm(best)*f/referenceBpm-1)<.035);
  const margin=octave?.22:.04;
- return valid.filter(t=>t.meter.pulsesPerBar&&(!Number.isFinite(t.observed)||!Number.isFinite(best.observed)||t.observed>=Math.max(0,best.observed-(octave?.12:.08)))&&Math.abs(bpm(t)/referenceBpm-1)<.035&&t.score>=best.score-margin&&t.hit>=(octave?.65:.85)&&(!Number.isFinite(t.cv)||!Number.isFinite(best.cv)||t.cv<=Math.max(.06,best.cv*1.5))).sort((a,b)=>b.score-a.score)[0]||best;
+ return valid.filter(t=>t.meter.pulsesPerBar&&
+   (!Number.isFinite(best.observed)||Number.isFinite(t.observed))&&
+   (!Number.isFinite(best.cv)||Number.isFinite(t.cv))&&
+   (!Number.isFinite(t.cv)||t.cv<=.09)&&
+   (!Number.isFinite(t.observed)||!Number.isFinite(best.observed)||t.observed>=Math.max(0,best.observed-(octave?.12:.08)))&&Math.abs(bpm(t)/referenceBpm-1)<.035&&t.score>=best.score-margin&&t.hit>=(octave?.65:.85)&&(!Number.isFinite(t.cv)||!Number.isFinite(best.cv)||t.cv<=Math.max(.06,best.cv*1.5))).sort((a,b)=>b.score-a.score)[0]||best;
 }
 
 // Resolve extreme octave ambiguity only using an independently measured complete grid.

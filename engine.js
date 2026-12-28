@@ -64,7 +64,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612281901'){
+export function createEngine(url='engine-worker.js?v=2612290100'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -102,7 +102,14 @@ export function createEngine(url='engine-worker.js?v=2612281901'){
 export async function analyseFile(engine,file,referenceBpm=null){
   const bytes=await file.arrayBuffer();
   const ctx=new OfflineAudioContext(2,22050,22050),buf=await ctx.decodeAudioData(bytes);
-  const L=buf.getChannelData(0).slice(),R=(buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0)).slice();
+  // Bound the time spent copying long files on the UI thread.
+  const L=new Float32Array(buf.length),R=new Float32Array(buf.length);
+  let stamp=performance.now();
+  for(let i=0;i<buf.length;i+=131072){
+    buf.copyFromChannel(L.subarray(i,i+131072),0,i);
+    buf.copyFromChannel(R.subarray(i,i+131072),Math.min(1,buf.numberOfChannels-1),i);
+    if(performance.now()-stamp>=5){await new Promise(resolve=>setTimeout(resolve,0));stamp=performance.now()}
+  }
   const r=await engine.call({op:'analyse',L,R,name:file.name,referenceBpm},[L.buffer,R.buffer]);
   return {analysis:r.analysis,peaks:r.peaks,duration:buf.duration};
 }
@@ -825,9 +832,12 @@ export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,b
   const anchors=[[0,startHz],[shape.high,2600],[Math.min(shape.mid,pivot-.08),650],[pivot,150],[endLow,55],[1,25]];
   const hz=q=>{let i=1;while(i<anchors.length-1&&q>anchors[i][0])i++;
     const [a,x]=anchors[i-1],[b,y]=anchors[i],v=clamp((q-a)/(b-a),0,1);
-    // log-linear entre les points : aucun palier ni coupure.
-    return x*Math.pow(y/x,v)};
-  const pts=fn=>Array.from({length:201},(_,i)=>Pt(L*i/200,fn(i/200)));
+    // Monotone cubic in log Hz. Adjacent bands share a slope at each anchor.
+    const slope=j=>Math.log(anchors[j][1]/anchors[j-1][1])/(anchors[j][0]-anchors[j-1][0]);
+    const tangent=j=>j===0||j===anchors.length-1?0:2/(1/slope(j)+1/slope(j+1));
+    const bend=(b-a)*v*(1-v)*((1-v)*tangent(i-1)-v*tangent(i));
+    return x*Math.exp(Math.log(y/x)*smooth(v)+bend)};
+  const pts=fn=>Array.from({length:401},(_,i)=>Pt(L*i/400,fn(i/400)));
   const cutoff=pts(hz),aShape=soft?Math.max(1.9,shape.a):shape.a,bShape=soft?Math.min(.62,shape.b):shape.b;
   const curves=[
     {target:'A.gain',points:pts(q=>Math.cos(Math.PI/2*Math.pow(smooth(q),aShape)))},

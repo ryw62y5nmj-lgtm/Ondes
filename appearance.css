@@ -413,3 +413,14 @@ html[data-skin=studio] body.ondes-v2 main #ondesNavigation button[aria-selected=
  background:repeating-linear-gradient(3deg,currentColor 0 1px,transparent 1px 1.4px);
  opacity:.81;clip-path:polygon(0 46%,7% 22%,24% 31%,58% 10%,87% 20%,100% 44%,96% 72%,65% 64%,31% 92%,8% 77%);
 }
+
+/* Le fond teinté reste visible sans flou et avec transparence réduite. */
+@media (prefers-reduced-transparency:reduce), (forced-colors:active){
+ html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols :is(#deckA,#deckB){
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+ }
+ html[data-skin=studio] #view-lecture #deckA{--glass:#c8e3eb}
+ html[data-skin=studio] #view-lecture #deckB{--glass:#ffdac3}
+ html[data-skin=studio][data-tone=night] #view-lecture #deckA{--glass:#173d49}
+ html[data-skin=studio][data-tone=night] #view-lecture #deckB{--glass:#533426}
+}

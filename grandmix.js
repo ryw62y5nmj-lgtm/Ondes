@@ -12,7 +12,7 @@ import {mathematicalScore,acousticCompatibility} from './mathematical-intelligen
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
 import {incomingSourceAt,leadElapsedAtSource,rateIntegral} from './mix-clock.js?v=2612272000';
 import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612281901';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612290100';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
@@ -391,7 +391,7 @@ export function gmGains(gm,t){
     g.cut=gmCut(gm,t);
     const mix=(1-originalWeight(gm,t))*(1-g.cut);
     for(const r of ROLES){
-      const amount=m.roles.includes(r)?mix*(gm.variant==='hybrid'?(r==='other'?0.56:0.80):r==='other'?0.72:0.94)*(gm.amount??1):0;
+      const amount=m.roles.includes(r)?mix*(['hybrid','drumLead'].includes(gm.variant)?(r==='other'?0.56:0.80):r==='other'?0.72:0.94)*(gm.amount??1):0;
       g.D[0][r]=amount;
       g.A[r]=1-amount;
     }
@@ -1013,14 +1013,14 @@ export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handof
  // not a fifth cloud separation. Preserve the original kick and bass.
 export const GM_VARIANTS=Object.freeze({
   percussion:Object.freeze(['drums']),drums:Object.freeze(['drums']),
-  groove:Object.freeze(['drums','bass']),melody:Object.freeze(['other']),
+  groove:Object.freeze(['drums','bass']),drumLead:Object.freeze(['drums','other']),melody:Object.freeze(['other']),
   hybrid:Object.freeze(['other','drums','bass']),vocalRelay:Object.freeze(['other','drums','bass'])
 });
 export function eligibleGrandMixVariants({harmonicOk=false,aligned=false,melodyOnly=false,wideTempo=false,vocalRelayOk=false}={}){
   if(melodyOnly)return harmonicOk?['melody']:[];
   const eligible=[];
   if(aligned)eligible.push('percussion','drums');
-  if(harmonicOk){eligible.push('melody');if(aligned){eligible.push('groove');if(!wideTempo){eligible.push('hybrid');if(vocalRelayOk)eligible.push('vocalRelay')}}}
+  if(harmonicOk){eligible.push('melody');if(aligned){eligible.push('groove');if(!wideTempo){eligible.push('hybrid');if(vocalRelayOk)eligible.push('vocalRelay');eligible.push('drumLead')}}}
   return eligible;
 }
 // Après la seule séparation du donneur, tester les pistes réellement présentes.
@@ -1030,7 +1030,7 @@ export function chooseAudibleGrandMixVariant(preferred,eligible,stems,history=[]
   const energy=Object.fromEntries(ROLES.map(r=>[r,rms(r)]));
   const top=Math.max(0,...Object.values(energy));
   const valid=v=>eligible.includes(v)&&GM_VARIANTS[v].every(r=>Number.isFinite(energy[r])&&energy[r]>=Math.max(10**(-55/20),top*.04));
-  const alternatives=['groove','drums','percussion','melody','hybrid','vocalRelay'].filter(valid);
+  const alternatives=['groove','drums','percussion','melody','hybrid','drumLead','vocalRelay'].filter(valid);
   alternatives.sort((a,b)=>history.slice(-6).filter(v=>v===a).length-history.slice(-6).filter(v=>v===b).length);
   return valid(preferred)?preferred:alternatives[0]||null;
 }
@@ -1040,9 +1040,9 @@ export function chooseGrandMixVariant({rhythmPriority=false,harmonicOk=false,ali
   if(preferMelody&&(!rhythmPriority||melodyOnly||!aligned)&&eligible.includes('melody'))return 'melody';
   if(rhythmPriority&&aligned&&!melodyOnly){
     const last=history.at(-1),recent=history.slice(-4);
-    if(preferMelody&&history.length>=3&&eligible.includes('hybrid')&&!recent.some(v=>['hybrid','melody','vocalRelay'].includes(v)))return 'hybrid';
-    if(history.length>=4&&eligible.includes('hybrid')&&!recent.some(v=>['hybrid','melody','vocalRelay'].includes(v)))
-      return vocalRelayOk&&history.includes('hybrid')?'vocalRelay':'hybrid';
+    if(preferMelody&&history.length>=3&&eligible.includes('hybrid')&&!recent.some(v=>['hybrid','drumLead','melody','vocalRelay'].includes(v)))return last==='groove'?'drumLead':'hybrid';
+    if(history.length>=4&&eligible.includes('hybrid')&&!recent.some(v=>['hybrid','drumLead','melody','vocalRelay'].includes(v)))
+      return vocalRelayOk&&history.includes('hybrid')?'vocalRelay':bias('bass')<-.15?'drumLead':'hybrid';
     if(eligible.includes('groove')&&last!=='groove'&&
        (last==='drums'||preferGroove||bias('bass')>.3))return 'groove';
     return 'drums';
@@ -1215,7 +1215,7 @@ async function buildGrandMixAttempt(o){
   let eligibleVariants=[];
   const setVariant=variant=>{
     gm.variant=variant;delete gm.vocalRelay;delete gm.pattern;
-    gm.donors[0].note=variant==='vocalRelay'?'relais vocal, instruments entrants progressifs':variant==='percussion'?'percussions filtrées, grosse caisse originale préservée':variant==='hybrid'?'relais instrumental hybride':variant==='groove'?'batterie et basse':variant==='melody'?'mélodie':'batterie';
+    gm.donors[0].note=variant==='vocalRelay'?'relais vocal, instruments entrants progressifs':variant==='percussion'?'percussions filtrées, grosse caisse originale préservée':variant==='drumLead'?'batterie et mélodie, basse originale':variant==='hybrid'?'relais instrumental hybride':variant==='groove'?'batterie et basse':variant==='melody'?'mélodie':'batterie';
     const stage=incomingStage(W,variant,release);
     stages[0].src=stage.stages[0].src;gm.cuts=stage.cuts;
     gm.melodyRelease={...gm.melodyRelease,roles:[...GM_VARIANTS[variant]],t:release,duration:fadeTime};

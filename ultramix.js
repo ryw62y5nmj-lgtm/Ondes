@@ -2,7 +2,7 @@ import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
 import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612282302';
+import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612290100';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
 import {planUltraGestures} from './dj-fx-plan.js?v=2612271800';
 import {applyDjEffect} from './effects.js?v=2612270400';
@@ -266,9 +266,13 @@ export function chooseUltraPlan(plan,donors){
  return solo;
 }
 export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,chromas=new Map(),recent=[],budget={calls:ULTRA.maxCalls,sec:ULTRA.maxCloudSec},count=2,onlyKeys=null,short=false,maxEndGap=Infinity}={}){
+ if(ranked.length<count)return bad('pas assez de donneurs compatibles');
  const all=placements(A,{earliest,exitLimit,sr,...(short?{minSec:0,minBlocks:1}:{})});
  const eligible=all.filter(w=>w.endGap<=maxEndGap&&w.cloudCalls+count<=budget.calls&&w.requestSec<budget.sec);
- const opts=eligible.slice(0,short?48:24);
+ // Prefer 60 s or more when the end stays within one musical bar of the best slot.
+ const gap=eligible[0]?.endGap??0,bar=240/(A.analysis.grid.beatBPM||120);
+ const priority=w=>w.T>=ULTRA.minSec&&w.endGap<=gap+bar?0:1;
+ const opts=eligible.sort((a,b)=>priority(a)-priority(b)).slice(0,short?48:24);
  for(const w of opts){
   if(w.cloudCalls+count>budget.calls)continue;
   const rows=ranked.filter(r=>r.track.key!==A.key&&r.track.key!==B.key&&!r.track.noMix&&(!onlyKeys||onlyKeys.includes(r.track.key))).map(r=>bankOptions(A,w,r,aChroma,chromas.get(r.track.key))).filter(x=>x.length);
@@ -684,7 +688,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
   };
   if(!hasPlacement())return bad('aucune phrase calée assez proche de la transition AutoMix');
   const get=async t=>{try{return await precomputeGrandMixChroma(t,engine,chroma,{cancelled,loadChroma,saveChroma})}catch(e){check();log('UltraMix · refus '+t.key+' : chroma indisponible');return null}};
-  const aChroma=ranked.length?await get(A):null,chromas=new Map();check();
+  const aChroma=ranked.some(row=>!row.rhythmOnly)?await get(A):null,chromas=new Map();check();
   if(aChroma)for(const row of ranked){const c=await get(row.track);check();if(c?.length)chromas.set(row.track.key,c)}
   const plan=(count,b=budget(),onlyKeys=null,short=false)=>planUltraMix(A,B,ranked,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:b,count,onlyKeys,short,maxEndGap:ULTRA.maxEndGap});
   let p=chooseUltraPlan(plan,ranked.length);if(!p.ok)p=plan(1,budget(),null,true);
