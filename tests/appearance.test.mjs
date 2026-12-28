@@ -129,7 +129,8 @@ async function checkUI(){
           check(visible('vuA')===visible('vuB'),tag+' needles');
           if(skin==='studio'){
             const cards=['deckA','deckB'].map(id=>w.getComputedStyle($(id)));
-            check(cards[0].backgroundColor!==cards[1].backgroundColor&&cards.every(c=>parseFloat(c.borderTopWidth)>=2&&c.boxShadow!=='none'),tag+' colored paper decks');
+            check(cards.every(c=>c.backgroundColor==='rgba(0, 0, 0, 0)'&&c.boxShadow==='none'),tag+' open paper decks');
+            check(w.getComputedStyle(d.querySelector('#ondesNavigation [aria-selected=true]'),'::after').clipPath!=='none',tag+' pencil underline');
             check(w.getComputedStyle($('ondesNavigation'),'::after').clipPath!=='none',tag+' paper edges');
             for(const id of ['deckA','deckB']){
               const holder=$(id).querySelector('.platter-holder'),disc=holder.getBoundingClientRect();
