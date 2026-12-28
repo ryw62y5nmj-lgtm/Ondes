@@ -312,29 +312,53 @@ html[data-skin] body.ondes-v2 #view-lecture .mixcols .meter div{box-shadow:none;
  html[data-skin] body.ondes-v2 #view-lecture .ondes-shortcuts{max-width:570px;align-self:center}
 }
 
-/* Studio papier : cadre commun sans masquer le grain ni les états actifs. */
+/* Studio papier : une feuille par vue, grain hérité du fond. */
 html[data-skin=studio] body.ondes-v2 {
- --paper-frame:1.5px solid var(--line);
- --paper-depth:0 3px 0 var(--lip),0 6px 10px #10151016;
+ --paper-rule:1px solid color-mix(in srgb,var(--line) 58%,transparent);
+ --paper-lift:0 2px 6px #10151012;
 }
-html[data-skin=studio] body.ondes-v2 main :is(#view-settings,#view-library,#view-mix){
+html[data-skin=studio] body.ondes-v2 main :is(#view-settings,#view-library,#view-mix,#view-lecture){
  box-sizing:border-box;width:100%;max-width:680px;margin-inline:auto;
+ padding:0;border:0;background:transparent!important;box-shadow:none;
 }
-html[data-skin=studio] body.ondes-v2 :is(#view-lecture,#view-settings,#view-library,#view-mix,#gate)
- :is(.wave-well,.v2-queue,.feedback-panel,.empty-library,.gate-card,.graph-well,.melody-preview-control,.strategy-tile,.gm-panel),
-html[data-skin=studio] body.ondes-v2 #view-settings > :is(details,.cloud-panel),
-html[data-skin=studio] body.ondes-v2 main #miniPlayer {
- box-sizing:border-box;min-width:0;border:var(--paper-frame);border-radius:var(--round);
- background-color:var(--panel);box-shadow:var(--paper-depth);color:var(--text);
+/* Les groupes internes partagent la feuille, sans cumul de textures. */
+html[data-skin=studio] body.ondes-v2 main :is(#view-settings,#view-library,#view-mix,#view-lecture)
+ :is(.wave-well,.wave-stack,.wave-row,.v2-queue,.feedback-panel,.empty-library,.graph-well,.melody-preview-control,.strategy-tile,.gm-panel,.cloud-panel,details,.mix-context,.mix-mode-selector,.switch,.ondes-playlist-panel,.library-import,.ondes-search-row,.ondes-shortcuts,.controls,.ondes-player-links,.learn-panel,#queue),
+html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols :is(#deckA,#deckB),
+html[data-skin=studio] body.ondes-v2 main #view-library #queue li.track{
+ box-sizing:border-box;min-width:0;background:transparent!important;border:0!important;
+ border-radius:0!important;box-shadow:none!important;color:var(--text);
 }
-html[data-skin=studio] body.ondes-v2 #view-settings > :is(details,.cloud-panel){
- padding:14px;margin:0 0 16px!important;
+html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols .deck{padding-inline:6px}
+html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols{position:relative;background:transparent!important;box-shadow:none;border:0}
+html[data-skin=studio] #view-lecture .mixcols::after{content:"";position:absolute;inset:6% auto 6% 50%;border-left:var(--paper-rule);pointer-events:none}
+html[data-skin=studio] body.ondes-v2 main #view-settings > :is(details,.cloud-panel),
+html[data-skin=studio] body.ondes-v2 main #view-lecture :is(.v2-queue,.feedback-panel,.wave-well),
+html[data-skin=studio] body.ondes-v2 main #view-library #queue li.track,
+html[data-skin=studio] body.ondes-v2 main #view-mix .mix-context{
+ border-top:var(--paper-rule)!important;padding:14px 2px;
 }
-html[data-skin=studio] body.ondes-v2 #view-settings > details > summary{padding:10px 0!important;cursor:pointer}
-html[data-skin=studio] body.ondes-v2 #view-settings #learnPanel{padding:0;margin:12px 0 0;border:none;box-shadow:none;background:transparent}
-html[data-skin=studio] body.ondes-v2 #appearancePanel .lang-field{margin:0}
-html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols .deck,
+html[data-skin=studio] body.ondes-v2 main #view-settings > :is(details,.cloud-panel){margin:0!important;padding:8px 2px}
+html[data-skin=studio] #view-settings > details > summary{padding:12px 0!important;cursor:pointer}
+html[data-skin=studio] #view-settings #learnPanel{padding:0;margin:12px 0 0}
+html[data-skin=studio] #appearancePanel .lang-field{margin:0}
+html[data-skin=studio] body.ondes-v2 main #view-lecture .controls :is(#tryMix,#prev,#next),
 html[data-skin=studio] body.ondes-v2 main #view-lecture .ondes-shortcuts .ondes-mode-shortcut,
-html[data-skin=studio] body.ondes-v2 main #view-mix .mix-mode-selector .switch{
- border-radius:var(--round);border-width:1.5px;box-shadow:0 3px 0 var(--deck-edge,var(--lip)),0 6px 10px #10151016;
+html[data-skin=studio] body.ondes-v2 main #view-library #queue li.track :is(.remove,.bpm-toggle,.track-option):not([aria-pressed=true]){
+ background:transparent!important;box-shadow:none!important;border:0!important;color:var(--accent)!important;
+}
+html[data-skin=studio] body.ondes-v2 main #view-lecture .ondes-shortcuts .ondes-mode-shortcut[aria-pressed=true],
+html[data-skin=studio] body.ondes-v2 main #view-library #queue li.track.active{
+ background:color-mix(in srgb,var(--sel) 65%,transparent)!important;color:var(--accent)!important;
+}
+html[data-skin=studio] body.ondes-v2 main #view-lecture .ondes-shortcuts .ondes-mode-shortcut>span{
+ background:transparent!important;color:inherit!important;box-shadow:none!important;border:0!important;
+}
+html[data-skin=studio] body.ondes-v2 main #view-mix .mix-mode-selector .switch:has(input:checked){color:var(--accent)!important}
+html[data-skin=studio] body.ondes-v2 main :is(#miniPlayer,#ondesNavigation),
+html[data-skin=studio] body.ondes-v2 #gate .gate-card{
+ background:var(--panel)!important;border:var(--paper-rule);box-shadow:var(--paper-lift);
+}
+html[data-skin=studio] body.ondes-v2 main #ondesNavigation button[aria-selected=true]{
+ background:var(--sel)!important;color:var(--accent);border-color:transparent;box-shadow:none;
 }
