@@ -374,12 +374,21 @@ html[data-skin=studio] body.ondes-v2{
  --wash:var(--paper4d-grain,none),radial-gradient(ellipse at 18% 70%,#af6f2420,transparent 58%),linear-gradient(112deg,var(--sheet),var(--under) 66%,var(--sheet));
 }
 html[data-skin=studio][data-tone=night] body.ondes-v2{--sheet:#35403c;--under:#29312f}
-html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols{gap:12px;padding:0}
+html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols{gap:clamp(7px,2vw,12px);padding:3px 0 9px}
+html[data-skin=studio] #view-lecture #deckA{--glass:#c3e3edda;--edge-color:#37758a}
+html[data-skin=studio] #view-lecture #deckB{--glass:#ffd2b5d9;--edge-color:#b86c48}
+html[data-skin=studio][data-tone=night] #view-lecture #deckA{--glass:#173d49df;--edge-color:#74adbf}
+html[data-skin=studio][data-tone=night] #view-lecture #deckB{--glass:#533426df;--edge-color:#d28b68}
 html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols :is(#deckA,#deckB){
- box-sizing:border-box;min-width:0;padding:5px 3px;background:transparent!important;
- border:0!important;box-shadow:none!important;border-radius:0!important;
+ box-sizing:border-box;min-width:0;padding:clamp(10px,3.5vw,16px) 6px clamp(13px,4.4vw,20px);
+ background:linear-gradient(135deg,#ffffff42,transparent 37%,#ffffff12 65%,transparent),var(--paper4d-grain,none),var(--glass)!important;
+ background-size:100% 100%,235px 235px,auto!important;background-blend-mode:normal,multiply,normal;
+ -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+ border:2px solid var(--edge-color)!important;border-radius:clamp(18px,6vw,27px)!important;
+ box-shadow:inset 1px 2px 2px #ffffff85,inset -1px -2px 3px #5733201a,0 1px var(--edge-color),0 3px 3px #422b1845,0 8px 9px -4px #40240c66!important;
 }
-html[data-skin=studio] #view-lecture .mixcols .deck .platter-holder{width:86%;max-width:245px;margin:2px auto 4px}
+html[data-skin=studio] #view-lecture .mixcols .deck .deck-label{padding-inline:7px;box-sizing:border-box}
+html[data-skin=studio] #view-lecture .mixcols .deck .platter-holder{width:93%;max-width:245px;margin:2px auto 5px}
 html[data-skin=studio] body.ondes-v2 main #ondesNavigation:not([hidden]),
 html[data-theme][data-skin=studio] body.ondes-v2 main .topbar{
  isolation:isolate;overflow:visible;background:transparent!important;border:0;box-shadow:none;
