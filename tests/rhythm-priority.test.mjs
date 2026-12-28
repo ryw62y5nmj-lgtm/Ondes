@@ -30,3 +30,25 @@ test('UltraMix favors a steady warp at equivalent average tempo',()=>{
  assert.equal(warpPenalty(out,out),0);
  assert.ok(warpPenalty(out,[0,1.04,2,3.04,4])>5);
 });
+
+import {chooseUltraPlan} from '../ultramix.js';
+import {monoForChroma,precomputeGrandMixChroma} from '../grandmix.js';
+test('GrandMix melodic preference preserves rhythm and spacing',()=>{
+ const history=[];
+ for(let i=0;i<12;i++)history.push(chooseGrandMixVariant({rhythmPriority:true,preferMelody:true,aligned:true,harmonicOk:true,history}));
+ assert.ok(history.every(v=>GM_VARIANTS[v].includes('drums')));
+ assert.equal(history.indexOf('hybrid'),3);
+ assert.equal(history.filter(v=>v==='hybrid').length,2);
+});
+test('UltraMix keeps a full duet, prefers a full solo over a short duet, retains fallback',()=>{
+ const pick=(a,b)=>chooseUltraPlan(n=>({ok:!!(n===2?a:b),T:n===2?a:b,n}),2).n;
+ assert.equal(pick(64,64),2);assert.equal(pick(48,64),1);
+ assert.equal(pick(48,0),2);assert.equal(pick(0,48),1);
+});
+test('Shared analysis preserves every sample across slices',async()=>{
+ const x=Float32Array.from({length:960000},(_,i)=>i%97/97);
+ const buffer={numberOfChannels:1,sampleRate:48000,getChannelData:()=>x};
+ let seen;
+ await precomputeGrandMixChroma({key:'test',buffer},{call:async({mono})=>{seen=mono;return {frames:new Float32Array(12)}}},new Map());
+ assert.deepEqual(seen,monoForChroma(x,x,48000));
+});

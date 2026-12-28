@@ -10,8 +10,8 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,bufferTruePeak,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612281901';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,chooseLocalGmPattern,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612281901';
+import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612282302';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,chooseLocalGmPattern,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612282302';
 import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612281901';
 
 const $=id=>document.getElementById(id);
@@ -2088,7 +2088,7 @@ $('grandMix').addEventListener('change',()=>{const on=$('grandMix').checked;if(o
 $('ultraMix').addEventListener('change',()=>{
   const on=$('ultraMix').checked;
   if(!ultraAdmin()||(on&&!ultraAllowed())){$('ultraMix').checked=false;ultraInfo('');return}
-  if(on){$('grandMix').checked=false;ls('grandMix','0');$('incomingMelody').checked=false;ls('incomingMelody','0');$('mixEnabled').checked=true;ls('mix','1');gmKill();ultraInfo('UltraMix activé · jusqu’à 120 s séparées par mix · AutoMix en repli')}
+  if(on){$('grandMix').checked=false;ls('grandMix','0');$('incomingMelody').checked=false;ls('incomingMelody','0');$('mixEnabled').checked=true;ls('mix','1');gmKill();ultraInfo('UltraMix activé · objectif 60 s de mix · 90 s maximum · AutoMix en repli')}
   else ultraInfo('');
   rePrep(on?'UltraMix activé':'UltraMix désactivé');
 });

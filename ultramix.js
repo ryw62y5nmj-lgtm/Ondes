@@ -2,7 +2,7 @@ import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
 import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612281901';
+import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612282302';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
 import {planUltraGestures} from './dj-fx-plan.js?v=2612271800';
 import {applyDjEffect} from './effects.js?v=2612270400';
@@ -256,6 +256,14 @@ function arrange(w,banks,recent){
  p.cloudCalls+=banks.length;p.requestSec+=banks.reduce((s,b)=>s+b.cost,0);
  p.gestures=planUltraGestures({blocks,history:recent,seed:banks.map(b=>b.key).join('|'),safeOnly:w.provisionalMeter});
  return p;
+}
+// Prefer a full phrase on one donor over a short duet, before paying for stems.
+export function chooseUltraPlan(plan,donors){
+ const duo=donors>=2?plan(2):null;
+ if(duo?.ok&&duo.T>=ULTRA.minSec)return duo;
+ const solo=plan(1);
+ if(duo?.ok&&(!solo.ok||solo.T<ULTRA.minSec))return duo;
+ return solo;
 }
 export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,chromas=new Map(),recent=[],budget={calls:ULTRA.maxCalls,sec:ULTRA.maxCloudSec},count=2,onlyKeys=null,short=false,maxEndGap=Infinity}={}){
  const all=placements(A,{earliest,exitLimit,sr,...(short?{minSec:0,minBlocks:1}:{})});
@@ -643,7 +651,9 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const g=track.analysis?.grid,bpm=g?.beatBPM;if(!(bpm>=40&&bpm<=240)||end-start<16*60/bpm)return null;
    const sourceRate=buffer.sampleRate,rate=Math.min(sourceRate,8000),ratio=sourceRate/rate,lo=Math.max(0,Math.round(start*sourceRate)),hi=Math.min(buffer.length,Math.round(end*sourceRate));
    const L=buffer.getChannelData(0),R=buffer.getChannelData(Math.min(1,buffer.numberOfChannels-1)),mono=new Float32Array(Math.max(0,Math.floor((hi-lo)/ratio)));
-   for(let i=0;i<mono.length;i++){const a=lo+Math.floor(i*ratio),z=Math.min(hi,lo+Math.floor((i+1)*ratio));let v=0;for(let j=a;j<z;j++)v+=(L[j]+R[j])*.5;mono[i]=v/Math.max(1,z-a)}
+   for(let i=0;i<mono.length;i++){
+    if(i&&i%65536===0){await new Promise(resolve=>setTimeout(resolve,0));check()}
+    const a=lo+Math.floor(i*ratio),z=Math.min(hi,lo+Math.floor((i+1)*ratio));let v=0;for(let j=a;j<z;j++)v+=(L[j]+R[j])*.5;mono[i]=v/Math.max(1,z-a)}
    check();const r=await engine.call({op:'ultraRecoverGrid',pcm:mono.buffer,sr:rate,offset:lo/sourceRate,bpm,preferLate,priorDownbeats:Array.from(g.downbeats||[]),meterKnown:[4,8].includes(g.pulsesPerBar)&&(g.meter?.confidence??g.confidence)>=.55},copyTransport?[]:[mono.buffer]);check();
    if(!r.grid)return null;
    log('UltraMix · grille locale mesurée : '+r.grid.beatBPM.toFixed(1)+' BPM · '+r.grid.verifiedCells+' phrases');
@@ -677,7 +687,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
   const aChroma=ranked.length?await get(A):null,chromas=new Map();check();
   if(aChroma)for(const row of ranked){const c=await get(row.track);check();if(c?.length)chromas.set(row.track.key,c)}
   const plan=(count,b=budget(),onlyKeys=null,short=false)=>planUltraMix(A,B,ranked,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:b,count,onlyKeys,short,maxEndGap:ULTRA.maxEndGap});
-  let p=plan(2);if(!p.ok)p=plan(1);if(!p.ok)p=plan(1,budget(),null,true);
+  let p=chooseUltraPlan(plan,ranked.length);if(!p.ok)p=plan(1,budget(),null,true);
   if(!p.ok){
    ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log,rhythmOnly:true});
    p=ranked.length?plan(1):bad('aucun donneur compatible');if(!p.ok&&ranked.length)p=plan(1,budget(),null,true);

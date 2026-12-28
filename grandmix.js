@@ -185,8 +185,24 @@ export function donorStarts(d,needBeats,max=4){
 export const CHROMA_FS=11025,CHROMA_N=8192,CHROMA_HOP=2048;
 // son mono réduit à 11 025 Hz (double moyenne glissante = passe-bas triangulaire avant décimation)
 export function monoForChroma(L,R,sr){
+  return chromaSamples(L,R,sr,false).next().value;
+}
+async function prepareMono(L,R,sr,stop){
+  const blocks=chromaSamples(L,R,sr,true);
+  for(;;){
+    const block=blocks.next();
+    if(block.done)return block.value;
+    if(globalThis.scheduler?.yield)await globalThis.scheduler.yield();
+    else await new Promise(resolve=>setTimeout(resolve,0));
+    stop();
+  }
+}
+function* chromaSamples(L,R,sr,interactive){
+  let start=interactive?performance.now():0;
   const r=sr/CHROMA_FS,n=Math.floor(L.length/r),out=new Float32Array(n),w=Math.max(1,Math.round(r));
-  for(let i=0;i<n;i++){const c=Math.round((i+0.5)*r);let s=0,ws=0;for(let k=-w;k<=w;k++){const j=c+k;if(j<0||j>=L.length)continue;const q=w+1-Math.abs(k);s+=q*(L[j]+R[j]);ws+=q}out[i]=ws?0.5*s/ws:0}
+  for(let i=0;i<n;i++){
+    if(interactive&&i%8192===0&&performance.now()-start>=6){yield;start=performance.now()}
+    const c=Math.round((i+0.5)*r);let s=0,ws=0;for(let k=-w;k<=w;k++){const j=c+k;if(j<0||j>=L.length)continue;const q=w+1-Math.abs(k);s+=q*(L[j]+R[j]);ws+=q}out[i]=ws?0.5*s/ws:0}
   return out;
 }
 export function chromaFrames(mono,tuneCents=0){
@@ -235,7 +251,7 @@ export async function precomputeGrandMixChroma(track,engine,cache,{cancelled,loa
     // Le buffer est libéré AVANT d'attendre le worker. Pas de PCM complet conservé dans le cache.
     try{
       const b=track.buffer||await track.load();stop();
-      mono=monoForChroma(b.getChannelData(0),b.getChannelData(Math.min(1,b.numberOfChannels-1)),b.sampleRate);
+      mono=await prepareMono(b.getChannelData(0),b.getChannelData(Math.min(1,b.numberOfChannels-1)),b.sampleRate,stop);
     }finally{track.release?.()}
   }else if(!(mono instanceof Float32Array)){
     throw new TypeError('GrandMix : mono 11025 Hz attendu (Float32Array)');
@@ -1021,9 +1037,10 @@ export function chooseAudibleGrandMixVariant(preferred,eligible,stems,history=[]
 export function chooseGrandMixVariant({rhythmPriority=false,harmonicOk=false,aligned=false,melodyOnly=false,preferMelody=false,wideTempo=false,vocalRelayOk=false,overlapOnly=false,preferGroove=false,history=[],comboHistory=[],technique='',bias=()=>0}={}){
   const eligible=eligibleGrandMixVariants({harmonicOk,aligned,melodyOnly,wideTempo,vocalRelayOk});
   if(!eligible.length)return null;
-  if(preferMelody&&eligible.includes('melody'))return 'melody';
+  if(preferMelody&&(!rhythmPriority||melodyOnly||!aligned)&&eligible.includes('melody'))return 'melody';
   if(rhythmPriority&&aligned&&!melodyOnly){
     const last=history.at(-1),recent=history.slice(-4);
+    if(preferMelody&&history.length>=3&&eligible.includes('hybrid')&&!recent.some(v=>['hybrid','melody','vocalRelay'].includes(v)))return 'hybrid';
     if(history.length>=4&&eligible.includes('hybrid')&&!recent.some(v=>['hybrid','melody','vocalRelay'].includes(v)))
       return vocalRelayOk&&history.includes('hybrid')?'vocalRelay':'hybrid';
     if(eligible.includes('groove')&&last!=='groove'&&
