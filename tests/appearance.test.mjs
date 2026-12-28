@@ -111,10 +111,10 @@ async function checkUI(){
     for(const code of ['fr-FR','es-ES','ru-RU','ar','zh-CN','ja-JP','ko-KR','hi-IN','en-US','en-GB']){
       select('settingsLanguage',code);await wait();
       const colors=new Set();
-      for(const skin of ['studio','console','tape']){
+      for(const skin of ['studio']){
         $('tab-settings').click();
-        d.querySelector('#skinPicker input[value='+skin+']').click();
-        check(root.dataset.skin===skin&&visible('skinPicker'),skin+' picker');
+        check(!d.querySelector('input[name=skin]'),'no alternate skin controls');
+        check(root.dataset.skin===skin&&visible('settingsLanguage'),'paper settings');
         $('tab-lecture').click();
         for(const tone of ['day','night']){
           if(root.dataset.tone!==tone)$('paper4dNight').click();
@@ -151,16 +151,16 @@ async function checkUI(){
           }
         }
       }
-      check(colors.size===6,code+' palettes '+[...colors]);
+      check(colors.size===2,code+' palettes '+[...colors]);
     }
   }
   select('settingsLanguage','fr-FR');await wait();
   check($('tab-settings').textContent.trim()==='Réglages'&&$('authLogin').textContent==='Se connecter','French restored');
   w.appearance.displayClock({now:4,current:c,next,gm:{audibleStart:7,tG1:22},pos:0,bPos:0,va:1,vb:0,playing:true,format:()=> '0:03'});
-  check($('skinClock').textContent==='GrandMix dans 0:03'&&$('tapeDeck').classList.contains('turning')&&$('vuA').style.getPropertyValue('--needle')!==$('vuB').style.getPropertyValue('--needle'),'playback clock');
+  check($('skinClock').textContent==='GrandMix dans 0:03'&&!visible('tapeDeck'),'paper playback clock');
   ui.sync({active:false});check(!visible('paper4dNight')&&root.dataset.tone==='day','logout');
   ui.sync({...account,uid:'second'});check(root.dataset.skin==='studio'&&root.dataset.tone==='day','second user');
-  ui.sync(account);check(root.dataset.skin==='tape'&&root.dataset.tone==='night','settings restored');
+  prefs.set('skin-'+account.uid,'tape');ui.sync(account);check(root.dataset.skin==='studio'&&root.dataset.tone==='night','legacy skin ignored, night restored');
   // A fresh page must pick up the saved language before sign-in. Test the real
   // main module, deferred scripts and auth form without contacting any services.
   select('settingsLanguage','ko-KR');
@@ -182,7 +182,7 @@ async function checkUI(){
   return {failures,sizes};
 }
 const chrome=process.env.ONDES_CHROME||(process.env.GITHUB_ACTIONS==='true'&&process.platform==='linux'?'google-chrome':null);
-test('Chrome · 3 interfaces × 2 thèmes × 10 langues, quatre onglets, 320 et 390 px',
+test('Chrome · Studio papier × 2 modes × 10 langues, quatre onglets, 320 et 390 px',
  {skip:chrome?false:'Définir ONDES_CHROME pour tester les interfaces',timeout:85000},async()=>{
   const profile=await mkdtemp(join(tmpdir(),'ondes-ui-'));
   const html=(await read('index.html')).replace(/<script type="module" src="[^"]+"><\/script>/g,'')
