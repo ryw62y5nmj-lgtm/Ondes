@@ -91,7 +91,7 @@ html[data-skin] #view-lecture .deck .deck-label{display:flex;flex-flow:row;align
 html[data-skin] #view-lecture .deck-letter{display:grid;place-items:center;order:-1;padding:0;color:var(--panel);background:var(--deck-tone);flex:0 0 23px;width:23px;height:23px;border:0;border-radius:6px}
 html[data-skin] #view-lecture .deck b{font-size:clamp(.95rem,4.35vw,1.3rem);align-self:center;line-height:1.25;color:var(--text);max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.02em}
 html[data-skin] #view-lecture .deck .number{font-size:.875rem;align-self:center;color:var(--deck-tone);font-variant-numeric:tabular-nums;white-space:normal;line-height:1.25}
-html[data-skin] #view-lecture .deck .meter,html[data-skin] #view-lecture :is(.deck-key,.vu,#tapeDeck){display:none}
+html[data-skin] #view-lecture .deck .meter,html[data-skin] #view-lecture :where(.deck-key,.vu),html[data-skin] #view-lecture #tapeDeck{display:none}
 html[data-skin] #view-lecture .deck .platter-holder{width:clamp(72px,min(27vw,13.4svh),144px);max-width:100%;aspect-ratio:1;margin:4px auto;filter:drop-shadow(1px 3px 1.5px #0003)}
 html[data-skin] #view-lecture .platter{display:block;width:100%;height:auto;aspect-ratio:1;position:relative;background:transparent;border:0;box-shadow:none;padding:0}
 #view-lecture .platter::before,#view-lecture .platter::after,#view-lecture .platter .groove,#view-lecture .platter .index-mark,#view-lecture .disc-center:not(.has-artwork),#view-lecture .disc-center span{display:none}
@@ -253,7 +253,7 @@ html[data-skin] #view-lecture .v2-queue .v2-queue-track{display:grid;grid-templa
 #view-lecture #v2NextTitle{grid-area:2/1}
 #view-lecture #v2NextTempo{grid-area:1/2/3/3}
 html[data-skin] #view-lecture .v2-queue-label{color:var(--muted);font-size:.76rem}
-html[data-skin] #view-lecture .no-track{min-width:0}
+html[data-skin] #view-lecture .v2-queue .v2-queue-link{color:var(--accent)}
 html[data-skin] body.ondes-v2 #view-lecture.no-track .ondes-player-links{order:-6}
 @media(max-width:370px){
  html[data-theme][data-skin] body.ondes-v2 main .topbar{gap:4px}

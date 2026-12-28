@@ -286,6 +286,44 @@ Transition en cours : déplacement impossible avant la fin.|Seeking is unavailab
 Un des deux titres est réglé sur « Lire sans mix ».|One track is set to play without mixing.|Una pista está en modo «Reproducir sin mezcla».|Для одного трека выбрано «Без сведения».|其中一首已设置为播放原曲。|片方が「ミックスなしで再生」です。|한 곡이 믹스 없이 재생하도록 설정되었습니다.|تم ضبط أحد المقطعين للتشغيل بلا مزج.|एक ट्रैक पर बिना मिक्स चलाने का विकल्प चुना गया है।
 Raccord|Blend|Empalme|Сведение|衔接|つなぎ|연결|انتقال|मेल
 voix de A|vocals from A|voz de A|вокал A|A 的人声|A のボーカル|A의 보컬|صوت A|A की आवाज़
+Aucun fichier audio reconnu.|No supported audio files found.|No se reconoce ningún archivo de audio.|Аудиофайлы не распознаны.|未找到可识别的音频文件。|対応する音声ファイルがありません。|지원하는 오디오 파일이 없습니다.|لم يتم التعرّف على ملفات صوتية.|कोई ऑडियो फ़ाइल पहचानी नहीं गई।
+Analyse de {name}…|Analysing {name}…|Analizando {name}…|Анализ {name}…|正在分析 {name}…|{name} を解析中…|{name} 분석 중…|جارٍ تحليل {name}…|{name} का विश्लेषण…
+Fichiers illisibles|Unreadable files|Archivos ilegibles|Нечитаемые файлы|无法读取的文件|読み取れないファイル|읽을 수 없는 파일|ملفات غير قابلة للقراءة|न पढ़ी जा सकने वाली फ़ाइलें
+{n} titre(s) analysé(s).|Tracks analysed · {n}.|Pistas analizadas · {n}.|Проанализировано треков · {n}.|已分析 {n} 首。|{n} 曲を解析しました。|{n}곡 분석 완료.|عدد المقاطع المحللة {n}.|विश्लेषित ट्रैक · {n}।
+{n} doublon(s) ignoré(s).|Duplicates skipped · {n}.|Duplicados omitidos · {n}.|Пропущено дублей · {n}.|已跳过 {n} 个重复项。|重複 {n} 件をスキップ。|중복 {n}개 건너뜀.|تم تخطي {n} من الملفات المكررة.|छोड़े गए डुप्लिकेट · {n}।
+Ajoute un autre titre pour tester AutoMix.|Add another track to try AutoMix.|Añade otra pista para probar AutoMix.|Добавьте ещё один трек для AutoMix.|再添加一首歌以体验 AutoMix。|AutoMix を試すにはもう1曲追加してください。|AutoMix를 체험하려면 한 곡 더 추가하세요.|أضف مقطعًا آخر لتجربة AutoMix.|AutoMix आज़माने के लिए एक और ट्रैक जोड़ें।
+{n} / {total} titres joués|Played {n} / {total}|Reproducidas {n} / {total}|Проиграно {n} из {total}|已播放 {n} / {total}|再生済み {n} / {total}|재생 {n} / {total}|تم تشغيل {n} من {total}|चलाए गए {n} / {total}
+prochain tour|next round|siguiente vuelta|следующий круг|下一轮|次の周回|다음 반복|الدورة التالية|अगला चक्र
+{n} mesures|{n} bars|{n} compases|Тактов · {n}|{n} 小节|{n} 小節|{n}마디|الموازير {n}|{n} बार
+Préparation du mix…|Preparing mix…|Preparando la mezcla…|Подготовка микса…|正在准备混音…|ミックス準備中…|믹스 준비 중…|جارٍ تحضير المزج…|मिक्स तैयार हो रहा है…
+Préparation de la transition à écouter…|Preparing transition preview…|Preparando la transición…|Подготовка предпрослушивания…|正在准备过渡试听…|つなぎの試聴を準備中…|전환 미리 듣기 준비 중…|جارٍ إعداد معاينة الانتقال…|ट्रांज़िशन की झलक तैयार हो रही है…
+Prochain mix prêt|Next mix ready|Siguiente mezcla lista|Следующий микс готов|下一次混音已就绪|次のミックス準備完了|다음 믹스 준비 완료|المزج التالي جاهز|अगला मिक्स तैयार
+AutoMix de secours prêt|Backup AutoMix ready|AutoMix alternativo listo|Запасной AutoMix готов|备用 AutoMix 已就绪|予備の AutoMix 準備完了|대체 AutoMix 준비 완료|AutoMix البديل جاهز|वैकल्पिक AutoMix तैयार
+GrandMix et AutoMix conservés|GrandMix and AutoMix retained|GrandMix y AutoMix conservados|GrandMix и AutoMix сохранены|已保留 GrandMix 和 AutoMix|GrandMix と AutoMix を保持|GrandMix와 AutoMix 유지|تم الاحتفاظ بـ GrandMix وAutoMix|GrandMix और AutoMix बरकरार
+Mix préparé conservé|Prepared mix retained|Mezcla preparada conservada|Подготовленный микс сохранён|已保留准备好的混音|準備済みのミックスを保持|준비된 믹스 유지|تم الاحتفاظ بالمزج المُعدّ|तैयार मिक्स बरकरार
+lecture continue|continuous playback|reproducción continua|непрерывное воспроизведение|连续播放|連続再生|연속 재생|تشغيل متواصل|लगातार प्लेबैक
+Dernier titre de la file|Last track in queue|Última pista de la cola|Последний трек в очереди|队列最后一首|キューの最後の曲|대기열 마지막 곡|آخر مقطع في القائمة|कतार का आखिरी ट्रैक
+prochain titre préchargé|next track preloaded|siguiente pista precargada|следующий трек загружен|下一首已预载|次の曲を読込済み|다음 곡 로드됨|المقطع التالي محمّل|अगला ट्रैक लोड हुआ
+Aperçu AutoMix seul|AutoMix preview only|Solo vista previa de AutoMix|Предпрослушивание только AutoMix|仅试听 AutoMix|AutoMix のみ試聴|AutoMix만 미리 듣기|معاينة AutoMix فقط|केवल AutoMix की झलक
+GrandMix en attente de validation|GrandMix pending validation|GrandMix pendiente de validación|GrandMix ждёт проверки|GrandMix 待验证|GrandMix 検証待ち|GrandMix 검증 대기|GrandMix بانتظار التحقق|GrandMix की जाँच बाकी
+Aperçu AutoMix|AutoMix preview|Vista previa de AutoMix|Прослушивание AutoMix|试听 AutoMix|AutoMix 試聴|AutoMix 미리 듣기|معاينة AutoMix|AutoMix की झलक
+UltraMix seulement en lecture continue|UltraMix requires continuous playback|UltraMix solo en reproducción continua|UltraMix только при непрерывном воспроизведении|UltraMix 仅用于连续播放|UltraMix は連続再生専用|UltraMix는 연속 재생 전용|UltraMix للتشغيل المتواصل فقط|UltraMix केवल लगातार प्लेबैक में
+Aperçu de la transition|Transition preview|Vista previa de la transición|Предпрослушивание перехода|过渡试听|つなぎの試聴|전환 미리 듣기|معاينة الانتقال|ट्रांज़िशन की झलक
+Fin de liste|End of list|Fin de la lista|Конец списка|列表结束|リストの最後|목록 끝|نهاية القائمة|सूची समाप्त
+Sans mix|No mix|Sin mezcla|Без сведения|无混音|ミックスなし|믹스 없음|بلا مزج|बिना मिक्स
+Calcul à venir|Calculation pending|Cálculo pendiente|Ожидается расчёт|等待计算|計算待ち|계산 대기|بانتظار الحساب|गणना बाकी
+prévu|planned|previsto|запланировано|已规划|予定|예정|مخطط|नियोजित
+Vitesses originales|Original speeds|Velocidades originales|Исходная скорость|原始速度|元の速度|원래 속도|السرعات الأصلية|मूल गति
+Tempos natifs conservés|Original tempos kept|Tempos originales conservados|Исходный темп сохранён|保留原始速度|元のテンポを維持|원래 템포 유지|تم الحفاظ على الإيقاع الأصلي|मूल टेम्पो बरकरार
+Mélodie séparée indisponible : GrandMix conserve son annonce locale.|No isolated melody available. GrandMix will use a local teaser.|Sin melodía aislada. GrandMix usará el anticipo local.|Отдельная мелодия недоступна. GrandMix использует локальный анонс.|无法分离旋律，GrandMix 将使用本地预告。|分離したメロディーがないため GrandMix は端末内の予告を使います。|분리 멜로디가 없어 GrandMix가 로컬 예고를 사용합니다.|اللحن المفصول غير متاح. سيستخدم GrandMix تمهيدًا محليًا.|अलग धुन उपलब्ध नहीं है। GrandMix स्थानीय झलक चलाएगा।
+Privilégie la mélodie du titre suivant. Si elle ne convient pas, GrandMix choisit un autre accompagnement sans bloquer le mix.|Favour the next track’s melody. GrandMix can switch accompaniment to keep the mix going.|Prioriza la melodía siguiente. Si no encaja, GrandMix elige otro acompañamiento sin interrumpir la mezcla.|Приоритет мелодии следующего трека. Если она не подходит, GrandMix подберёт другое сопровождение без остановки микса.|优先选用下一首的旋律。若不合适，GrandMix 会选择其他伴奏，保持混音不中断。|次の曲のメロディーを優先。合わない場合、GrandMix は別の伴奏でミックスを続けます。|다음 곡의 멜로디를 우선합니다. 맞지 않으면 GrandMix는 다른 반주로 믹스를 이어갑니다.|تفضيل لحن المقطع التالي. إذا لم يناسب، يختار GrandMix مصاحبة أخرى دون إيقاف المزج.|अगली धुन को प्राथमिकता। मेल न होने पर GrandMix दूसरी संगत से मिक्स जारी रखेगा।
+Activé : une annonce du titre suivant sera préparée.|On · a teaser of the next track will be prepared.|Activado · se preparará un anticipo de la siguiente pista.|Включено · будет подготовлен анонс следующего трека.|已开启 · 将准备下一首预告。|オン · 次の曲の予告を準備します。|켜짐 · 다음 곡 예고를 준비합니다.|مفعّل · سيُحضَّر تمهيد للمقطع التالي.|चालू · अगले ट्रैक की झलक तैयार होगी।
+Cuts rythmiques|Rhythmic cuts|Cortes rítmicos|Ритмические срезы|节奏切分|リズムカット|리듬 컷|تقطيعات إيقاعية|रिदमिक कट
+annonce de GrandMix|GrandMix teaser|anticipo de GrandMix|анонс GrandMix|GrandMix 预告|GrandMix 予告|GrandMix 예고|تمهيد GrandMix|GrandMix की झलक
+extraits rythmiques filtrés|filtered rhythmic clips|fragmentos rítmicos filtrados|ритмические фрагменты с фильтром|滤波节奏片段|フィルター処理したリズム素材|필터링한 리듬 샘플|مقاطع إيقاعية مُرشّحة|फ़िल्टर किए रिदमिक अंश
+touches sonores filtrées|filtered accents|acentos filtrados|акценты с фильтром|滤波点缀|フィルターをかけたアクセント|필터링한 악센트|لمسات صوتية مُرشّحة|फ़िल्टर किए अंश
+mélange A/B|A/B mix|mezcla A/B|микс A/B|A/B 混音|A/B ミックス|A/B 믹스|مزج A/B|A/B मिक्स
+Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.|Ondes is unreachable. Check your connection and reload.|Ondes no responde. Comprueba tu conexión y recarga.|Сервер Ondes недоступен. Проверьте подключение и обновите страницу.|无法连接 Ondes。请检查网络并刷新。|Ondes に接続できません。通信を確認し再読み込みしてください。|Ondes에 연결할 수 없습니다. 연결을 확인하고 새로고침하세요.|تعذر الاتصال بـ Ondes. تحقق من اتصالك وأعد التحميل.|Ondes से कनेक्ट नहीं हुआ। कनेक्शन जाँचकर फिर लोड करें।
 0 titres|0 tracks|0 pistas|0 треков|0 首|0 曲|0곡|المقاطع 0|0 ट्रैक
 AutoMix · activé|AutoMix · On|AutoMix · Activado|AutoMix · Вкл.|AutoMix · 开启|AutoMix · オン|AutoMix · 켜짐|AutoMix · مفعّل|AutoMix · चालू
 Tempo de lecture : —|Playback tempo —|Tempo de reproducción —|Темп воспроизведения —|播放速度 —|再生テンポ —|재생 템포 —|إيقاع التشغيل —|प्लेबैक टेम्पो —

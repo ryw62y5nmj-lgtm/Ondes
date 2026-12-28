@@ -75,6 +75,9 @@ async function checkUI(){
   ui.sync(account);
   $('gate').hidden=true;d.querySelector('main').inert=false;
   check(!visible('quickUltraMix')&&visible('paper4dNight'),'client permissions');
+  const track=d.createElement('li');track.className='track active';
+  track.innerHTML='<div class="name"><button>Réglages</button><div class="track-meta"><span class="tag">Import local</span><button class="track-option">Lire sans mix</button></div></div><button class="bpm-toggle">120,2 BPM</button><button class="remove">×</button>';
+  $('queue').append(track);
   const c={name:'Réglages',analysis:{key:{camelot:'11A'}},duration:180,peaks:[.8]};
   const next={name:'Lecture',analysis:{key:{camelot:'8A'}},duration:191,peaks:[.4]};
   $('current').textContent=$('outName').textContent=c.name;
@@ -84,12 +87,17 @@ async function checkUI(){
   $('play').dataset.playing='true';$('play').textContent='❚❚ Pause';
   $('quickAutoMix').disabled=false;
   $('librarySearch').value='Réglages';
+  const actions=d.createElement('section');actions.className='ondes-playlist-panel';
+  actions.innerHTML='<select><option value="">Choisir une playlist</option><option value="1">Réglages · 2 titres</option></select>';
+  $('view-library').append(actions);
   const selector=$('settingsLanguage');
   const locales=[...selector.options].map(o=>o.value);
   check(locales.length===10&&new Set(locales).size===10,'ten locales');
   for(const code of locales){
     select('playerLanguage',code);await wait();
+    check(track.querySelector('.name>button').textContent==='Réglages'&&track.querySelector('.track-option').textContent===w.OndesLanguage.text('Lire sans mix'),code+' playlist');
     check(selector.value===code&&$('loginLanguage').value===code&&root.lang===code,code+' sync');
+    check(actions.querySelector('option[value="1"]').textContent.startsWith('Réglages · '),code+' playlist name');
     check(root.dir===(code==='ar'?'rtl':'ltr'),code+' RTL');
     check($('tab-settings').textContent.trim()===w.OndesLanguage.text('Réglages'),code+' nav');
     check($('play').textContent===w.OndesLanguage.text('❚❚ Pause')&&$('miniPlay').textContent==='Ⅱ',code+' pause');
@@ -116,6 +124,12 @@ async function checkUI(){
           check(rect('playerLanguage').right<=rect('paper4dNight').left+1,tag+' flag');
           check(visible('tapeDeck')===(skin==='tape')&&visible('vuA')===(skin==='tape'),tag+' tape');
           check(visible('wave')===(skin!=='tape'),tag+' waveform');
+          check(visible('keyA')===(skin==='console')&&visible('keyB')===(skin==='console'),tag+' keys');
+          check((d.querySelector('#deckA .platter').offsetWidth>0)===(skin==='studio'),tag+' platter');
+          check(visible('vuA')===visible('vuB'),tag+' needles');
+          check(rect('deckA').height>65,tag+' deck height');
+          check(rect('tab-library').height>=44&&rect('playerLanguage').height>=44,tag+' touch targets');
+          check(rect('play').right<rect('next').left,tag+' transport');
           check(rect('deckA').right<=rect('deckB').left+1&&rect('deckB').right<=width,tag+' decks');
           check(rect('quickAutoMix').width===rect('quickGrandMix').width,tag+' modes');
           check(rect('ondesNavigation').bottom<=w.innerHeight+1&&rect('ondesNavigation').top>=w.innerHeight-110,tag+' nav');
@@ -133,6 +147,8 @@ async function checkUI(){
   }
   select('settingsLanguage','fr-FR');await wait();
   check($('tab-settings').textContent.trim()==='Réglages'&&$('authLogin').textContent==='Se connecter','French restored');
+  w.appearance.displayClock({now:4,current:c,next,gm:{audibleStart:7,tG1:22},pos:0,bPos:0,va:1,vb:0,playing:true,format:()=> '0:03'});
+  check($('skinClock').textContent==='GrandMix dans 0:03'&&$('tapeDeck').classList.contains('turning')&&$('vuA').style.getPropertyValue('--needle')!==$('vuB').style.getPropertyValue('--needle'),'playback clock');
   ui.sync({active:false});check(!visible('paper4dNight')&&root.dataset.tone==='day','logout');
   ui.sync({...account,uid:'second'});check(root.dataset.skin==='studio'&&root.dataset.tone==='day','second user');
   ui.sync(account);check(root.dataset.skin==='tape'&&root.dataset.tone==='night','settings restored');

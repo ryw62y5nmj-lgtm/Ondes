@@ -21,7 +21,7 @@
     if(column===-1)return key;
     const value=strings.get(key)?.[column]??key;
     if(locale!=='en-US')return value;
-    return enUS.get(key)??value.replace(/([Ff])avour/g,'$1avor').replace(/\banalyses\b/g,'analyzes').replace(/\banalysed\b/g,'analyzed');
+    return enUS.get(key)??value.replace(/([Ff])avour/g,'$1avor').replace(/Analysing/g,'Analyzing').replace(/\banalyses\b/g,'analyzes').replace(/\banalysed\b/g,'analyzed');
   };
   function text(key,params){
     const template=lookup(key);
@@ -44,6 +44,8 @@
     let m;
     if((m=s.match(/^(\d+) titres?$/)))return count(m[1]);
     if((m=s.match(/^(\d+) résultats? sur (\d+) titres?$/)))return text('{n} résultats sur {total} titres',{n:m[1],total:m[2]});
+    if((m=s.match(/^(\d+) \/ (\d+) titres joués$/)))return text('{n} / {total} titres joués',{n:m[1],total:m[2]});
+    if((m=s.match(/^(AutoMix|GrandMix|UltraMix) (prêt|activé|désactivé)$/)))return m[1]+' '+lookup(m[2]);
     if((m=s.match(/^(AutoMix|GrandMix|UltraMix) en cours$/)))return text('{mode} en cours',{mode:m[1]});
     if((m=s.match(/^(Commence dans|dans) (\d+:\d\d)$/)))return text(m[1]+' {time}',{time:m[2]});
     if((m=s.match(/^(\d+) observations? locales?$/)))return text('{n} observations locales',{n:m[1]});
@@ -58,6 +60,10 @@
     if(column===-1||!s)return s;
     if(strings.has(s))return lookup(s);
     let m;
+    if((m=s.match(/^Analyse de (.+)…$/s)))return text('Analyse de {name}…',{name:m[1]});
+    if((m=s.match(/^(\d+) titre\(s\) analysé\(s\)\. (?:(\d+) doublon\(s\) ignoré\(s\)\. )?(.+)$/)))
+      return [text('{n} titre(s) analysé(s).',{n:m[1]}),m[2]?text('{n} doublon(s) ignoré(s).',{n:m[2]}):'',lookup(m[3])].filter(Boolean).join(' ');
+    if((m=s.match(/^Fichiers illisibles : (.+)$/s)))return lookup('Fichiers illisibles')+' · '+m[1];
     if((m=s.match(/^Retirer (.+)$/s)))return text('Retirer {name}',{name:m[1]});
     if((m=s.match(/^Playlist chargée : (.+)$/s)))return text('Playlist chargée : {name}',{name:m[1]});
     if((m=s.match(/^Continue avec l’accès complet à Ondes pour (.+)\.$/)))return text('Continue avec l’accès complet à Ondes pour {price}.',{price:lookup(m[1])});
@@ -69,7 +75,7 @@
   const root=document.documentElement;
   if(!root.dataset.skin){root.dataset.skin='studio';root.dataset.tone='day'}
   const selectors=[],sources=new WeakMap();
-  const skip='script,style,svg,pre,code,[data-language],[translate=no],#elapsed,#duration,#current,#outName,#tapeTitle,#miniTitle,#skinClock,#v2NextTitle,#v2NextTempo,#v2QueueCount,#miniMeta,.track .name>button:first-child,.gm-note b,#pairPick option:not([value=""])';
+  const skip='script,style,svg,pre,code,[data-language],[translate=no],#elapsed,#duration,#current,#outName,#tapeTitle,#miniTitle,#skinClock,#v2NextTitle,#v2NextTempo,#v2QueueCount,#miniMeta,.track .name>button:first-child,.gm-note b';
   const attrs=['placeholder','aria-label','title'];
   const watched={childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:attrs};
   function render(node,attr){
@@ -81,7 +87,9 @@
     let key=source.trim().replace(/\s+/g,' '),result;
     if(parent.id==='inName'&&(parent.hasAttribute('data-track')||key!=='Fin de file'))return;
     if(parent.matches('.gm-src')&&!['titre en cours','mélange A/B'].includes(key))return;
-    if(parent.matches('.ondes-playlist-panel option:not([value=""])')){
+    if(parent.matches('#pairPick option:not([value=""])')){
+      result=column<0?source:source.replace(/ · déjà joué$/,' · '+lookup('Déjà joué'));
+    }else if(parent.matches('.ondes-playlist-panel option:not([value=""])')){
       result=column<0?source:source.replace(/ · (\d+) titres?$/,(all,n)=>' · '+count(n));
     }else if(column<0)result=source;
     else if(attr==='aria-label'&&parent.id==='miniPlay'&&key==='Lecture')result=lookup('Lire');
