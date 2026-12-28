@@ -1,8 +1,9 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612281901';
-import {stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612270600';
+import {estimatedTruePeak,stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612270600';
 import {ultraOps} from './ultramix.js?v=2612281901';
-import {gmOps} from './grandmix.js?v=2612281901';
+import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612281901';
+import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612281901';
 import {rateIntegral} from './mix-clock.js?v=2612272000';
 import {applyDjEffect} from './effects.js?v=2612270400';
 
@@ -101,7 +102,18 @@ function peaksOf(L,R,n=1400){const p=new Float32Array(n);for(let i=0;i<n;i++){le
 self.onmessage=e=>{
   const m=e.data;
   try{
-    if(m.op==='analyse'){
+    if(m.op==='peak'){
+      self.postMessage({id:m.id,ok:true,peak:estimatedTruePeak(m.data)});
+    }else if(m.op==='plan'){
+      const {a,b,inten,options,timing}=m;
+      if(timing)options.grandMixFeasible=p=>{
+        const handoff=grandMixHandoffEnd(p),limit=Math.min(a.durationSec,handoff+240/a.grid.beatBPM+1.25);
+        const estimateSec=(_,sec)=>(timing.override>0?timing.override:Math.max(12,10+timing.rate*sec))+Math.min(CONFIG.buildBudgetMs/1000,Math.max(8,timing.base));
+        return joinedGrandMixWindow(grandMixGrid(a,p.exit.time,p,true),grandMixGrid(b,p.entry.time,p,true),p,
+          {earliest:timing.earliest,limit,handoff,estimateSec,maxBars:8,melodyOnly:false,allowShort:true,beforeRequired:true});
+      };
+      self.postMessage({id:m.id,ok:true,plan:planTransition(a,b,inten,options)});
+    }else if(m.op==='analyse'){
       const a=analyseTrack({L:m.L,R:m.R,id:m.name||null,referenceBpm:m.referenceBpm});
       self.postMessage({id:m.id,ok:true,analysis:a,peaks:peaksOf(m.L,m.R)});
     }else if(m.op==='prepare'){
@@ -171,7 +183,7 @@ self.onmessage=e=>{
       const run=g=>{const L=new Float32Array(n),R=new Float32Array(n);for(let i=0;i<n;i++){L[i]=L0[i]*g;R[i]=R0[i]*g}const red=limit(L,R,m.sr,m.ceil,0);return {L,R,red,lufs:loudness(L,R,m.sr).integratedLUFS,g}};
       let r=run(m.g);
       if(r.lufs<m.target-0.5&&r.g<m.gMax*0.995){const g2=Math.min(m.gMax,r.g*10**((m.target-r.lufs)/20));if(g2>r.g*1.02)r=run(g2)}
-      self.postMessage({id:m.id,ok:true,L:r.L,R:r.R,gain:+r.g.toFixed(4),lufs:r.lufs,maxReductionDb:+(20*Math.log10(r.red)).toFixed(2)},[r.L.buffer,r.R.buffer]);
+      self.postMessage({id:m.id,ok:true,peak:estimatedTruePeak(r.L,r.R),L:r.L,R:r.R,gain:+r.g.toFixed(4),lufs:r.lufs,maxReductionDb:+(20*Math.log10(r.red)).toFixed(2)},[r.L.buffer,r.R.buffer]);
     }else if(m.op==='loudness'){
       const l=loudness(m.L,m.R,m.sr);
       self.postMessage({id:m.id,ok:true,momentary:Array.from(l.momentary),integrated:l.integratedLUFS});
