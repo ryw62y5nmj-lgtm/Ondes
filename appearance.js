@@ -1,0 +1,80 @@
+import {createPaper4d} from './paper4d.js?v=2612272311';
+
+// Appearance is independent of audio permissions. Only the original optional
+// texture experiment keeps its administrator-only preference.
+export function createAppearance({root,panel,toggle,read,write,nightButton,themeColor}){
+  const picker=document.getElementById('skinPicker');
+  const texture=createPaper4d({root,panel,toggle,read:(k)=>read(k)??'1',write});
+  const palettes={studio:['#f5ecda','#202626'],console:['#edf3f7','#0c141b'],tape:['#e9dfc8','#231e1b']};
+  let uid=null,skin='studio',dark=false,admin=false;
+  function paint(){
+    root.dataset.skin=skin;
+    root.dataset.tone=dark?'night':'day';
+    root.classList.toggle('paper4d',skin==='studio'&&(!admin||toggle.checked));
+    root.classList.toggle('paper4d-night',dark&&skin==='studio');
+    panel.hidden=!admin||skin!=='studio';
+    for(const input of picker.querySelectorAll('input'))input.checked=input.value===skin;
+    nightButton.hidden=nightButton.disabled=!uid;
+    nightButton.setAttribute('aria-pressed',String(dark));
+    if(themeColor)themeColor.content=palettes[skin][Number(dark)];
+  }
+  toggle.addEventListener('change',paint);
+  picker.addEventListener('change',e=>{
+    if(!uid||!Object.hasOwn(palettes,e.target.value))return;
+    skin=e.target.value;write('skin-'+uid,skin);paint();
+  });
+  nightButton.addEventListener('click',()=>{
+    if(!uid)return;
+    dark=!dark;write('paper4d-night-'+uid,dark?'1':'0');paint();
+  });
+  function sync(account){
+    const owner=account.active&&account.uid||null;
+    admin=!!owner&&account.isAdmin&&!account.asClient;
+    if(uid!==owner){
+      uid=owner;
+      const saved=uid&&read('skin-'+uid);
+      skin=Object.hasOwn(palettes,saved)?saved:'studio';
+      dark=!!uid&&read('paper4d-night-'+uid)==='1';
+    }
+    texture.sync(account);paint();
+  }
+  paint();
+  return {sync};
+}
+
+// Reflect the actual playback clock and levels. No new timers or audio nodes.
+const el=id=>document.getElementById(id);
+function label(id,value){const node=el(id);if(node&&node.textContent!==value)node.textContent=value}
+export function displayDecks(current,next,key){
+  label('tapeTitle',current?.name||'Ondes');
+  label('keyA',current?.analysis?.key?.camelot||'');
+  label('keyB',next?.analysis?.key?.camelot||'');
+  label('currentKey',current?key:'');
+  el('view-lecture').classList.toggle('no-track',!current);
+}
+let lastFrame=-1;
+export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc,playing,format}){
+  if(el('view-lecture').hidden)return;
+  const stamp=performance.now();
+  if(lastFrame>0&&stamp-lastFrame<85)return;
+  lastFrame=stamp;
+  const t=globalThis.OndesLanguage?.text??(x=>x);
+  let caption='';
+  if(current){
+    const plan=ultra&&now<ultra.t1?['UltraMix',ultra.t0]:gm&&now<gm.tG1?['GrandMix',gm.audibleStart]:sc?.kind==='mix'?['AutoMix',sc.tClip]:null;
+    if(plan&&Number.isFinite(plan[1])){
+      const dt=plan[1]-now;
+      caption=dt>0?t('{mode} dans {time}',{mode:plan[0],time:format(Math.ceil(dt))}):t('{mode} en cours',{mode:plan[0]});
+    }else caption=t(!next?'Fin de file':!active?'Lecture originale':playing?'Préparation…':'Prêt à mixer');
+  }else caption=t('Bibliothèque vide');
+  label('skinClock',caption);
+  if(document.documentElement.dataset.skin==='tape'){
+    el('tapeDeck').classList.toggle('turning',playing);
+    for(const [id,tr,p,g] of [['vuA',current,pos,va],['vuB',next,bPos,vb]]){
+      const samples=tr?.peaks,n=samples?.length||0;
+      const sample=n?samples[Math.min(n-1,Math.max(0,Math.floor(p*n/(tr.duration||1))))]:0;
+      const level=playing&&sample>0?Math.min(1,Math.sqrt(Math.abs(sample))*g):0;
+      el(id).style.setProperty('--needle',Math.round(level*82-41)+'deg');
+    }
+  }
+}

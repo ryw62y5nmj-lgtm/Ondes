@@ -39,7 +39,8 @@
     const index = tabs.indexOf(event.target.closest('[data-view]'));
     if (index < 0) return;
     const last = tabs.length - 1;
-    const next = ({ArrowRight:(index + 1) % tabs.length, ArrowLeft:(index + last) % tabs.length, Home:0, End:last})[event.key];
+    const key = document.documentElement?.dir==='rtl' ? ({ArrowRight:'ArrowLeft',ArrowLeft:'ArrowRight'})[event.key]||event.key : event.key;
+    const next = ({ArrowRight:(index + 1) % tabs.length, ArrowLeft:(index + last) % tabs.length, Home:0, End:last})[key];
     if (next === undefined) return;
     event.preventDefault();
     selectView(tabs[next].dataset.view, {focusTab:true});
@@ -59,7 +60,7 @@
   function syncControls() {
     setText($('miniTitle'), $('current').textContent.trim() || 'Ondes');
     setText($('miniMeta'), $('trackMeta').textContent.trim() || 'Bibliothèque vide');
-    const playing = play.textContent.includes('Pause');
+    const playing = play.dataset?.playing === undefined ? play.textContent.includes('Pause') : play.dataset.playing === 'true';
     miniPlay.disabled = play.disabled;
     miniNext.disabled = next.disabled;
     setText(miniPlay, playing ? 'Ⅱ' : '▶');
