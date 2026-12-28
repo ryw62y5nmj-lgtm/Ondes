@@ -64,7 +64,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612290100'){
+export function createEngine(url='engine-worker.js?v=2612290200'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -147,6 +147,10 @@ function tempoMatch(a,b,localA,localB,recovery=false,adaptive=false){
 export function localGridTempo(grid,start,count,fallback){
   const db=grid?.downbeats||[],end=Math.min(db.length-1,start+Math.max(0.5,count));
   const i=Math.floor(end),q=end-i,endT=q>1e-9?db[i]+q*(db[i+1]-db[i]):db[i];
+  if(!Number.isInteger(start)||start<0||!Number.isFinite(endT)||!Number.isFinite(db[start]))return fallback;
+  for(let j=start+1;j<=Math.ceil(end);j++){
+    if(!Number.isFinite(db[j])||db[j]<=db[j-1])return fallback;
+  }
   const span=endT-db[start],n=end-start;
   // Ignore a single misplaced boundary only when the rest is steady.
   if(n>=5&&Number.isInteger(start)&&span>0){
@@ -1823,7 +1827,13 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
      for(let j=0;j<X;j++){const i=N-X+j,k=r-X+j;if(i<0||k<0||k>=x.length)continue;const w=0.5-0.5*Math.cos(Math.PI*(j+1)/X);y[i]=y[i]*(1-w)+x[k]*gB*w}}}
   // Le clip réellement livré inclut la rampe et les 30 ms de raccord natif.
   // Une crête ou un NaN ajouté après le limiteur invalide également le rendu.
-  const finalPeak=bufferTruePeak(mixBuf);
+  let finalPeak=0;
+  // Only transfer disposable copies. Playback buffers must stay attached.
+  for(let ch=0;ch<mixBuf.numberOfChannels;ch++){
+    const data=mixBuf.getChannelData(ch).slice();
+    const result=await engine.call({op:'peak',data},[data.buffer]);
+    finalPeak=Math.max(finalPeak,result.peak);
+  }
   v.truePeakDb=Number.isFinite(finalPeak)?+(20*Math.log10(Math.max(finalPeak,1e-9))).toFixed(2):null;
   if(!Number.isFinite(finalPeak))viol.push('Signal audio non fini');
   else if(finalPeak>PEAK_CEILING*10**(.05/20))viol.push('Crête inter-échantillons au-dessus du plafond : '+v.truePeakDb+' dBTP estimés');

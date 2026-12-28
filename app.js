@@ -10,9 +10,9 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612290100';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,chooseLocalGmPattern,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612290100';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612290100';
+import {buildUltraMix,ultraGains,ULTRA} from './ultramix.js?v=2612290200';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,chooseLocalGmPattern,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612290200';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612290200';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -52,7 +52,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612290100');
+  const worker=createEngine('engine-worker.js?v=2612290200');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -63,10 +63,17 @@ let ctx=null,masterIn=null,engine=null,fxViews=[],fxPlan=null,lastLock=null,paus
 const DIAG_KEY='diagnostics-v1';let diagRows=[];
 try{const rows=JSON.parse(ls(DIAG_KEY)||'[]');if(Array.isArray(rows))diagRows=rows.slice(-79)}catch{}
 const previousDiag=diagRows.at(-1),diagSession=Date.now().toString(36);
+let diagTimer=null;
+function persistDiagnostics(){
+  if(diagTimer!==null)clearTimeout(diagTimer);diagTimer=null;ls(DIAG_KEY,JSON.stringify(diagRows));
+}
 function diagnostic(event,detail={}){
   const bytes=S.tracks.reduce((n,t)=>n+(t.buffer?t.buffer.length*t.buffer.numberOfChannels*4:0),0);
   diagRows.push({at:new Date().toISOString(),session:diagSession,event,gen:P.gen,track:S.cur,next:S.nextIdx,playing:S.playing,bufferMB:Math.round(bytes/1048576),...detail});
-  if(diagRows.length>80)diagRows.shift();ls(DIAG_KEY,JSON.stringify(diagRows));
+  if(diagRows.length>80)diagRows.shift();
+  if(event==='worker'){
+    if(diagTimer===null)diagTimer=setTimeout(persistDiagnostics,400);
+  }else persistDiagnostics();
 }
 diagnostic('startup',{previous:previousDiag?.event||null});
 window.addEventListener('error',e=>diagnostic('error',{message:String(e.message||'erreur').slice(0,160)}));
@@ -90,7 +97,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612290100'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612290200'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -227,7 +234,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612290100');
+  const meter=createEngine('engine-worker.js?v=2612290200');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -1574,7 +1581,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612290100')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612290200')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})

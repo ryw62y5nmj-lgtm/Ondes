@@ -793,13 +793,13 @@ export const gmOps={
     // calage : retard mesuré entre les attaques du titre en cours et celles du donneur étiré, sur la partie où le donneur joue
     const a0=clamp(Math.round((m.useA-m.clipT0)*sr),iA,iB),a1=clamp(Math.round((m.useB-m.clipT0)*sr),iA,iB);
     const oA={L:m.oL.subarray(a0-m.oOff,a1-m.oOff),R:m.oR.subarray(a0-m.oOff,a1-m.oOff)},b=measureAlign(oA.L,oA.R,L.subarray(a0-iA,a1-iA),R.subarray(a0-iA,a1-iA),sr,0,a1-a0);
-    let adv=0,after=b.ms;
+    let adv=0,after=b;
     if(!m.preserveClock&&b.ok&&Math.abs(b.ms)<=40){adv=Math.round(b.ms*sr/1000);if(adv){const L2=new Float32Array(len),R2=new Float32Array(len);for(let i=0;i<len;i++){const k=i+adv;if(k>=0&&k<len){L2[i]=L[k];R2[i]=R[k]}}L=L2;R=R2;
-      after=measureAlign(oA.L,oA.R,L.subarray(a0-iA,a1-iA),R.subarray(a0-iA,a1-iA),sr,0,a1-a0).ms}}
+      after=measureAlign(oA.L,oA.R,L.subarray(a0-iA,a1-iA),R.subarray(a0-iA,a1-iA),sr,0,a1-a0)}}
     const ci=clamp(Math.round((mapAt(m.map,m.useA).d-m.segT0)*sr),0,m.L.length),cj=clamp(Math.round((mapAt(m.map,m.useB).d-m.segT0)*sr),ci,m.L.length);
     const dL=L.subarray(a0-iA,a1-iA),dR=R.subarray(a0-iA,a1-iA),mid=Math.floor((a1-a0)/2);
     const first=measureAlign(oA.L,oA.R,dL,dR,sr,0,mid),second=measureAlign(oA.L,oA.R,dL,dR,sr,mid,a1-a0);
-    return {L,R,i0:iA,clicksIn:cj-ci>sr?+clickRate(m.L,m.R,sr,ci,cj).toFixed(2):0,align:{ok:b.ok,r:+b.r.toFixed(3),beforeMs:+b.ms.toFixed(1),afterMs:+after.toFixed(1),
+    return {L,R,i0:iA,clicksIn:cj-ci>sr?+clickRate(m.L,m.R,sr,ci,cj).toFixed(2):0,align:{ok:b.ok&&after.ok,r:+after.r.toFixed(3),beforeMs:+b.ms.toFixed(1),afterMs:+after.ms.toFixed(1),
       firstHalfMs:+first.ms.toFixed(1),secondHalfMs:+second.ms.toFixed(1),firstHalfOk:first.ok,secondHalfOk:second.ok,clockPreserved:!!m.preserveClock},transfer:[L.buffer,R.buffer]};
   },
   /* un morceau du passage : pistes du titre en cours et des donneurs, volumes de gmGains, niveaux égalisés piste par piste */
@@ -1032,7 +1032,11 @@ export function chooseAudibleGrandMixVariant(preferred,eligible,stems,history=[]
   const valid=v=>eligible.includes(v)&&GM_VARIANTS[v].every(r=>Number.isFinite(energy[r])&&energy[r]>=Math.max(10**(-55/20),top*.04));
   const alternatives=['groove','drums','percussion','melody','hybrid','drumLead','vocalRelay'].filter(valid);
   alternatives.sort((a,b)=>history.slice(-6).filter(v=>v===a).length-history.slice(-6).filter(v=>v===b).length);
-  return valid(preferred)?preferred:alternatives[0]||null;
+  if(valid(preferred))return preferred;
+  // Missing bass should not erase a clear, harmonically checked lead.
+  if(preferred==='hybrid'&&valid('drumLead'))return 'drumLead';
+  if(preferred==='groove'&&valid('drums'))return 'drums';
+  return alternatives[0]||null;
 }
 export function chooseGrandMixVariant({rhythmPriority=false,harmonicOk=false,aligned=false,melodyOnly=false,preferMelody=false,wideTempo=false,vocalRelayOk=false,overlapOnly=false,preferGroove=false,history=[],comboHistory=[],technique='',bias=()=>0}={}){
   const eligible=eligibleGrandMixVariants({harmonicOk,aligned,melodyOnly,wideTempo,vocalRelayOk});

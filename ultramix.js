@@ -2,7 +2,7 @@ import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
 import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612290100';
+import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612290200';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
 import {planUltraGestures} from './dj-fx-plan.js?v=2612271800';
 import {applyDjEffect} from './effects.js?v=2612270400';
@@ -228,7 +228,7 @@ function bankOptions(A,w,row,aChroma,bChroma,fixed=null){
 }
 // One instrumental donor per phrase; native intro, rises, peak, breath,
 // native return. A donor can only play measured, harmonically checked blocks.
-function arrange(w,banks,recent){
+export function arrange(w,banks,recent){
  const n=w.times.length,blocks=[],used=new Set();let run=0;
  for(let i=0;i<n;i++){
   const out=w.times[i].map(x=>x-w.start);
@@ -237,7 +237,10 @@ function arrange(w,banks,recent){
   // Hold a coherent groove for at least eight measures when possible;
   // do not alternate donors merely because a new four-bar cell begins.
   const score=b=>b.blocks[i].score+(b.key===previous&&run<2?24:0)-(used.has(b.key)&&run>=2?8:0);
-  const choices=banks.filter(b=>b.blocks[i]&&(n-i>missing||!used.has(b.key))).sort((a,b)=>score(b)-score(a));
+  // A donor may only fit the current phrase. Keep at least one future
+  // opportunity for every unused donor (at most two banks).
+  const choices=banks.filter(b=>b.blocks[i]&&(n-i>missing||!used.has(b.key))&&
+    banks.every(d=>d===b||used.has(d.key)||d.blocks.slice(i+1).some(Boolean))).sort((a,b)=>score(b)-score(a));
   const picked=choices[0];
   if(!picked)return null;
   run=picked.key===previous?run+1:1;used.add(picked.key);
@@ -603,6 +606,10 @@ function verifyBankBlocks(bank,blocks,sr){
  return roles;
 }
 export const ultraOps={
+ ultraPlan({A,B,ranked,options,count}){
+  const plan=n=>planUltraMix(A,B,ranked,{...options,count:n});
+  return {result:count?plan(count):chooseUltraPlan(plan,ranked.length)};
+ },
  ultraRecoverGrid:recoverGridPCM,
  ultraInit(m){
   const bank=stemBank(m);
@@ -690,16 +697,30 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
   const get=async t=>{try{return await precomputeGrandMixChroma(t,engine,chroma,{cancelled,loadChroma,saveChroma})}catch(e){check();log('UltraMix · refus '+t.key+' : chroma indisponible');return null}};
   const aChroma=ranked.some(row=>!row.rhythmOnly)?await get(A):null,chromas=new Map();check();
   if(aChroma)for(const row of ranked){const c=await get(row.track);check();if(c?.length)chromas.set(row.track.key,c)}
-  const plan=(count,b=budget(),onlyKeys=null,short=false)=>planUltraMix(A,B,ranked,{earliest:Math.max(earliest,position()+3),exitLimit,sr,aChroma,chromas,recent,budget:b,count,onlyKeys,short,maxEndGap:ULTRA.maxEndGap});
-  let p=chooseUltraPlan(plan,ranked.length);if(!p.ok)p=plan(1,budget(),null,true);
+  // Never clone AudioBuffers, file handles or the B track to plan a mix.
+  const describe=({key,name,analysis})=>{
+   const {grid,perBar,sections,durationSec,audible,key:tonality}=analysis;
+   return {key,name,analysis:{grid,perBar,sections,durationSec,audible,key:tonality}};
+  };
+  const plan=async(count,b=budget(),onlyKeys=null,short=false)=>{
+   check();
+   const rows=ranked.filter(r=>!onlyKeys||onlyKeys.includes(r.track.key)).map(({track,factor,rhythmOnly})=>({track:describe(track),factor,rhythmOnly}));
+   if(!rows.length)return bad('aucun donneur compatible');
+   const harmonic=rows.some(r=>!r.rhythmOnly);
+   const options={earliest:Math.max(earliest,position()+3),exitLimit,sr,recent,budget:b,short,maxEndGap:ULTRA.maxEndGap,
+    aChroma:harmonic?aChroma:null,chromas:harmonic?new Map(rows.map(r=>[r.track.key,chromas.get(r.track.key)])):new Map()};
+   const {result}=await engine.call({op:'ultraPlan',A:describe(A),B:{key:B.key},ranked:rows,options,count});
+   check();return result;
+  };
+  let p=await plan(0);if(!p.ok)p=await plan(1,budget(),null,true);
   if(!p.ok){
    ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log,rhythmOnly:true});
-   p=ranked.length?plan(1):bad('aucun donneur compatible');if(!p.ok&&ranked.length)p=plan(1,budget(),null,true);
+   p=ranked.length?await plan(1):bad('aucun donneur compatible');if(!p.ok&&ranked.length)p=await plan(1,budget(),null,true);
    if(!p.ok){
     await recoverDonors();
     ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log,rhythmOnly:true});
     if(!ranked.length)return bad('aucun autre titre avec grille et tempo compatibles (A et B exclus)');
-    p=plan(1);if(!p.ok)p=plan(1,budget(),null,true);if(!p.ok)return p;
+    p=await plan(1);if(!p.ok)p=await plan(1,budget(),null,true);if(!p.ok)return p;
    }
    log('UltraMix · variante percussions seules · harmonie de A conservée');
   }
@@ -733,11 +754,11 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const failed=new Set(p.donors.map(b=>b.key));let percussion=ranked.every(r=>r.rhythmOnly);
    while(budget().calls>=2&&budget().sec>0){
     let choices=ranked.filter(r=>!failed.has(r.track.key)).map(r=>r.track.key);
-    let candidate=choices.length?plan(1,budget(),choices,true):bad('aucun donneur restant');
+    let candidate=choices.length?await plan(1,budget(),choices,true):bad('aucun donneur restant');
     if(!candidate.ok&&!percussion){
      percussion=true;ranked=rankUltraDonors(A,B,candidates,{recent:recentDonors,log,rhythmOnly:true});
      choices=ranked.filter(r=>!failed.has(r.track.key)).map(r=>r.track.key);
-     candidate=choices.length?plan(1,budget(),choices,true):candidate;
+     candidate=choices.length?await plan(1,budget(),choices,true):candidate;
      if(candidate.ok)log('UltraMix · repli percussif après refus des donneurs harmoniques');
     }
     if(!candidate.ok)break;
