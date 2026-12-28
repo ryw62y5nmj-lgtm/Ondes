@@ -2,7 +2,7 @@ import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
 import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612272000';
+import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612281901';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
 import {planUltraGestures} from './dj-fx-plan.js?v=2612271800';
 import {applyDjEffect} from './effects.js?v=2612270400';
@@ -21,6 +21,16 @@ function grid(a,provisional=false){
 }
 const validBeats=(b,i,j)=>i>=0&&j<b.length&&Array.from({length:j-i},(_,k)=>b[i+k+1]-b[i+k]).every(x=>Number.isFinite(x)&&x>.19&&x<1.6);
 const fourBars=(g,i,n)=>g.db.includes(i)&&Array.from({length:n+1},(_,k)=>g.db.includes(i+4*k)).every(Boolean);
+// Penalize abrupt rate changes between beats, independently of octave.
+export function warpPenalty(out,source){
+ let previous=0,total=0;
+ for(let i=1;i<out.length;i++){
+  const rate=(source[i]-source[i-1])/(out[i]-out[i-1]);
+  if(previous)total+=Math.abs(Math.log(rate/previous));
+  previous=rate;
+ }
+ return Math.min(12,150*total/Math.max(1,out.length-2));
+}
 function compatibleRates(a,b,max=ULTRA.maxStretch){
  return a.slice(1).every((x,i)=>{const r=(b[i+1]-b[i])/(x-a[i]);return r>=1/max&&r<=max});
 }
@@ -203,7 +213,7 @@ function bankOptions(A,w,row,aChroma,bChroma,fixed=null){
      const m=warpAnchors(t.map(x=>x-w.start),d),h=rhythmOnly?null:harmScore(baseChroma[k],donorChroma[v],0);
      if(!compatibleRates(m.warpOut,m.warpSource,rhythmOnly?ULTRA.protectedStretch:ULTRA.maxStretch)||(!rhythmOnly&&!grandMixHarmonyOk(h)))return null;
      const metrics=ultraMetrics(A.analysis,B.analysis,{factor,key:B.key,fromA:w.startBar+4*k,toA:w.startBar+4*k+4,fromB:j+v*4*factor,toB:j+(v+1)*4*factor,harmony:h?.score});
-     return {...m,score:mathematicalScore(metrics).score,metrics,variant:v,rhythmOnly};
+     return {...m,score:mathematicalScore(metrics).score-warpPenalty(m.warpOut,m.warpSource),metrics,variant:v,rhythmOnly};
     }).filter(Boolean).sort((a,b)=>(b.score-(b.variant===last?5:0))-(a.score-(a.variant===last?5:0)));
     if(!choices.length)return null;last=choices[0].variant;return choices[0];
    });

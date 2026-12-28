@@ -12,7 +12,7 @@ import {mathematicalScore,acousticCompatibility} from './mathematical-intelligen
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
 import {incomingSourceAt,leadElapsedAtSource,rateIntegral} from './mix-clock.js?v=2612272000';
 import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612272000';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612281901';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
@@ -1018,10 +1018,18 @@ export function chooseAudibleGrandMixVariant(preferred,eligible,stems,history=[]
   alternatives.sort((a,b)=>history.slice(-6).filter(v=>v===a).length-history.slice(-6).filter(v=>v===b).length);
   return valid(preferred)?preferred:alternatives[0]||null;
 }
-export function chooseGrandMixVariant({harmonicOk=false,aligned=false,melodyOnly=false,preferMelody=false,wideTempo=false,vocalRelayOk=false,overlapOnly=false,preferGroove=false,history=[],comboHistory=[],technique='',bias=()=>0}={}){
+export function chooseGrandMixVariant({rhythmPriority=false,harmonicOk=false,aligned=false,melodyOnly=false,preferMelody=false,wideTempo=false,vocalRelayOk=false,overlapOnly=false,preferGroove=false,history=[],comboHistory=[],technique='',bias=()=>0}={}){
   const eligible=eligibleGrandMixVariants({harmonicOk,aligned,melodyOnly,wideTempo,vocalRelayOk});
   if(!eligible.length)return null;
   if(preferMelody&&eligible.includes('melody'))return 'melody';
+  if(rhythmPriority&&aligned&&!melodyOnly){
+    const last=history.at(-1),recent=history.slice(-4);
+    if(history.length>=4&&eligible.includes('hybrid')&&!recent.some(v=>['hybrid','melody','vocalRelay'].includes(v)))
+      return vocalRelayOk&&history.includes('hybrid')?'vocalRelay':'hybrid';
+    if(eligible.includes('groove')&&last!=='groove'&&
+       (last==='drums'||preferGroove||bias('bass')>.3))return 'groove';
+    return 'drums';
+  }
   const recent=history.slice(-5);
   const score=v=>{
     const i=recent.lastIndexOf(v),repeat=i<0?0:1+(i+1)/recent.length;
@@ -1098,7 +1106,7 @@ export function incomingStage(W,mode,release){
 }
 export function grandMixRoleScores(a,b,{harmony,rhythm,melodyBias=0,drumsBias=0,bassBias=0}={}){
   const acoustic=acousticCompatibility(a,b);
-  const energy=Number.isFinite(a?.loudness?.integratedLUFS)&&Number.isFinite(b?.loudness?.integratedLUFS)?1-clamp(Math.abs(a.loudness.integratedLUFS-b.loudness.integratedLUFS)/12):undefined;
+  const energy=Number.isFinite(a?.loudness?.integratedLUFS)&&Number.isFinite(b?.loudness?.integratedLUFS)?1-clamp(Math.abs(a.loudness.integratedLUFS-b.loudness.integratedLUFS)/12,0,1):undefined;
   const melody=mathematicalScore({...acoustic,harmony,rhythm,energy,learning:(1+clamp(melodyBias,-1,1))/2});
   const groove=mathematicalScore({rhythm,energy,collision:acoustic.collision,learning:(1+clamp((drumsBias+bassBias)/2,-1,1))/2});
   return {melody,groove,preferGroove:melody.coverage>=.65&&groove.coverage>=.45&&groove.score>melody.score+8};
@@ -1141,7 +1149,7 @@ async function buildGrandMixAttempt(o){
   const harmonicOk=grandMixHarmonyOk(h,W.overlapOnly);
   // Une annonce locale déjà prête suffit si la variante mélodique est incompatible.
   // Ne pas lancer des séparations supplémentaires uniquement pour contourner ce verdict.
-  if(o.preferMelody&&o.localReserveReady&&!harmonicOk)return {ok:false,why:'annonce locale retenue pour cette harmonie'};
+  if(!o.rhythmPriority&&o.preferMelody&&o.localReserveReady&&!harmonicOk)return {ok:false,why:'annonce locale retenue pour cette harmonie'};
   const rhythmOnly=W.overlapOnly||!harmonicOk&&!o.incomingMelodyOnly;
   if(!harmonicOk&&!rhythmOnly)return {ok:false,why:'accord insuffisant pour la mélodie anticipée du titre suivant'};
   const roles=grandMixRoleScores(aa,next.analysis,{harmony:h.coverage>=.5?h.score:undefined,rhythm:fit?1-clamp(Math.abs(fit.gap)/GM.maxGap,0,1):undefined,melodyBias:preference('melody'),drumsBias:preference('drums'),bassBias:preference('bass')});
@@ -1197,6 +1205,14 @@ async function buildGrandMixAttempt(o){
     delete gm.melodyRelease.relay;
     if(GM_VARIANTS[variant].includes('drums'))rhythmicRelay();
     else if(Number.isInteger(o.incomingPlan.dominanceProfile))rhythmicRelay('melody');
+    if(o.rhythmPriority&&variant!=='vocalRelay'&&GM_VARIANTS[variant].includes('drums')){
+      // Cut only the incoming layer, keeping A intact before the handoff.
+      const k=W.beatT.findLastIndex((t,i)=>i%4===0&&t<Math.min(release,entry-W.w0)-W.beat*.5);
+      if(k>=4){
+        const beats=o.recentVariants?.at(-1)===variant?[2,1]:[1];
+        gm.cuts=beats.map(j=>({t0:(W.beatT[k-j]+W.beatT[k-j+1])/2,t1:W.beatT[k-j+1],kind:'chop'}));
+      }
+    }
     if(variant==='vocalRelay'){
       gm.vocalRelay=vocalPlan;gm.pattern=vocalPlan.id;
       gm.cuts=[{t0:vocalPlan.start,t1:vocalPlan.downbeat,kind:'vocal-relay'}];
@@ -1220,7 +1236,7 @@ async function buildGrandMixAttempt(o){
     if(o.preferMelody&&o.localReserveReady&&!melodicPhaseOk)return {ok:false,why:'annonce locale retenue pour ce calage'};
     if(o.incomingMelodyOnly&&!melodicPhaseOk)
       return {ok:false,why:'phase du titre entrant non vérifiable'};
-    const variant=Array.isArray(o.recentVariants)?chooseGrandMixVariant({harmonicOk:harmonicOk&&melodicPhaseOk,aligned,melodyOnly:o.incomingMelodyOnly,preferMelody:o.preferMelody,
+    const variant=Array.isArray(o.recentVariants)?chooseGrandMixVariant({rhythmPriority:o.rhythmPriority,harmonicOk:harmonicOk&&melodicPhaseOk,aligned,melodyOnly:o.incomingMelodyOnly,preferMelody:o.preferMelody,
       wideTempo,vocalRelayOk:!!vocalPlan,overlapOnly:W.overlapOnly,preferGroove,history:o.recentVariants,comboHistory:o.recentCombinations||[],technique:o.incomingPlan?.technique,bias:preference}):
       rhythmOnly?'drums':preferGroove&&!o.incomingMelodyOnly&&aligned?'groove':'melody';
     if(!variant)return {ok:false,why:'aucune combinaison de pistes compatible avec le calage mesuré'};
@@ -1258,7 +1274,8 @@ async function buildGrandMixAttempt(o){
     for(const [i,w] of dWin.entries()){stop();if(!w){DD.push(null);continue}
       const d=DS[i],st=await sepTimed(d.L.slice(w[0]-d.i0,w[1]-d.i0),d.R.slice(w[0]-d.i0,w[1]-d.i0),sr);stop();
       if(k===0&&i===0&&o.recoverVariants){
-        const replacement=chooseAudibleGrandMixVariant(gm.variant,eligibleVariants,st,o.recentVariants||[]);
+        const available=o.rhythmPriority&&GM_VARIANTS[gm.variant].includes('drums')?eligibleVariants.filter(v=>GM_VARIANTS[v].includes('drums')):eligibleVariants;
+        const replacement=chooseAudibleGrandMixVariant(gm.variant,available,st,o.recentVariants||[]);
         if(!replacement)return {ok:false,why:'aucune piste compatible audible après séparation',metrics:timing(true)};
         if(replacement!==gm.variant){log('GrandMix : '+gm.variant+' → '+replacement+' (piste entrante faible, mêmes pistes calculées)');setVariant(replacement)}
       }

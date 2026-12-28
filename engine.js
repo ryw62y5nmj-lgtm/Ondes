@@ -64,7 +64,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612280100'){
+export function createEngine(url='engine-worker.js?v=2612281901'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -141,6 +141,14 @@ export function localGridTempo(grid,start,count,fallback){
   const db=grid?.downbeats||[],end=Math.min(db.length-1,start+Math.max(0.5,count));
   const i=Math.floor(end),q=end-i,endT=q>1e-9?db[i]+q*(db[i+1]-db[i]):db[i];
   const span=endT-db[start],n=end-start;
+  // Ignore a single misplaced boundary only when the rest is steady.
+  if(n>=5&&Number.isInteger(start)&&span>0){
+    const steps=[];
+    for(let j=start;j<i;j++)steps.push(db[j+1]-db[j]);
+    const period=median(steps);
+    if(period>0&&steps.every(x=>x>0)&&steps.filter(x=>Math.abs(x/period-1)>.006).length<=1
+       &&Math.abs(span/n/period-1)>.008)return 240/period;
+  }
   return n>0&&Number.isFinite(span)&&span>0?240*n/span:fallback;
 }
 
@@ -1019,7 +1027,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           if(f>=iB.db.length)break;
           const tf=iB.db[f];if(tf<b.audible.start-0.1)continue;
           if(f>fFirst&&tf>introEnd+0.3)continue; // style DJ : on peut sauter l'intro, jamais le premier couplet ni le refrain
-          const tLocalA=240*N/(t1-t0),tLocalB=localGridTempo(b.grid,f,Math.max(0.5,N/tm.k),tm.tB);
+          const tLocalA=e+N<iA.db.length?localGridTempo(a.grid,e,N,240*N/(t1-t0)):240*N/(t1-t0),tLocalB=localGridTempo(b.grid,f,Math.max(0.5,N/tm.k),tm.tB);
           const local0=sync?tempoMatch(a,b,tLocalA,tLocalB,!!route?.recovery,adaptive):tm;
           // Grille peu sûre : un écart local mal mesuré ne doit pas disqualifier le point.
           let local=sync&&Math.min(a.grid.confidence??0,b.grid.confidence??0)<.75&&

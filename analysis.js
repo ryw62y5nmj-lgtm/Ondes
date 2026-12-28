@@ -504,7 +504,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   const chroma=[],key=keyOf(mono,bars,chroma);
   return {
-    version:'v9-tempo11',id,durationSec:+dur.toFixed(3),
+    version:'v9-tempo12',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
       momentary:Array.from(loud.momentary,v=>+v.toFixed(1)),hopSec:0.1},
@@ -523,8 +523,14 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
 // Choose a complete locally measured grid, never multiply displayed BPM alone.
 export function selectTempoConsensus(trials,referenceBpm){
  const valid=trials.filter(t=>Number.isFinite(t.mi)&&t.mi>0&&Number.isFinite(t.score)&&t.meter);
- const initial=valid[0];if(!initial)return initial;
- const best=selectLocalOctave(valid,initial);if(!Number.isFinite(referenceBpm)||referenceBpm<35||referenceBpm>240)return best;
+ const initial=valid.reduce((top,t)=>!top||t.score>top.score?t:top,null);if(!initial)return initial;
+ // Prefer an independently supported octave over an unstable near tie.
+ const stable=valid.filter(t=>t.meter.pulsesPerBar&&t.hit>=.9&&t.cv<=.025&&
+   t.score>=initial.score-.035&&t.observed>=initial.observed+.08&&
+   t.meter.confidence>=initial.meter.confidence&&
+   [.5,2].some(k=>Math.abs(t.mi/initial.mi*k-1)<.025))
+   .sort((a,b)=>b.score-a.score)[0];
+ const best=selectLocalOctave(valid,stable||initial);if(!Number.isFinite(referenceBpm)||referenceBpm<35||referenceBpm>240)return best;
  const bpm=t=>60/t.mi*(t.meter.pulsesPerBar?4/t.meter.pulsesPerBar:1);
  const gap=Math.abs(bpm(best)/referenceBpm-1);
  if(gap<.035)return best;
