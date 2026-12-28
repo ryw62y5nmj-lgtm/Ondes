@@ -18,7 +18,7 @@ test('Toutes les traductions conservent les paramètres et les montants',async()
     assert.equal(row.length,8,key);
     for(const cell of row){
       assert.ok(cell.trim(),key);
-      if(key!=='{n} titre')assert.deepEqual(fields(cell),fields(key),key);
+      assert.deepEqual(fields(cell),fields(key),key);
       if(key.includes('9,99'))assert.match(cell,/9[,.]99/,key);
       if(key.includes('14 jours'))assert.match(cell,/14/,key);
     }
@@ -55,7 +55,7 @@ test('Les langues sont locales et les textes injectés par le moteur restent lis
 });
 
 // Isolate the actual UI scripts from the network and all sign-in/payment code.
-// This fixture neither loads the mixer nor opens a real account.
+// A separate start-up check loads the actual app with a signed-out local account stub.
 async function checkUI(){
   const failures=[],sizes=[];
   const check=(v,why)=>{if(!v&&failures.length<24)failures.push(why)};
@@ -152,6 +152,24 @@ async function checkUI(){
   ui.sync({active:false});check(!visible('paper4dNight')&&root.dataset.tone==='day','logout');
   ui.sync({...account,uid:'second'});check(root.dataset.skin==='studio'&&root.dataset.tone==='day','second user');
   ui.sync(account);check(root.dataset.skin==='tape'&&root.dataset.tone==='night','settings restored');
+  // A fresh page must pick up the saved language before sign-in. Test the real
+  // main module, deferred scripts and auth form without contacting any services.
+  select('settingsLanguage','ko-KR');
+  const app=document.createElement('iframe');app.width='390';app.height='844';
+  await new Promise(resolve=>{app.onload=resolve;app.src='/start';document.body.append(app)});
+  const login=app.contentWindow;
+  for(let i=0;i<200&&!login.ondesAuthReady;i++)await new Promise(r=>setTimeout(r,15));
+  await wait();
+  const doc=app.contentDocument;
+  const report=()=>[doc.getElementById('gateMsg').textContent,...(login.uiErrors||[])].join(' ');
+  check(login.ondesAuthReady&&!!login.__onde,'app entry '+report());
+  check(doc.documentElement.lang==='ko-KR'&&doc.getElementById('gateTitle').textContent==='로그인','stored locale '+report());
+  check(doc.querySelector('main').inert&&!doc.getElementById('gate').hidden,'gate remains active');
+  check(doc.getElementById('loginLanguage').options.length===10,'flag at sign-in');
+  check(doc.querySelector('.ondes-playlist-panel strong')?.textContent==='내 재생목록','playlist on startup '+report());
+  doc.getElementById('authLogin').click();await wait();
+  check(doc.getElementById('gateMsg').textContent==='이메일과 비밀번호를 입력하세요.','translated form validation '+report());
+  check(!login.uiErrors?.length,'runtime errors '+report());
   return {failures,sizes};
 }
 const chrome=process.env.ONDES_CHROME||(process.env.GITHUB_ACTIONS==='true'&&process.platform==='linux'?'google-chrome':null);
@@ -174,6 +192,14 @@ test('Chrome · 3 interfaces × 2 thèmes × 10 langues, quatre onglets, 320 et 
       window.onload=async()=>{let result;try{result=await (`+checkUI.toString()+`)()}catch(e){result={failures:[String(e),e.stack]}}
         fetch('/result',{method:'POST',body:JSON.stringify(result)})}</script>`);
     if(file==='screen')return res.end(html);
+    if(file==='start'){
+      res.setHeader('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'");
+      return res.end((await read('index.html')).replace('<head>',`<head><script>window.uiErrors=[];addEventListener('error',e=>uiErrors.push(e.message));addEventListener('unhandledrejection',e=>uiErrors.push(String(e.reason)))</script>`));
+    }
+    if(file==='account.js'){
+      res.setHeader('content-type','text/javascript');
+      return res.end('export function onAuth(){} export async function loadPublicConfig(){} export async function currentUser(){return null}');
+    }
     if(/^(?:[a-z0-9-]+[.](?:js|css)|assets\/[a-z0-9-]+[.](?:svg|png))$/.test(file)){
       res.setHeader('content-type',({js:'text/javascript',css:'text/css',svg:'image/svg+xml',png:'image/png'})[file.split('.').pop()]);
       try{return res.end(await read(file,null))}catch{}

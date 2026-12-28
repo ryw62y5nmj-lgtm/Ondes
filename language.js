@@ -10,9 +10,9 @@
   const storageKey='onde-v9-language';
   const languages=new Map(choices.map(c=>[c[0],c]));
   const strings=globalThis.OndesStrings||new Map();
-  let locale='fr-FR',column=-1;
+  let locale='fr-FR',column=-1,decimal=',';
   const enUS=new Map([
-    ['Mot de passe oublié ?','Forgot password?'],['Analyse…','Analyzing…'],
+    ['Boucle synchronisée','Synchronized loop'],['Export annulé.','Export canceled.'],['Mot de passe oublié ?','Forgot password?'],['Analyse…','Analyzing…'],
     ['Il faut au moins deux titres analysés.','At least two analyzed tracks are needed.'],
     ['renouvellement arrêté, aucun nouveau prélèvement','Renewal canceled, no further payments'],
     ['Se connecter','Log in'],['Se déconnecter','Log out']
@@ -51,15 +51,18 @@
     if((m=s.match(/^(\d+) observations? locales?$/)))return text('{n} observations locales',{n:m[1]});
     if((m=s.match(/^(\d+) (avis|réglages? appris|mesures?)$/)))return text(m[2]==='avis'?'{n} avis':m[2].startsWith('mesure')?'{n} mesures':'{n} réglages appris',{n:m[1]});
     if((m=s.match(/^(essai gratuit jusqu’au|accès complet jusqu’au) (.+)$/)))return text(m[1]+' {date}',{date:m[2]});
+    if((m=s.match(/^Dernière transition : (.+?) \((.+)\)$/)))return lookup('Dernière transition')+' · '+lookup(m[1])+' ('+m[2]+')';
+    if((m=s.match(/^Avis enregistré pour « (.+?) » (.+)$/)))return lookup('Avis enregistré')+' · '+lookup(m[1])+' '+m[2];
     if((m=s.match(/^Connecté : (.+)$/)))return text('Connecté : {name}',{name:m[1]});
-    if((m=s.match(/^(.+?) : (.*)$/)))return lookup(m[1])+' · '+lookup(m[2]);
+    if((m=s.match(/^(.+?) : (.*)$/)))return lookup(m[1])+' · '+part(m[2]);
     if((m=s.match(/^(.+) \(prévu\)$/)))return lookup(m[1])+' ('+lookup('prévu')+')';
-    return s;
+    return s.replace(/(\d),(\d+)(?=\s*(?:BPM|LUFS|%))/g,(_,a,b)=>a+decimal+b);
   }
   function phrase(s){
     if(column===-1||!s)return s;
     if(strings.has(s))return lookup(s);
     let m;
+    if((m=s.match(/^(Apprécier|Critiquer) la (mélodie|batterie|basse)$/)))return text(m[1]+' {stem}',{stem:lookup(m[2][0].toUpperCase()+m[2].slice(1))});
     if((m=s.match(/^Analyse de (.+)…$/s)))return text('Analyse de {name}…',{name:m[1]});
     if((m=s.match(/^(\d+) titre\(s\) analysé\(s\)\. (?:(\d+) doublon\(s\) ignoré\(s\)\. )?(.+)$/)))
       return [text('{n} titre(s) analysé(s).',{n:m[1]}),m[2]?text('{n} doublon(s) ignoré(s).',{n:m[2]}):'',lookup(m[3])].filter(Boolean).join(' ');
@@ -68,6 +71,7 @@
     if((m=s.match(/^Playlist chargée : (.+)$/s)))return text('Playlist chargée : {name}',{name:m[1]});
     if((m=s.match(/^Continue avec l’accès complet à Ondes pour (.+)\.$/)))return text('Continue avec l’accès complet à Ondes pour {price}.',{price:lookup(m[1])});
     if((m=s.match(/^(\d+) séparation\(s\) · ([\d.,]+) Mo sur cet appareil\.$/)))return text('{n} séparation(s) · {mb} Mo sur cet appareil.',{n:m[1],mb:m[2]});
+    if(s.startsWith('AutoMix · ')&&s.includes(' GrandMix · ')&&!s.includes('|'))return s.split(' GrandMix · ').map(x=>phrase(x)).join('  |  GrandMix · ');
     if(s.endsWith(' : toucher pour afficher le double ou la moitié'))return s.split(' : ')[0]+' · '+lookup('Toucher pour afficher le double ou la moitié');
     return s.split(/( [·|] )/).map(x=>x===' · '||x===' | '?x:part(x.trim())).join('');
   }
@@ -80,11 +84,12 @@
   const watched={childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:attrs};
   function render(node,attr){
     const raw=attr?node.getAttribute(attr):node.data;
-    if(!raw?.trim()||(!sources.has(node)&&!/[A-Za-zÀ-ÿ]/.test(raw)))return;
+    if(!raw?.trim()||(!sources.has(node)&&(column<0||!/[A-Za-zÀ-ÿ]/.test(raw))))return;
     const parent=attr?node:node.parentElement;
     if(!parent||parent.closest(skip))return;
     const saved=sources.get(node)?.[attr],source=saved&&saved.output===raw?saved.source:raw;
-    let key=source.trim().replace(/\s+/g,' '),result;
+    const key=source.trim().replace(/\s+/g,' ');
+    let result;
     if(parent.id==='inName'&&(parent.hasAttribute('data-track')||key!=='Fin de file'))return;
     if(parent.matches('.gm-src')&&!['titre en cours','mélange A/B'].includes(key))return;
     if(parent.matches('#pairPick option:not([value=""])')){
@@ -94,6 +99,8 @@
     }else if(column<0)result=source;
     else if(attr==='aria-label'&&parent.id==='miniPlay'&&key==='Lecture')result=lookup('Lire');
     else if(parent.matches('.gm-note')&&key.startsWith(': '))result=' · '+key.slice(2).split(' + ').map(part).join(' + ');
+    else if(parent.matches('.remove')&&attr==='aria-label'&&source.startsWith('Retirer '))result=text('Retirer {name}',{name:source.slice(8)});
+    else if(parent.matches('.ondes-playlist-panel [role=status]')&&source.startsWith('Playlist chargée : '))result=text('Playlist chargée : {name}',{name:source.slice('Playlist chargée : '.length)});
     else result=phrase(key);
     if(result===key&&source===raw)return;
     const output=column<0?source:source.slice(0,source.length-source.trimStart().length)+result+source.slice(source.trimEnd().length);
@@ -122,6 +129,7 @@
   function setLocale(code,persist=true){
     if(!languages.has(code))code='fr-FR';
     locale=code;column=languages.get(code)[3];
+    decimal=new Intl.NumberFormat(code).formatToParts(1.1).find(p=>p.type==='decimal')?.value??',';
     if(persist)try{localStorage.setItem(storageKey,locale)}catch{}
     root.lang=locale;root.dir=locale==='ar'?'rtl':'ltr';
     observer.disconnect();

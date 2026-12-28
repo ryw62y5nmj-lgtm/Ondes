@@ -278,3 +278,29 @@ html[data-skin] body.ondes-v2 #view-lecture.no-track .ondes-player-links{order:-
  html[data-skin] #view-lecture .deck .platter-face,html[data-skin=tape] #tapeDeck i{animation:none}
  html[data-skin=tape] #view-lecture .vu i{transition:none}
 }
+
+/* Keep labels and touch targets readable at compact widths and in RTL. */
+html[data-skin=tape] #view-lecture #stemLegend{display:none}
+html[data-skin] #view-lecture .v2-queue-track .v2-queue-label{grid-area:1/1}
+html[data-skin] body.ondes-v2 #view-library #queue .track{grid-template-columns:minmax(0,1fr) minmax(64px,auto) 44px}
+html[data-skin] body.ondes-v2 #view-library #queue .track :is(.remove,.bpm-toggle,.name>button:first-child){min-height:44px}
+html[data-skin] body.ondes-v2 #view-library #queue .track .bpm-toggle{font-size:.77rem;max-width:84px;white-space:normal}
+html[data-skin] body.ondes-v2 #view-library #queue .track .remove{width:44px}
+html[data-skin] body.ondes-v2 #view-library .ondes-playlist-panel{padding:13px;border:1px solid var(--line);margin-bottom:20px}
+html[data-skin] body.ondes-v2 #view-lecture .deck .deck-label span:last-child{overflow-wrap:anywhere;white-space:normal}
+html[data-skin] body.ondes-v2 #view-settings .cloud-panel :is(button,a,summary){overflow-wrap:anywhere}
+html[data-skin] body.ondes-v2 :is(#view-lecture,#view-mix,#view-settings) .stem-status.ok{color:var(--ok)}
+html[data-skin] body.ondes-v2 #view-mix .stem-status.warn{color:var(--warn)}
+html[data-skin] body.ondes-v2 #view-mix .fx-chip.active{background-color:var(--sel);color:var(--accent);border-color:var(--accent)}
+html[dir=rtl] #view-lecture .deck .deck-label span:last-child,html[dir=rtl] #view-lecture .cue-short{direction:rtl}
+html[dir=rtl] #view-lecture .deck b{unicode-bidi:plaintext}
+html[dir=rtl] #view-lecture #skinClock{unicode-bidi:isolate}
+html[data-skin] body.ondes-v2 .gate-card{max-height:none;overflow-wrap:anywhere}
+html[data-skin] body.ondes-v2 main #view-lecture .controls button svg{max-width:100%}
+html[data-skin=studio] body.ondes-v2 main #view-lecture .controls #tryMix{font-size:.94rem}
+html[data-skin] body.ondes-v2 #view-lecture .mixcols .meter,
+html[data-skin] body.ondes-v2 #view-lecture .mixcols .meter div{box-shadow:none;border:0}
+@media(min-width:761px){
+ html[data-skin] body.ondes-v2 #view-lecture .controls{max-width:480px;align-self:center}
+ html[data-skin] body.ondes-v2 #view-lecture .ondes-shortcuts{max-width:570px;align-self:center}
+}

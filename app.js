@@ -554,17 +554,23 @@ function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&
   else melodyInfo.textContent='Privilégie la mélodie du titre suivant. Si elle ne convient pas, GrandMix choisit un autre accompagnement sans bloquer le mix.';
   if(typeof renderAll==='function')try{renderAll()}catch{}
   try{if(typeof gmOn==='function'&&!gmOn()&&GMS.sched)gmKill();if(P.ultra&&(!ultraOn()||P.ultra.owner!==cacheUid()))ultraKill()}catch{}}
-function renderAccount(){
-  const a=ACC.access,u=ACC.user;
-  if(!a?.is_admin){$('modalBillingStatus').textContent='';$('modalBillingHistory').replaceChildren();}
-  $('adminPanel').hidden=!(a&&a.is_admin);applyView();$('logout').disabled=!u;
+// Locale changes only refresh the displayed account dates. No account or audio state changes.
+document.addEventListener('ondes:language',()=>{if(ACC.user&&ACC.access)displayAccountLabel()});
+function displayAccountLabel(){
+  const u=ACC.user,a=ACC.access;
   let t='Non connecté';
   if(u&&a){
     const now=Date.now(),trial=a.trial_ends_at&&new Date(a.trial_ends_at).getTime()>now,prem=a.premium_until&&new Date(a.premium_until).getTime()>now;
     t='Connecté : '+(a.email||u.email||'')+' · '+(a.is_admin?'administrateur, accès complet':prem?'accès complet jusqu’au '+fmtDate(a.premium_until)+(a.subscribed?' · abonnement renouvelé automatiquement chaque mois (arrêt possible à tout moment dans PayPal, rubrique des paiements automatiques)':' · renouvellement arrêté, aucun nouveau prélèvement'):trial?'essai gratuit jusqu’au '+fmtDate(a.trial_ends_at):'essai terminé');
     t+=' · modèle commun : '+(ACC.model.length?ACC.model.length+' réglage'+(ACC.model.length>1?'s':'')+' appris':'pas encore de données');
   }
-  $('accountStatus').textContent=t;$('musicCloudOpt').checked=musicCloudEnabled();$('musicCloudOpt').disabled=!u;renderStemCacheStatus();renderLearn();
+  $('accountStatus').textContent=t;
+}
+function renderAccount(){
+  const a=ACC.access,u=ACC.user;
+  if(!a?.is_admin){$('modalBillingStatus').textContent='';$('modalBillingHistory').replaceChildren();}
+  $('adminPanel').hidden=!(a&&a.is_admin);applyView();$('logout').disabled=!u;
+  displayAccountLabel();$('musicCloudOpt').checked=musicCloudEnabled();$('musicCloudOpt').disabled=!u;renderStemCacheStatus();renderLearn();
 }
 async function refreshAccess(){
   if(!A)return;
@@ -1685,9 +1691,9 @@ function stemLegend(pl){
   if(key===legendKey)return;legendKey=key;el.replaceChildren();
   if(pl&&pl.stemView&&pl.vox){
     for(const k of STEM_ORDER){const s=document.createElement('span');s.className='stem-key';s.style.setProperty('--c',STEM_COL[k]);s.textContent=STEM_NAME[k];el.append(s)}
-    const t=document.createElement('span');t.className='stem-note';t.textContent=adm?'pistes IA appliquées · trait blanc = volume':'trait blanc = volume';el.append(t);return}
+    const t=document.createElement('span');t.className='stem-note';t.textContent=adm?'pistes IA appliquées · courbe de volume':'courbe de volume';el.append(t);return}
   if(pl?.ultra){const t=document.createElement('span');t.className='stem-note';t.textContent='Pistes réarrangées · jauges par piste pendant UltraMix';el.append(t);return}
-  if(pl){const t=document.createElement('span');t.className='stem-note';t.textContent='Trait blanc = volume de chaque titre dans le mélange';el.append(t)}
+  if(pl){const t=document.createElement('span');t.className='stem-note';t.textContent='Courbe de volume de chaque titre';el.append(t)}
 }
 $('mixTools')?.addEventListener('toggle',()=>{if($('mixTools').open)drawGraph(S.mix?.res?.plan||null,0)});
 let graphCache={plan:undefined,cv:null,w:0,h:0};

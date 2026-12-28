@@ -232,7 +232,7 @@ Activer le mix|Enable mix|Activar mezcla|Включить микс|启用混音|
 Lire sans mix|Play without mixing|Reproducir sin mezcla|Без сведения|播放原曲|ミックスなしで再生|믹스 없이 재생|تشغيل بلا مزج|बिना मिक्स चलाएँ
 Toucher pour afficher le double ou la moitié|Tap for double or half tempo|Toca para ver el doble o la mitad|Нажмите для удвоения или деления темпа пополам|轻触以显示双倍或一半速度|タップで倍速・半速表示|탭하여 두 배 또는 절반 표시|المس لعرض الضعف أو النصف|दोगुना या आधा दिखाने के लिए टैप करें
 Retirer {name}|Remove {name}|Quitar {name}|Убрать {name}|移除 {name}|{name} を削除|{name} 삭제|إزالة {name}|{name} हटाएँ
-{n} titre|{n} track|{n} pista|{n} трек|{n} 首|{n} 曲|{n}곡|مقطع واحد|{n} ट्रैक
+{n} titre|{n} track|{n} pista|{n} трек|{n} 首|{n} 曲|{n}곡|{n} مقطع|{n} ट्रैक
 {n} titres|{n} tracks|{n} pistas|{n} треков|{n} 首|{n} 曲|{n}곡|المقاطع {n}|{n} ट्रैक
 {n} résultats sur {total} titres|Matches {n} / {total}|Resultados {n} / {total}|Найдено {n} из {total}|匹配 {n} / {total}|検索結果 {n} / {total} 曲|검색 결과 {n} / {total}곡|النتائج {n} من {total}|नतीजे {n} / {total}
 Pochette intégrée|Embedded artwork|Portada integrada|Встроенная обложка|内嵌封面|埋め込みカバー|내장 커버|غلاف مضمّن|एम्बेडेड कवर
@@ -324,6 +324,53 @@ extraits rythmiques filtrés|filtered rhythmic clips|fragmentos rítmicos filtra
 touches sonores filtrées|filtered accents|acentos filtrados|акценты с фильтром|滤波点缀|フィルターをかけたアクセント|필터링한 악센트|لمسات صوتية مُرشّحة|फ़िल्टर किए अंश
 mélange A/B|A/B mix|mezcla A/B|микс A/B|A/B 混音|A/B ミックス|A/B 믹스|مزج A/B|A/B मिक्स
 Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.|Ondes is unreachable. Check your connection and reload.|Ondes no responde. Comprueba tu conexión y recarga.|Сервер Ondes недоступен. Проверьте подключение и обновите страницу.|无法连接 Ondes。请检查网络并刷新。|Ondes に接続できません。通信を確認し再読み込みしてください。|Ondes에 연결할 수 없습니다. 연결을 확인하고 새로고침하세요.|تعذر الاتصال بـ Ondes. تحقق من اتصالك وأعد التحميل.|Ondes से कनेक्ट नहीं हुआ। कनेक्शन जाँचकर फिर लोड करें।
+Avis explicites insuffisants.|More ratings needed.|Se necesitan más valoraciones.|Недостаточно оценок.|需要更多评价。|評価が足りません。|평가가 더 필요합니다.|نحتاج إلى تقييمات أكثر.|और रेटिंग चाहिए।
+Titres indépendants insuffisants pour la validation.|More independent tracks needed for validation.|Se necesitan más pistas independientes para validar.|Мало независимых треков для проверки.|需要更多独立曲目进行验证。|検証用の異なる曲が足りません。|검증할 독립 곡이 더 필요합니다.|يلزم المزيد من المقاطع المستقلة للتحقق.|सत्यापन के लिए और स्वतंत्र ट्रैक चाहिए।
+Les deux types d’avis sont insuffisants dans l’entraînement.|Training needs more ratings of both kinds.|El entrenamiento necesita más valoraciones de ambos tipos.|Для обучения мало оценок обоих типов.|训练需要更多两类评价。|学習には両方の種類の評価がさらに必要です。|학습에 두 유형의 평가가 더 필요합니다.|يحتاج التدريب إلى تقييمات أكثر من النوعين.|प्रशिक्षण के लिए दोनों तरह की और रेटिंग चाहिए।
+Validation insuffisante face à la référence constante.|Validation score too low against the baseline.|Validación insuficiente frente a la referencia fija.|Результат проверки ниже требуемого по сравнению с базовым.|相对固定基准的验证得分不足。|基準に対する検証結果が不十分です。|기준 대비 검증 점수가 낮습니다.|نتيجة التحقق غير كافية مقارنة بالمرجع.|आधार मान की तुलना में सत्यापन अंक कम हैं।
+Note les éléments disponibles.|Rate the available parts.|Valora las partes disponibles.|Оцените доступные партии.|请评价可用的声部。|評価できるパートを選んでください。|이용 가능한 파트를 평가하세요.|قيّم العناصر المتاحة.|उपलब्ध हिस्सों को रेट करें।
+Merci pour tes avis.|Thanks for your ratings.|Gracias por tus valoraciones.|Спасибо за оценки.|感谢你的评价。|評価ありがとうございます。|평가해 주셔서 감사합니다.|شكرًا لتقييماتك.|रेटिंग के लिए धन्यवाद।
+Dernière transition|Last transition|Última transición|Последний переход|上次过渡|前回のつなぎ|마지막 전환|آخر انتقال|पिछला ट्रांज़िशन
+Avis enregistré|Rating saved|Valoración guardada|Оценка сохранена|评价已保存|評価を保存しました|평가 저장됨|حُفظ التقييم|रेटिंग सहेजी गई
+Chargement…|Loading…|Cargando…|Загрузка…|加载中…|読み込み中…|불러오는 중…|جارٍ التحميل…|लोड हो रहा है…
+Fondu filtré vers les graves|Filtered fade to bass|Fundido filtrado a graves|Затухание с фильтром до басов|滤波淡出至低频|低域に絞るフェード|저역 필터 페이드|تلاشٍ مُرشّح نحو الجهير|बेस की ओर फ़िल्टर फ़ेड
+Blend EQ à 3 bandes|Three-band EQ blend|Mezcla con EQ de tres bandas|Сведение с трёхполосным EQ|三段均衡混音|3バンド EQ ミックス|3밴드 EQ 믹스|مزج بمعادل ثلاثي النطاقات|तीन बैंड EQ मिक्स
+Filtre HPF / LPF|HPF / LPF filter|Filtro HPF / LPF|Фильтр HPF / LPF|高通/低通滤波|HPF / LPF フィルター|HPF / LPF 필터|مرشح تمرير عالٍ ومنخفض|HPF / LPF फ़िल्टर
+Sortie par écho et filtre|Echo and filter out|Salida con eco y filtro|Выход с эхом и фильтром|回声与滤波退出|エコーとフィルターで終了|에코와 필터로 종료|خروج بالصدى والمرشح|इको और फ़िल्टर से अंत
+Cut propre|Clean cut|Corte limpio|Чистый срез|干净切换|クリーンカット|클린 컷|قطع واضح|क्लीन कट
+Frein (tape stop)|Tape stop|Frenado de cinta|Остановка ленты|磁带刹停|テープストップ|테이프 정지|إيقاف الشريط|टेप स्टॉप
+Boucle synchronisée|Synchronised loop|Bucle sincronizado|Синхронная петля|同步循环|同期ループ|동기화 루프|حلقة متزامنة|सिंक लूप
+Mix prolongé|Extended mix|Mezcla prolongada|Длинный микс|延长混音|ロングミックス|확장 믹스|مزج ممتد|लंबा मिक्स
+Passage rythmique (EQ)|Rhythmic bridge (EQ)|Puente rítmico (EQ)|Ритмическая связка (EQ)|节奏桥接 (EQ)|リズムブリッジ (EQ)|리듬 브리지 (EQ)|جسر إيقاعي (EQ)|रिदमिक ब्रिज (EQ)
+Transition filtrée|Filtered transition|Transición filtrada|Фильтрованный переход|滤波过渡|フィルターでのつなぎ|필터 전환|انتقال بمرشح|फ़िल्टर ट्रांज़िशन
+Sortie passe-haut|High-pass exit|Salida con paso alto|Выход с ФВЧ|高通退出|ハイパスで終了|하이패스 종료|خروج بمرشح تمرير عالٍ|हाई-पास से अंत
+Fondu à puissance constante|Equal-power crossfade|Fundido de potencia constante|Кроссфейд равной мощности|等功率交叉淡化|等パワークロスフェード|동일 출력 크로스페이드|تلاشٍ متقاطع بقدرة ثابتة|समान पावर क्रॉसफ़ेड
+Sortie par réverbération|Reverb out|Salida con reverberación|Выход с реверберацией|混响退出|リバーブで終了|리버브 종료|خروج بتردّد الصوت|रीवर्ब से अंत
+Voix de l'entrant en avance|Early incoming vocals|Voz entrante anticipada|Ранний ввод вокала|提前引入人声|次の曲のボーカルを先取り|다음 곡 보컬 미리 도입|تقديم غناء المقطع التالي|अगले ट्रैक की आवाज़ पहले
+Dépouillement et relance|Strip down and restart|Reducción y relanzamiento|Сброс и перезапуск|精简后重启|音を減らして再開|파트 축소 후 재시작|تخفيف ثم إعادة الانطلاق|परतें हटाकर फिर शुरुआत
+Préparation des aigus du sortant|Preparing outgoing highs|Preparación de agudos salientes|Подготовка высоких частот|准备淡出曲目的高频|前の曲の高域を調整|나가는 곡 고역 준비|تهيئة الترددات العالية للمقطع الخارج|पिछले ट्रैक की ऊँची आवृत्तियाँ तैयार
+Calage du tempo sortant|Matching outgoing tempo|Ajustando el tempo saliente|Выравнивание темпа|对齐淡出曲目速度|前の曲のテンポを調整|나가는 곡 템포 맞춤|ضبط إيقاع المقطع الخارج|पिछले ट्रैक का टेम्पो मेल
+Partage des fréquences, des aigus vers les graves|Frequency handover from highs to lows|Relevo de frecuencias de agudos a graves|Передача частот от высоких к низким|从高频到低频依次交接|高域から低域へ移行|고역에서 저역으로 전환|نقل الترددات من العالية إلى المنخفضة|ऊँची से नीची आवृत्तियों का बदलाव
+Retour au tempo natif|Return to original tempo|Vuelta al tempo original|Возврат к исходному темпу|恢复原始速度|元のテンポに戻す|원래 템포로 복귀|العودة للإيقاع الأصلي|मूल टेम्पो पर वापसी
+AutoMix en repli|AutoMix fallback|AutoMix alternativo|Резервный AutoMix|备用 AutoMix|予備の AutoMix|대체 AutoMix|AutoMix احتياطي|वैकल्पिक AutoMix
+jusqu’à 120 s séparées par mix|up to 120 s of stem separation per mix|hasta 120 s de separación por mezcla|до 120 с разделения на микс|每次混音最多分轨 120 秒|ミックスごとに最大120秒の分離|믹스당 최대 120초 분리|فصل حتى 120 ثانية لكل مزيج|हर मिक्स में 120 सेकंड तक स्टेम पृथक्करण
+AutoMix : traitement DSP local, aucune séparation IA.|AutoMix · local DSP, no AI separation.|AutoMix · DSP local sin separación por IA.|AutoMix · локальная обработка без разделения ИИ.|AutoMix · 本地 DSP，无 AI 分轨。|AutoMix · 端末内 DSP、AI 分離なし。|AutoMix · 로컬 DSP, AI 분리 없음.|AutoMix · معالجة محلية دون فصل ذكي.|AutoMix · स्थानीय DSP, बिना AI पृथक्करण।
+Modal réservé à GrandMix et UltraMix lorsqu’ils sont activés.|Modal is only used when GrandMix or UltraMix is enabled.|Modal se usa solo al activar GrandMix o UltraMix.|Modal используется только при включении GrandMix или UltraMix.|仅启用 GrandMix 或 UltraMix 时使用 Modal。|Modal は GrandMix または UltraMix を有効にしたときだけ使います。|GrandMix 또는 UltraMix가 켜져 있을 때만 Modal을 사용합니다.|يُستخدم Modal فقط عند تفعيل GrandMix أو UltraMix.|Modal का उपयोग सिर्फ़ GrandMix या UltraMix चालू होने पर होता है।
+Playlist|Playlist|Lista|Плейлист|播放列表|プレイリスト|재생목록|قائمة التشغيل|प्लेलिस्ट
+espace de stockage insuffisant sur cet appareil.|Not enough space on this device.|No queda suficiente espacio en el dispositivo.|Недостаточно места на устройстве.|本机存储空间不足。|端末の空き容量が不足しています。|기기의 저장 공간이 부족합니다.|مساحة الجهاز غير كافية.|इस डिवाइस पर जगह कम है।
+Clip enregistré (WAV dans un .zip).|Clip saved (WAV inside a ZIP file).|Clip guardado (WAV dentro de ZIP).|Фрагмент сохранён (WAV в ZIP).|片段已保存（ZIP 内的 WAV）。|クリップを保存しました（ZIP 内の WAV）。|클립 저장됨(ZIP 안의 WAV).|حُفظ المقطع بصيغة WAV داخل ZIP.|क्लिप सहेजी गई (ZIP में WAV)।
+Export annulé.|Export cancelled.|Exportación cancelada.|Экспорт отменён.|已取消导出。|書き出しを中止しました。|내보내기 취소됨.|أُلغي التصدير.|निर्यात रद्द हुआ।
+Courbe de volume de chaque titre|Volume curve for each track|Curva de volumen de cada pista|Кривая громкости каждого трека|各曲目的音量曲线|各曲の音量カーブ|곡별 음량 곡선|منحنى مستوى الصوت لكل مقطع|हर ट्रैक का वॉल्यूम कर्व
+courbe de volume|volume curve|curva de volumen|кривая громкости|音量曲线|音量カーブ|음량 곡선|منحنى الصوت|वॉल्यूम कर्व
+pistes IA appliquées|AI stems applied|pistas de IA aplicadas|дорожки ИИ применены|已使用 AI 分轨|AI 分離パート適用済み|AI 분리 음원 적용|تم تطبيق مسارات الذكاء الاصطناعي|AI स्टेम लागू
+Pistes réarrangées|Rearranged stems|Pistas reorganizadas|Перестроенные партии|已重排分轨|再構成したパート|재구성된 파트|مسارات معاد ترتيبها|पुनर्व्यवस्थित स्टेम
+jauges par piste pendant UltraMix|individual meters in UltraMix|medidores por pista en UltraMix|индикаторы партий в UltraMix|UltraMix 分轨电平表|UltraMix の各パートのメーター|UltraMix 파트별 미터|مؤشر لكل مسار في UltraMix|UltraMix में हर स्टेम का मीटर
+Apprécier {stem}|Like · {stem}|Me gusta · {stem}|Нравится · {stem}|喜欢 · {stem}|高評価 · {stem}|좋아요 · {stem}|أعجبني · {stem}|पसंद · {stem}
+Critiquer {stem}|Dislike · {stem}|No me gusta · {stem}|Не нравится · {stem}|不喜欢 · {stem}|低評価 · {stem}|싫어요 · {stem}|لم يعجبني · {stem}|नापसंद · {stem}
+Connexion non initialisée|Sign-in unavailable|Inicio de sesión no disponible|Вход недоступен|暂时无法登录|ログインできません|로그인할 수 없음|تسجيل الدخول غير متاح|साइन इन उपलब्ध नहीं
+Réessaie.|Try again.|Vuelve a intentarlo.|Повторите попытку.|请重试。|再試行してください。|다시 시도하세요.|أعد المحاولة.|फिर कोशिश करें।
+Effacement non confirmé. Vérifie le stockage du navigateur.|Deletion unconfirmed. Check browser storage.|El borrado no se ha confirmado. Revisa el almacenamiento del navegador.|Удаление не подтверждено. Проверьте хранилище браузера.|尚未确认删除，请检查浏览器存储。|削除未確認です。ブラウザのストレージを確認してください。|삭제가 확인되지 않았습니다. 브라우저 저장소를 확인하세요.|لم يُؤكَّد الحذف. تحقق من تخزين المتصفح.|हटाने की पुष्टि नहीं हुई। ब्राउज़र स्टोरेज जाँचें।
+Merci ! PayPal confirme le paiement en général en moins d’une minute.|Thanks! PayPal usually confirms payment within a minute.|¡Gracias! PayPal suele confirmar el pago en menos de un minuto.|Спасибо! PayPal обычно подтверждает платёж за минуту.|谢谢！PayPal 通常在一分钟内确认付款。|ありがとうございます。通常、PayPal は1分以内に支払いを確認します。|감사합니다. PayPal은 보통 1분 이내에 결제를 확인합니다.|شكرًا! يؤكد PayPal الدفع عادة خلال أقل من دقيقة.|धन्यवाद! PayPal आम तौर पर एक मिनट के भीतर भुगतान की पुष्टि करता है।
 0 titres|0 tracks|0 pistas|0 треков|0 首|0 曲|0곡|المقاطع 0|0 ट्रैक
 AutoMix · activé|AutoMix · On|AutoMix · Activado|AutoMix · Вкл.|AutoMix · 开启|AutoMix · オン|AutoMix · 켜짐|AutoMix · مفعّل|AutoMix · चालू
 Tempo de lecture : —|Playback tempo —|Tempo de reproducción —|Темп воспроизведения —|播放速度 —|再生テンポ —|재생 템포 —|إيقاع التشغيل —|प्लेबैक टेम्पो —
@@ -331,7 +378,15 @@ Tempo de lecture : —|Playback tempo —|Tempo de reproducción —|Темп в
 Connexion à ton compte…|Signing in…|Iniciando sesión…|Вход…|正在登录…|ログイン中…|로그인 중…|جارٍ تسجيل الدخول…|साइन इन हो रहा है…
 préparation|Preparing|Preparando|Подготовка|准备中|準備中|준비 중|جارٍ التحضير|तैयारी जारी है
 activé|On|Activado|Вкл.|开启|オン|켜짐|مفعّل|चालू
-désactivé|Off|Desactivado|Выкл.|关闭|オフ|꺼짐|معطّل|बंद`.split('\n').map(line => {
+désactivé|Off|Desactivado|Выкл.|关闭|オフ|꺼짐|معطّل|बंद
+Prête|ready|listo|готово|已就绪|準備完了|준비됨|جاهز|तैयार
+Programmée|scheduled|programado|запланировано|已排定|予約済み|예약됨|مجدول|निर्धारित
+Prévu|planned|previsto|запланировано|已规划|予定|예정|مخطط|नियोजित
+En cours|playing|en curso|идёт|进行中|再生中|진행 중|قيد التشغيل|चल रहा है
+mélodies|Melodies|Melodías|Мелодии|旋律|メロディー|멜로디|الألحان|धुनें
+basse|Bass|Bajo|Бас|贝斯|ベース|베이스|الباس|बेस
+batterie|Drums|Batería|Ударные|鼓|ドラム|드럼|الطبول|ड्रम
+voix|Vocals|Voces|Вокал|人声|ボーカル|보컬|الغناء|आवाज़`.split('\n').map(line => {
     const [source, ...translations] = line.split('|');
     return [source, translations];
   })
