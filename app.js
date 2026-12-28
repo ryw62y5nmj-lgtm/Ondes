@@ -554,8 +554,6 @@ function applyView(){const adm=!!(ACC.access&&ACC.access.is_admin),asClient=adm&
   else melodyInfo.textContent='Privilégie la mélodie du titre suivant. Si elle ne convient pas, GrandMix choisit un autre accompagnement sans bloquer le mix.';
   if(typeof renderAll==='function')try{renderAll()}catch{}
   try{if(typeof gmOn==='function'&&!gmOn()&&GMS.sched)gmKill();if(P.ultra&&(!ultraOn()||P.ultra.owner!==cacheUid()))ultraKill()}catch{}}
-// Locale changes only refresh the displayed account dates. No account or audio state changes.
-document.addEventListener('ondes:language',()=>{if(ACC.user&&ACC.access)displayAccountLabel()});
 function displayAccountLabel(){
   const u=ACC.user,a=ACC.access;
   let t='Non connecté';
@@ -2056,6 +2054,8 @@ $('incomingMelody').addEventListener('change',()=>{
 });
 $('pairPick').addEventListener('change',()=>{const v=$('pairPick').value,cur=S.tracks[S.cur];S.override=v&&cur?{from:cur.id,to:+v}:null;rePrep('titre suivant choisi')});
 $('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;S.played.clear();S.history=[];S.recentTechniques=[];S.recentProfiles=[];S.recentGesturePairs=[];GMS.recentVariants=[];GMS.recentCombinations=[];GMS.recentPlacements=[];GMS.recentPatterns=[];GMS.recentVocalCuts=[];GMS.recentUltraProfiles=[];GMS.recentUltraDonors=[];ultraInfo('');saveDiversity();S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
+// Locale changes only refresh the displayed account dates. No account or audio state changes.
+document.addEventListener('ondes:language',()=>{if(ACC.user&&ACC.access)displayAccountLabel()});
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName||'')){e.preventDefault();togglePlay()}});
 // préférences mémorisées
 {const o=ls('order')==='shuffle'?'smart':ls('order');if(o&&['sequence','smart'].includes(o))$('playOrder').value=o;
