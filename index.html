@@ -77,6 +77,7 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 </style>
 <link rel="stylesheet" href="paper4d.css?v=2612272310">
 <link rel="stylesheet" href="paper-night.css?v=2612272350">
+<link rel="stylesheet" href="appearance.css?v=2612280945">
 </head>
 <body class="vue-client ondes-v2">
 <main inert>
@@ -90,7 +91,8 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <button class="ondes-tab" type="button" id="tab-library" role="tab" aria-selected="false" aria-controls="view-library" tabindex="-1" data-view="library"><span class="ondes-tab-icon" aria-hidden="true"><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="#34454a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6 5l19 1 1 22-20-1z" fill="#f5df9e"/><path d="M10 11h11M10 16h11M10 21h7" fill="none"/><path d="M4 8v17" fill="none"/></svg></span><span>Titres</span></button>
 <button class="ondes-tab" type="button" id="tab-settings" role="tab" aria-selected="false" aria-controls="view-settings" tabindex="-1" data-view="settings"><span class="ondes-tab-icon" aria-hidden="true"><svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="#34454a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M6 5v22M16 5v22M26 5v22" fill="none"/><rect x="2" y="9" width="8" height="6" rx="2" fill="#b9dce8"/><rect x="12" y="18" width="8" height="6" rx="2" fill="#f3bd9e"/><rect x="22" y="7" width="8" height="6" rx="2" fill="#bde2ce"/></svg></span><span>Réglages</span></button>
 </nav>
-<button id="paper4dNight" class="paper-night-toggle admin-only" type="button" aria-label="Mode nuit" aria-pressed="false" hidden disabled>
+<span class="lang-flag" data-language></span>
+<button id="paper4dNight" class="paper-night-toggle" type="button" aria-label="Mode nuit" aria-pressed="false" hidden disabled>
   <span class="paper-night-sun" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" focusable="false"><circle cx="12" cy="12" r="4.3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2.2 2.2m9.6 9.6L19 19M19 5l-2.2 2.2m-9.6 9.6L5 19"/></svg></span>
   <span class="paper-night-track" aria-hidden="true"><span class="paper-night-thumb"></span></span>
   <span class="paper-night-moon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M20 15.3A8.4 8.4 0 0 1 8.7 4.1 8.8 8.8 0 1 0 20 15.3Z"/><path d="M16 3v4m-2-2h4m2 3v3m-1.5-1.5h3"/></svg></span>
@@ -111,17 +113,19 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 
 <section class="player ondes-view" id="view-lecture" role="tabpanel" aria-labelledby="tab-lecture" tabindex="0">
 <div class="row deck-heading"><div><span class="status-dot"></span><span id="state" class="eyebrow" role="status">Prêt à mixer</span></div><span id="source" class="admin-only chip">Moteur local</span></div>
+<div id="tapeDeck" aria-hidden="true"><div id="tapeTitle" dir="auto">Ondes</div><i></i><i></i></div>
+<button type="button" class="skin-status" data-open-view="mix"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M2 7v6m4-10v14m4-12v10m4-14v18m4-12v6"/></svg><span id="skinClock">Bibliothèque vide</span><span class="status-tail" aria-hidden="true">›</span></button>
 <div class="mixcols">
 <div id="deckA" class="deck deck-left">
-<div class="deck-label">Platine A · En lecture <span class="deck-letter" aria-hidden="true">A</span></div>
+<div class="deck-label"><span class="deck-letter">A</span><span>En lecture</span></div>
 <div class="platter-holder"><div class="platter"><span class="platter-face"><span class="groove"></span><span class="groove"></span><span class="groove"></span><span class="groove"></span><span class="disc-center"><span></span></span></span><i class="index-mark"></i></div></div>
-<b id="outName">—</b><span id="outTempo" class="number">—</span><div class="meter"><div id="gainA"></div></div>
+<div class="vu" id="vuA" aria-hidden="true"><i></i></div><b dir="auto" id="outName">—</b><span id="outTempo" class="number">—</span><span class="deck-key" id="keyA"></span><div class="meter"><div id="gainA"></div></div>
 </div>
 <div class="v2-deck-transition" aria-hidden="true"><span>Transition</span><svg viewBox="0 0 96 40" width="96" height="40" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 22 C25 22 26 6 46 15 S69 30 88 16 M76 8 L91 15 L80 28" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
 <div id="deckB" class="deck deck-right">
-<div class="deck-label">Platine B · À suivre <span class="deck-letter" aria-hidden="true">B</span></div>
+<div class="deck-label"><span class="deck-letter">B</span><span>À suivre</span></div>
 <div class="platter-holder"><div class="platter"><span class="platter-face"><span class="groove"></span><span class="groove"></span><span class="groove"></span><span class="groove"></span><span class="disc-center"><span></span></span></span><i class="index-mark"></i></div></div>
-<b id="inName">Fin de file</b><span id="inTempo" class="number">—</span><div class="meter"><div id="gainB"></div></div>
+<div class="vu" id="vuB" aria-hidden="true"><i></i></div><b dir="auto" id="inName">Fin de file</b><span id="inTempo" class="number">—</span><span class="deck-key" id="keyB"></span><div class="meter"><div id="gainB"></div></div>
 </div>
 </div>
 <details class="admin-only" id="coverDiagnostics" style="margin:8px 0"><summary>Diagnostic des pochettes A/B</summary><pre id="coverDiagnosticsOutput" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:300px;overflow:auto" aria-live="polite">Importe un morceau pour commencer.</pre></details>
@@ -129,31 +133,33 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <div class="wave-well">
 <div class="mix-zone" aria-hidden="true"><span>Zone de mix</span></div>
 <div class="v2-wave-heading">Zone de mix · formes d’onde A/B</div>
+<div class="wave-stack">
 <div class="wave-row"><span class="wave-side">A</span><canvas id="wave" aria-label="Forme d'onde du titre sortant"></canvas></div>
 <div class="wave-row second"><span class="wave-side">B</span><canvas id="waveB" aria-label="Forme d'onde du titre entrant"></canvas></div>
-<div id="stemLegend" class="stem-legend" aria-live="polite"></div>
-<div id="stemMeter" class="stem-meter" hidden aria-label="Volume de chaque piste pendant la transition"></div>
-<div id="gmPanel" class="gm-panel admin-only" hidden aria-label="GrandMix : origine de chaque piste"></div>
+</div>
 <input id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Position de lecture">
-<div class="row time"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+<div class="row time"><span id="elapsed">0:00</span><span id="currentKey"></span><span id="duration">0:00</span></div>
 </div>
 <div class="controls">
-<button id="prev" class="round skip" type="button" aria-label="Titre précédent">❮❮</button>
+<button id="prev" class="round skip" type="button" aria-label="Titre précédent"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 4h3v16H3zm17 0v16L7 12z"/></svg></button>
 <button id="play" class="primary play" type="button">▶ Lecture</button>
-<button id="next" class="round skip" type="button" aria-label="Titre suivant">❯❯</button>
-<button id="tryMix" class="preview-btn" type="button">Écouter la transition</button>
+<button id="next" class="round skip" type="button" aria-label="Titre suivant"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 4h3v16h-3zM4 4v16l13-8z"/></svg></button>
+<button id="tryMix" class="preview-btn" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17v-6a9 9 0 0118 0v6"/><rect x="2" y="12" width="5" height="9" rx="2"/><rect x="17" y="12" width="5" height="9" rx="2"/></svg><span class="cue-long">Écouter la transition</span><span class="cue-short">Aperçu</span></button>
 </div>
 <div class="v2-controls-heading" aria-hidden="true">Contrôles</div>
 <div class="ondes-shortcuts" data-enhanced hidden>
 <button class="ondes-mode-shortcut" id="quickAutoMix" type="button" aria-pressed="true"><strong>AutoMix</strong><span>Activé</span></button>
 <button class="ondes-mode-shortcut" id="quickGrandMix" type="button" aria-pressed="false"><strong>GrandMix</strong><span>Désactivé</span></button>
-<button class="ondes-mode-shortcut" id="quickUltraMix" type="button" aria-pressed="false" hidden disabled><strong>UltraMix · en développement</strong><span>Désactivé</span></button>
+<button class="ondes-mode-shortcut" id="quickUltraMix" title="UltraMix · en développement" type="button" aria-pressed="false" hidden disabled><strong>UltraMix</strong><span>Désactivé</span></button>
 </div>
 <section class="v2-queue" aria-label="File d’attente" data-enhanced hidden>
 <div class="v2-queue-heading"><h2>File d’attente</h2><span id="v2QueueCount" class="muted">0 titres</span></div>
 <div class="v2-queue-track"><span class="v2-queue-label">À suivre</span><strong id="v2NextTitle">Fin de file</strong><span id="v2NextTempo" class="muted">—</span></div>
 <button type="button" class="v2-queue-link" data-open-view="library">Voir les titres <span aria-hidden="true">›</span></button>
 </section>
+<div id="stemLegend" class="stem-legend" aria-live="polite"></div>
+<div id="stemMeter" class="stem-meter" hidden aria-label="Volume de chaque piste pendant la transition"></div>
+<div id="gmPanel" class="gm-panel admin-only" hidden aria-label="GrandMix : origine de chaque piste"></div>
 <p id="mixSummary" class="muted">AutoMix · activé</p>
 <div class="ondes-player-links" data-enhanced hidden>
 <button type="button" class="preview-btn" data-open-view="mix">Voir la transition</button>
@@ -256,10 +262,18 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 
 <section class="ondes-settings ondes-view" id="view-settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0">
 <h2>Réglages</h2>
+<section id="appearancePanel" class="cloud-panel">
+<fieldset id="skinPicker"><legend>Apparence</legend>
+<label><input name="skin" type="radio" value="studio" checked><span class="skin-demo demo-studio" aria-hidden="true"></span><strong>Studio papier</strong></label>
+<label><input name="skin" type="radio" value="console"><span class="skin-demo demo-console" aria-hidden="true"></span><strong>Régie DJ</strong></label>
+<label><input name="skin" type="radio" value="tape"><span class="skin-demo demo-tape" aria-hidden="true"></span><strong>Cassette</strong></label>
+</fieldset>
+<div class="lang-field"><label for="settingsLanguage">Langue</label><span data-language></span></div>
+</section>
 <section id="paper4dPanel" class="cloud-panel admin-only" hidden aria-labelledby="paper4dHeading">
-<h3 id="paper4dHeading">Apparence · test administrateur</h3>
+<h3 id="paper4dHeading">Texture du papier</h3>
 <label class="learn-toggle"><input id="paper4dEnabled" type="checkbox" disabled> Papier Croquis 4D</label>
-<p class="muted">Texture, couleurs pastel et ombres en relief. Utilise le bouton soleil/lune dans l’entête pour choisir le jour ou la nuit. Désactive cette option pour retrouver l’apparence classique.</p>
+<p class="muted">Ajoute un grain de papier aux surfaces du lecteur.</p>
 </section>
 <details style="margin:16px 0"><summary style="cursor:pointer;padding:10px">Apprentissage des transitions</summary><section id="learnPanel" class="cloud-panel learn-panel" aria-label="Apprentissage adaptatif">
 <h2>Apprentissage AutoMix et GrandMix</h2>
@@ -310,6 +324,7 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 
 <div id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
 <div class="gate-card">
+<span class="lang-flag" data-language></span>
 <img class="gate-logo" src="assets/ondes-papier-logo.png" alt="Ondes" width="920" height="330">
 <h2 id="gateTitle">Connexion</h2>
 <p id="gateText" class="muted">Crée un compte pour profiter de 3 jours d’essai gratuit, puis de l’accès complet pour 9,99 € par mois.</p>
@@ -341,10 +356,12 @@ window.addEventListener('error',function(e){
  if(!window.ondesAuthReady && (e.message || e.target?.tagName==='SCRIPT')) document.getElementById('gateMsg').textContent='Erreur de chargement Ondes. Vérifie la connexion réseau et recharge.';
 },true);
 </script>
-<script defer src="sketch-ui.js?v=2612270600"></script>
+<script defer src="locales.js?v=2612280945"></script>
+<script defer src="language.js?v=2612280945"></script>
+<script defer src="sketch-ui.js?v=2612280945"></script>
 <script defer src="v2-ui.js?v=2612272350"></script>
 <script type="module" src="ondes-tune.js?v=2612270500"></script>
-<script type="module" src="app.js?v=2612280100"></script>
+<script type="module" src="app.js?v=2612280945"></script>
 
 </body>
 </html>

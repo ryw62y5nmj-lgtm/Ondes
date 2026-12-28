@@ -1,0 +1,280 @@
+/* Three player layouts, with one set of real controls and one persistent audio graph. */
+html[data-theme][data-skin][data-tone]{
+ color-scheme:light;--bg:#f5ecda;--panel:#fff9ec;--text:#233630;--muted:#4b5c54;--line:#b7b29f;--accent:#205b4d;--on:#fffaef;--sel:#c5e1cd;--deck-a-fill:#c4e3ec;--deck-b-fill:#ffd2bb;--deck-a:#215e76;--deck-b:#943e28;
+ --listen:#f7ce75;--rim:#344741;--lip:#baa987;--round:14px;--red:#992e20;--ok:var(--accent);--warn:#86570c;
+ --ink:var(--text);--deep:var(--bg);--surface:var(--panel);--second:var(--deck-b);
+ --wave-a:var(--deck-a);--wave-b:var(--deck-b);--shade:0 3px 0 var(--lip),0 6px 9px #25171216;
+ --nav-h:74px;--safe-bottom:env(safe-area-inset-bottom,0px);
+}
+html[data-theme][data-skin][data-tone=night]{
+ color-scheme:dark;--bg:#202626;--panel:#303a39;--text:#fff6e5;--muted:#c0cec7;--line:#59726d;--accent:#95e3cb;--on:#142b25;--sel:#30554b;--deck-a-fill:#314e5b;--deck-b-fill:#613c33;--deck-a:#a3dcf4;--deck-b:#ffc4ac;--rim:#90a6a4;--lip:#101718;--red:#ffb19a;--warn:#fede97;
+}
+html[data-theme][data-skin=console][data-tone=day]{
+ --bg:#edf3f7;--panel:#fff;--text:#0a2231;--muted:#415b6e;--line:#bfd1da;--accent:#05685e;--sel:#c3f1e4;--deck-a-fill:#d4f4ed;--deck-b-fill:#eee3ff;--deck-a:#006555;--deck-b:#7143aa;
+}
+html[data-theme][data-skin=console][data-tone=night]{
+ --bg:#0c141b;--panel:#15232e;--text:#eff8fb;--muted:#a5b8c6;--line:#34505f;--accent:#5ce8c8;--sel:#143933;--deck-a-fill:#123639;--deck-b-fill:#302540;--deck-a:#61f2d1;--deck-b:#ceabff;
+}
+html[data-theme][data-skin=console][data-tone]{--rim:var(--line);--round:10px;--shade:none}
+html[data-theme][data-skin=tape][data-tone=day]{
+ --bg:#e9dfc8;--panel:#faf1de;--text:#262824;--muted:#5e584b;--line:#baa990;--accent:#a33318;--sel:#ffc496;--deck-a:#215954;--deck-b:#9f351f;--lip:#a39678;
+}
+html[data-theme][data-skin=tape][data-tone=night]{
+ --bg:#231e1b;--panel:#332f2c;--text:#fff0d6;--muted:#d7c6ae;--line:#66564b;--accent:#ffac67;--sel:#653a24;--deck-a:#89d1c6;--deck-b:#ffaf7c;--deck-a-fill:#254b4d;--deck-b-fill:#573626;
+}
+html[data-theme][data-skin=tape][data-tone]{--rim:#221e18;--round:6px}
+html[data-skin] body.ondes-v2,html[data-skin] body.ondes-v2 main{background-color:var(--bg);color:var(--text)}
+html[data-skin] body.ondes-v2{font-family:ui-rounded,"Avenir Next",system-ui,sans-serif}
+html[data-skin=console] body.ondes-v2{font-family:system-ui,sans-serif}
+html[data-skin] body.ondes-v2 main{width:100%;margin:0 auto;border:0;box-shadow:none;padding:0 max(15px,env(safe-area-inset-left)) calc(var(--nav-h) + var(--safe-bottom) + 32px) max(15px,env(safe-area-inset-right));max-width:920px;overflow:visible}
+html[data-skin] body.ondes-v2.ondes-has-mini main{padding-bottom:calc(var(--nav-h) + var(--safe-bottom) + 118px)}
+html[data-theme][data-skin] body.ondes-v2 main .topbar{
+ display:flex;flex-flow:row nowrap;direction:ltr;align-items:center;gap:12px;top:0;position:sticky;z-index:40;
+ background-color:var(--bg);border-bottom:1px solid var(--line);padding:max(7px,env(safe-area-inset-top)) 15px 7px;margin:0 -15px 14px;min-height:62px;box-shadow:0 2px 6px #0000000a;
+}
+html[data-skin] body.ondes-v2 .topbar .brand{margin:0;flex:0 1 124px;min-width:0}
+html[data-skin] body.ondes-v2 .brand .canva-wordmark{width:100%;max-width:124px;min-width:0}
+html[data-tone=night] .topbar .brand img,html[data-tone=night] .gate-logo{content:url('assets/ondes-papier-logo-night.svg')}
+html[data-skin] body.ondes-v2 #paper4dNight{display:inline-flex;align-items:center;justify-content:center;flex:none;gap:6px;margin:0;min-height:44px;background:transparent!important;color:var(--muted);box-shadow:none;border:0;padding:0;direction:ltr}
+html[data-skin] #paper4dNight [aria-hidden=true]:not(.paper-night-track){width:21px;height:21px;color:var(--muted)}
+html[data-skin] #paper4dNight[aria-pressed=false] .paper-night-sun,html[data-skin] #paper4dNight[aria-pressed=true] .paper-night-moon{color:var(--text)}
+html[data-skin] body.ondes-v2 .lang-flag{position:relative;display:grid;place-items:center;flex:none;margin-inline-start:auto;width:44px;height:44px;cursor:pointer;font-size:23px;border-radius:12px;line-height:1}
+html[data-skin] body.ondes-v2 .lang-flag:focus-within{outline:2px solid var(--accent)}
+html[data-skin] body.ondes-v2 .lang-flag select{position:absolute;inset:0;opacity:0;width:100%;height:100%;min-width:0;padding:0;cursor:pointer;font-size:16px}
+html[data-skin] .gate-card{position:relative}
+html[data-skin] body.ondes-v2 #gate .lang-flag{position:absolute;inset-inline-end:10px;top:8px;z-index:2}
+html[data-skin] body.ondes-v2 #gate .gate-logo{max-width:60%}
+html[data-skin] body.ondes-v2 main #ondesNavigation:not([hidden]){
+ display:grid;direction:inherit;grid-template-columns:repeat(4,minmax(0,1fr));position:fixed;inset:auto 0 0;z-index:70;max-width:920px;width:100%;margin:0 auto;gap:3px;box-sizing:border-box;
+ padding:6px max(5px,env(safe-area-inset-right)) calc(6px + var(--safe-bottom)) max(5px,env(safe-area-inset-left));height:auto;transform:none;
+ background-color:var(--panel);border:1px solid var(--line);border-radius:var(--round) var(--round) 0 0;box-shadow:0 -3px 12px #0001;
+}
+html[dir=rtl][data-skin] #ondesNavigation{direction:rtl!important}
+html[data-skin] body.ondes-v2 #ondesNavigation button{
+ display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:60px;height:auto;min-width:0;width:auto;padding:3px 0;
+ font-size:clamp(.65rem,3.2vw,.86rem);font-weight:600;white-space:normal;color:var(--muted);background:transparent!important;box-shadow:none;border:1px solid transparent;border-radius:var(--round);animation:none;overflow-wrap:anywhere;line-height:1.2
+}
+html[data-skin] body.ondes-v2 #ondesNavigation button[aria-selected=true]{color:var(--accent);background:var(--sel)!important;border-color:var(--accent);font-weight:750}
+html[data-skin=studio] body.ondes-v2 #ondesNavigation button[aria-selected=true]{color:var(--deck-a);background:var(--deck-a-fill)!important;border-color:var(--deck-a)}
+html[data-skin] #ondesNavigation .ondes-tab-icon svg{width:25px;height:25px;stroke:currentColor;filter:none}
+html[data-skin=console] #ondesNavigation svg [fill]:not([fill=none]){fill:var(--panel)}
+html[data-skin] body.ondes-v2 #miniPlayer{position:fixed;bottom:calc(var(--nav-h) + var(--safe-bottom) + 5px);left:8px;right:8px;width:auto;max-width:900px;margin:auto;background-color:var(--panel);border-color:var(--line);color:var(--text);border-radius:var(--round);z-index:60;transform:none}
+html[data-skin] body.ondes-v2 #miniPlayer button{color:var(--text);background:var(--panel);border-color:var(--line);box-shadow:none}
+html[data-skin] #miniPlayer .ondes-mini-track{color:var(--text)}
+html[data-skin] #miniPlayer .ondes-mini-meta{color:var(--muted)}
+html[data-skin] body.ondes-v2 main #status{font-size:.84rem;margin:4px 0 12px;color:var(--muted);line-height:1.4;overflow-wrap:anywhere}
+html[data-skin] body.ondes-v2 :is(.error,#status.error,.gate-msg.error){color:var(--red)!important}
+html[data-skin] body.ondes-v2 :is(button,input,select,summary,a):focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+html[data-skin] #appearancePanel{margin:10px 0 16px}
+#skinPicker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;min-width:0;border:none;padding:0;margin:0}
+#skinPicker legend{font-weight:750;font-size:1.05rem;margin-bottom:12px}
+#skinPicker label{display:flex;flex-flow:column;align-items:center;gap:8px;position:relative;text-align:center;border:1.5px solid var(--line);background:var(--bg);border-radius:12px;color:var(--text);padding:8px 4px;cursor:pointer;font-size:.84rem;line-height:1.25;overflow-wrap:anywhere}
+#skinPicker label:has(input:checked){box-shadow:inset 0 0 0 1px var(--accent);border-color:var(--accent);background:var(--sel);color:var(--accent)}
+#skinPicker label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+#skinPicker input{opacity:0;position:absolute;inset:0;margin:0;width:100%;height:100%;cursor:pointer}
+.skin-demo{width:100%;height:54px;border-radius:6px}
+.demo-studio{background:url(assets/record-a.svg) no-repeat 8% center/46% auto,url(assets/record-b.svg) no-repeat 92% center/46% auto,linear-gradient(90deg,#c4e3ec 50%,#ffd2bb 50%);max-width:108px}
+.demo-console{background:repeating-linear-gradient(90deg,#15232e 0 2px,transparent 2px 4px),linear-gradient(#15232e 13%,#61f2d1 13% 41%,#15232e 41% 58%,#ceabff 58% 86%,#15232e 86%);max-width:108px}
+.demo-tape{background:url(assets/tape.svg) no-repeat center/contain}
+.lang-field{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px}
+.lang-field span{min-width:0}
+.lang-field select{min-height:44px;max-width:100%;width:100%}
+
+/* Same layout order in all languages for time axes and the two physical decks. */
+html[data-skin] body.ondes-v2 #view-lecture{display:flex;flex-direction:column;align-items:stretch;gap:14px;width:100%;max-width:680px;margin:0 auto;padding:0;border:0;background:transparent;box-shadow:none}
+html[data-skin] #view-lecture>:is(.deck-heading,.v2-controls-heading,.current-title),#view-lecture .v2-wave-heading,#view-lecture .v2-deck-transition,#view-lecture .mix-zone{display:none}
+html[data-skin] #view-lecture .mixcols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:12px;width:100%;direction:ltr}
+html[data-skin] #view-lecture .deck{display:flex;position:relative;flex-flow:column;align-items:center;text-align:center;justify-content:center;min-height:0;gap:6px;min-width:0;padding:11px 9px;border:1.75px solid var(--rim);border-radius:16px;box-shadow:0 4px var(--deck-edge),0 6px 12px #1112;color:var(--text);background-color:var(--deck-fill);overflow:hidden}
+html[data-skin] #view-lecture #deckA{--deck-tone:var(--deck-a);--deck-fill:var(--deck-a-fill);--deck-edge:color-mix(in srgb,var(--deck-a-fill),var(--deck-a) 40%)}
+html[data-skin] #view-lecture #deckB{--deck-tone:var(--deck-b);--deck-fill:var(--deck-b-fill);--deck-edge:color-mix(in srgb,var(--deck-b-fill),var(--deck-b) 40%)}
+html[data-skin] #view-lecture .deck .deck-label{display:flex;flex-flow:row;align-items:center;justify-content:start;gap:7px;line-height:1.18;font-size:.86rem;background:transparent!important;color:var(--deck-tone);padding:0;border:0;min-width:0;align-self:stretch}
+html[data-skin] #view-lecture .deck-letter{display:grid;place-items:center;order:-1;padding:0;color:var(--panel);background:var(--deck-tone);flex:0 0 23px;width:23px;height:23px;border:0;border-radius:6px}
+html[data-skin] #view-lecture .deck b{font-size:clamp(.95rem,4.35vw,1.3rem);align-self:center;line-height:1.25;color:var(--text);max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.02em}
+html[data-skin] #view-lecture .deck .number{font-size:.875rem;align-self:center;color:var(--deck-tone);font-variant-numeric:tabular-nums;white-space:normal;line-height:1.25}
+html[data-skin] #view-lecture .deck .meter,html[data-skin] #view-lecture :is(.deck-key,.vu,#tapeDeck){display:none}
+html[data-skin] #view-lecture .deck .platter-holder{width:clamp(72px,min(27vw,13.4svh),144px);max-width:100%;aspect-ratio:1;margin:4px auto;filter:drop-shadow(1px 3px 1.5px #0003)}
+html[data-skin] #view-lecture .platter{display:block;width:100%;height:auto;aspect-ratio:1;position:relative;background:transparent;border:0;box-shadow:none;padding:0}
+#view-lecture .platter::before,#view-lecture .platter::after,#view-lecture .platter .groove,#view-lecture .platter .index-mark,#view-lecture .disc-center:not(.has-artwork),#view-lecture .disc-center span{display:none}
+html[data-skin] #view-lecture .deck .platter-face{position:absolute;inset:0;display:grid;place-items:center;background:transparent url(assets/record-a.svg) no-repeat center/contain!important;box-shadow:none;border:0;width:100%;height:100%;animation:discTurn 6s linear infinite paused}
+html[data-skin] #view-lecture #deckB .platter-face{background-image:url(assets/record-b.svg)!important}
+html[data-skin] #view-lecture .deck .platter-face .disc-center.has-artwork{display:block;position:static;transform:none;width:40%!important;height:40%!important;border-radius:50%;border:1px solid #111;box-shadow:none}
+html[data-skin] #view-lecture .disc-spinning .platter-face{animation-play-state:running}
+@keyframes discTurn{to{transform:rotate(360deg)}}
+html[data-skin] #view-lecture .skin-status{min-height:44px;margin:0 0 -12px;display:flex;align-items:center;justify-content:start;gap:10px;border:none;box-shadow:none;background:transparent!important;color:var(--text);font-size:.94rem;padding:2px 6px;text-align:start}
+#skinClock{flex:1}
+.skin-status svg,.status-tail{color:var(--accent)}
+.status-tail{font-size:24px;line-height:1}
+[dir=rtl] .status-tail{transform:rotate(180deg)}
+html[data-skin] #view-lecture .wave-well{padding:0;display:flex;flex-direction:column;gap:0;align-items:stretch;direction:ltr}
+#view-lecture .wave-stack{border:1.5px solid var(--rim);border-radius:var(--round);box-shadow:0 2px var(--lip);padding:0 9px;background:var(--panel);overflow:hidden}
+html[data-skin] #view-lecture .wave-stack .wave-row{position:relative;display:flex;align-items:center;flex-direction:row;padding:3px 0;gap:9px;min-width:0;width:100%;border:0;border-radius:0;background:transparent!important;box-shadow:none}
+html[data-skin] #view-lecture .wave-stack .second{border-top:1px solid var(--line)}
+html[data-skin] #view-lecture .wave-row .wave-side{display:grid;place-items:center;position:static;width:24px;height:24px;background:var(--deck-a-fill);color:var(--deck-a);font-weight:750;border-radius:6px;flex-shrink:0;font-size:.85rem}
+html[data-skin] #view-lecture .second .wave-side{background:var(--deck-b-fill);color:var(--deck-b)}
+html[data-skin] #view-lecture :is(#wave,#waveB){margin:0;flex:1 1 0;min-width:0;width:0;height:clamp(36px,5.45svh,64px);background:transparent;filter:none;border:0}
+html[data-skin] body.ondes-v2 #view-lecture #seek{width:100%;accent-color:var(--accent);height:44px;min-height:44px;padding:0;margin:3px 0 -3px;box-shadow:none;direction:ltr}
+html[data-skin] #view-lecture .wave-well .time{display:flex;justify-content:space-between;font-size:.86rem;align-items:center;font-variant-numeric:tabular-nums;gap:5px;color:var(--muted)}
+html[data-skin] #view-lecture #currentKey{color:var(--muted);font:600 .85rem system-ui;overflow-wrap:anywhere;text-align:center}
+html[data-skin] #view-lecture .controls{display:grid;grid-template-columns:minmax(45px,1fr) minmax(0,2.1fr) minmax(45px,1fr);gap:17px 12px;width:100%;direction:ltr;margin:2px 0}
+html[data-skin] body.ondes-v2 #view-lecture .controls button{display:flex;align-items:center;justify-content:center;min-width:0;width:100%;height:auto;min-height:54px;padding:8px;gap:6px;border:1.5px solid var(--rim);border-radius:var(--round);color:var(--text);background:var(--panel)!important;box-shadow:var(--shade);font-size:1rem;font-weight:700;margin:0;line-height:1.2;overflow-wrap:anywhere}
+html[data-skin] #view-lecture .controls button svg{flex-shrink:0}
+html[data-skin] body.ondes-v2 #view-lecture .controls #play{min-height:58px;color:var(--on);background:var(--accent)!important}
+html[data-skin=studio] body.ondes-v2 #view-lecture .controls :is(#play,#next,#prev){max-width:155px}
+html[data-skin=studio] body.ondes-v2 #view-lecture .controls #play{justify-self:center}
+html[data-skin=studio] body.ondes-v2 #view-lecture .controls :is(#next,#prev){width:min(100%,64px)}
+html[data-skin=studio] body.ondes-v2 #view-lecture .controls #prev{justify-self:end}
+html[data-skin=studio] body.ondes-v2 #view-lecture .controls #tryMix{grid-column:1/-1;background:linear-gradient(#fff4,transparent),var(--listen)!important;border-color:#74541d;color:#423014;min-height:47px}
+#view-lecture .cue-short{display:none}
+html[data-skin] body.ondes-v2 #view-lecture .ondes-shortcuts{display:flex;flex-flow:row nowrap;gap:9px;width:100%;margin:2px 0}
+html[data-skin] body.ondes-v2 #view-lecture .ondes-shortcuts button.ondes-mode-shortcut{
+ position:relative;display:flex;flex:1 1 0;flex-direction:row;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:49px;max-width:100%;padding:5px 2px;box-shadow:var(--shade);
+ background:var(--panel)!important;border-radius:var(--round);border:1.5px solid var(--line);color:var(--muted);text-align:center;line-height:1.2
+}
+html[data-skin] body.ondes-v2 #view-lecture .ondes-shortcuts .ondes-mode-shortcut[aria-pressed=true]{color:var(--accent);background:var(--sel)!important;border-color:var(--accent)}
+html[data-skin] #view-lecture .ondes-mode-shortcut strong{font-size:clamp(.73rem,3.55vw,1rem);color:inherit;overflow-wrap:anywhere}
+html[data-skin] #view-lecture .ondes-mode-shortcut>span{display:none}
+#view-lecture .ondes-mode-shortcut::before{content:'';display:grid;place-items:center;width:13px;height:13px;flex-shrink:0;border-radius:50%;border:1.5px solid currentColor;font-size:.68rem}
+#view-lecture .ondes-mode-shortcut[aria-pressed=true]::before{content:'✓';background:var(--accent);color:var(--on);border-color:var(--accent)}
+html[data-skin] #view-lecture .v2-queue{display:flex;align-items:center;gap:8px;position:relative;width:100%;padding:8px 13px;border:1px solid var(--line);border-radius:var(--round);box-shadow:none;background:var(--panel);color:var(--text)}
+#view-lecture .v2-queue-heading{display:none}
+#view-lecture .v2-queue-track{flex:1;min-width:0}
+#view-lecture .v2-queue #v2NextTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#view-lecture .v2-queue .v2-queue-link{position:absolute;inset:0;width:100%;height:100%;padding-inline-end:6px;justify-content:end;font-size:0;background:transparent!important;box-shadow:none;border:none}
+#view-lecture .v2-queue-link span{font-size:22px}
+#view-lecture .v2-queue #v2NextTempo{margin-inline-end:14px}
+#view-lecture .ondes-player-links{flex-wrap:wrap}
+#view-lecture.no-track .ondes-player-links{order:-2}
+#view-lecture.no-track :is(.ondes-player-links button:not(#openLibrary),.v2-queue){display:none}
+#view-lecture #gmPanel{order:6}
+#view-lecture :is(#mixSummary,#liveMixInfo){order:7;overflow-wrap:anywhere}
+#view-lecture :is(#mixSummary,#liveMixInfo,.feedback-panel,.gm-panel){font-size:.87rem}
+
+html[data-skin] body.ondes-v2 main #ondesNavigation::before{content:none}
+html[data-skin] body.ondes-v2 main .topbar{backdrop-filter:none;transform:none;filter:none;overflow:visible}
+html[data-skin] body.ondes-v2 main:has(#view-lecture:not([hidden])){display:flex;flex-direction:column}
+html[data-skin] body.ondes-v2 main:has(#view-lecture:not([hidden])) #status:not(.error){order:2;margin:16px auto 0}
+html[data-skin] body.ondes-v2 .foot{order:10}
+html[data-skin] #view-lecture .deck .platter,.platter-face{transform:none}
+html[data-skin] body.ondes-v2 #view-lecture .mixcols .deck{background-color:var(--deck-fill);box-shadow:0 4px var(--deck-edge),0 6px 12px #1112}
+html[data-skin] body.ondes-v2 #view-lecture .mixcols .deck-label{box-shadow:none;background-image:none!important}
+html[data-skin] body.ondes-v2 #view-lecture .deck .platter-holder .platter-face{padding:0;transform-origin:center;border-radius:50%}
+html[data-skin] body.ondes-v2 #view-lecture .controls button:active:not(:disabled){transform:translateY(2px);box-shadow:none}
+html[data-skin] #view-lecture .wave-stack .wave-row canvas{max-width:100%}
+html[data-skin] body.ondes-v2 #view-lecture .controls button:disabled{opacity:.59}
+html[data-skin] body.ondes-v2 :is(#view-lecture,#view-mix,#view-library,#view-settings) .muted{color:var(--muted)}
+html[data-skin] body.ondes-v2 main :is(#view-settings,#view-library,#view-mix,#view-lecture,.foot){min-width:0;overflow-wrap:anywhere}
+html[data-skin] body.ondes-v2 :is(#view-settings,#view-library,#view-mix,#gate,#view-lecture) :is(.cloud-panel,details,.empty-library,.gm-panel,.graph-well,.strategy-tile,.fx-chip,.gate-card,.feedback-panel,.ondes-playlist-panel,.switch,.import-panel,.file-import,.melody-preview-control,.track-option){
+ background-color:var(--panel);color:var(--text);border-color:var(--line);border-radius:var(--round);box-shadow:var(--shade);min-width:0;max-width:100%
+}
+html[data-skin] body.ondes-v2 :is(#view-settings,#view-library,#view-mix,#gate,#view-lecture,.foot) :is(summary,h1,h2,h3,label,.eyebrow){color:var(--text)}
+html[data-skin] body.ondes-v2 :is(#view-settings,#view-library,#view-mix,#gate,#view-lecture,.foot) :is(a,.link-btn,.tempo-route){color:var(--accent)}
+html[data-skin] body.ondes-v2 :is(#view-settings,#view-library,#view-mix,#gate) :is(select,input:not([type=range],[type=file],[type=radio],[type=checkbox])){font-size:16px;min-width:0;max-width:100%;border:1.5px solid var(--line);background-color:var(--bg);color:var(--text);box-shadow:none;border-radius:var(--round)}
+html[data-skin] body.ondes-v2 :is(#view-settings,#view-library,#view-mix,#gate,.ondes-player-links,.feedback-panel) button:not(.link-btn,.name>button:first-child){
+ background-color:var(--panel);color:var(--text);border-color:var(--line);border-radius:var(--round);min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;box-shadow:var(--shade)
+}
+html[data-skin] body.ondes-v2 :is(#view-settings,#view-library,#view-mix,#gate,.ondes-player-links) :is(button.primary,button[aria-pressed=true],.switch:has(input:checked),.file-import){background-color:var(--sel);color:var(--accent);border-color:var(--accent)}
+html[data-skin] body.ondes-v2 :is(#view-settings,#view-library,#view-mix){background:transparent;color:var(--text);box-shadow:none;border:0;padding:0}
+html[data-skin] body.ondes-v2 #gate{background:var(--bg);color:var(--text)}
+html[data-skin] body.ondes-v2 :is(#gate,#view-settings,#view-library,#view-mix) input::placeholder{color:var(--muted);opacity:1}
+html[data-skin] body.ondes-v2 #gate .gate-actions{flex-wrap:wrap}
+html[data-skin] body.ondes-v2 #gate .gate-actions button{flex:1 1 124px}
+html[data-skin] body.ondes-v2 #view-library #queue .track{border-color:var(--line);background-color:var(--panel);color:var(--text);gap:7px;padding:12px 9px;min-width:0}
+html[data-skin] body.ondes-v2 #view-library #queue .track.active{background-color:var(--sel);box-shadow:inset 4px 0 var(--accent)}
+html[data-skin] body.ondes-v2 #view-library #queue .track.next{box-shadow:inset 4px 0 var(--deck-b)}
+html[data-skin] body.ondes-v2 #view-library #queue .track :is(.name,.track-meta,.track-meta span,.bpm,.name small){color:var(--muted);min-width:0}
+html[data-skin] body.ondes-v2 #view-library #queue .track .name button{background:transparent!important;color:var(--text);text-align:start;box-shadow:none;overflow-wrap:anywhere}
+html[data-skin] body.ondes-v2 #view-library #queue .track .name button.track-option{color:var(--accent);min-height:44px}
+html[data-skin] body.ondes-v2 #view-settings #skinPicker label:has(input:checked){color:var(--accent);background:var(--sel)}
+html[data-skin] body.ondes-v2 main #appearancePanel{padding:14px}
+html[dir=rtl] :is(#queue,.gate-form) :is(input[type=email],.bpm),html[dir=rtl] :is(.time,canvas,.meter,#seek,.gm-track,#mixProgress){direction:ltr}
+html[dir=rtl] #view-lecture .v2-queue-link span{transform:rotate(180deg)}
+html[dir=rtl] #view-lecture #v2NextTitle{unicode-bidi:plaintext}
+html[data-skin] body.ondes-v2 .lang-flag select{opacity:0}
+html[data-skin] :is(.lang-flag,.lang-field) select option{background:var(--panel);color:var(--text)}
+
+/* Decks and transport shared by the console and cassette. */
+html[data-skin]:not([data-skin=studio]) #view-lecture .deck .platter-holder,
+html[data-skin]:not([data-skin=studio]) #view-lecture .cue-long{display:none}
+html[data-skin]:not([data-skin=studio]) #view-lecture .cue-short{display:block;font-size:.73rem}
+html[data-skin]:not([data-skin=studio]) #view-lecture .controls{grid-template-columns:minmax(44px,1fr) minmax(0,1.75fr) minmax(44px,1fr) minmax(0,1.18fr);gap:7px;align-items:stretch}
+html[data-skin]:not([data-skin=studio]) body.ondes-v2 #view-lecture .controls button{padding:6px 3px;font-size:clamp(.78rem,3.8vw,1.1rem);min-height:58px}
+html[data-skin]:not([data-skin=studio]) body.ondes-v2 #view-lecture .controls #tryMix{flex-direction:column;gap:4px}
+html[data-skin]:not([data-skin=studio]) body.ondes-v2 #view-lecture .ondes-mode-shortcut::before{content:'';border:none;width:8px;height:8px;background:var(--line)}
+html[data-skin]:not([data-skin=studio]) body.ondes-v2 #view-lecture .ondes-mode-shortcut[aria-pressed=true]::before{background:currentColor}
+html[data-skin=console] #view-lecture .skin-status{order:-2;color:var(--accent);margin:-9px 0 -7px}
+html[data-skin=console] #view-lecture #skinClock{text-align:end;font-weight:650}
+html[data-skin=console] body.ondes-v2 #view-lecture .mixcols .deck{display:grid;grid-template-columns:24px minmax(0,1fr) auto;grid-template-rows:auto 1fr 8px;align-items:center;justify-items:start;padding:12px 10px;gap:8px 6px;border:1px solid var(--line);border-radius:var(--round);background:var(--panel);box-shadow:none;text-align:start}
+html[data-skin=console] #view-lecture .deck .deck-label{grid-area:1/1}
+html[data-skin=console] #view-lecture .deck .deck-label span:not(.deck-letter){display:none}
+html[data-skin=console] #view-lecture .deck .deck-letter{color:var(--deck-tone);background:var(--deck-fill)}
+html[data-skin=console] #view-lecture .deck b{grid-area:1/2/2/-1;font-size:clamp(.83rem,3.7vw,1rem);width:100%}
+html[data-skin=console] #view-lecture .deck .number{grid-area:2/1/3/3;font-weight:750;font-size:clamp(.89rem,4.35vw,1.4rem);letter-spacing:-.04em}
+html[data-skin=console] #view-lecture .deck .deck-key{display:block;grid-area:2/3;color:var(--muted);font-size:.77rem}
+html[data-skin=console] #view-lecture .deck .meter{display:block;grid-area:3/1/4/-1;height:8px;width:100%;margin:0;border-radius:2px;background:var(--line);mask-image:repeating-linear-gradient(90deg,black 0 4px,transparent 4px 6px)}
+html[data-skin=console] #view-lecture .meter div{background:var(--deck-tone);height:100%}
+html[data-skin=console] #view-lecture .wave-stack{box-shadow:none;padding-block:10px;background:repeating-linear-gradient(90deg,transparent 0 calc(6.25% - 1px),color-mix(in srgb,var(--line),transparent 38%) calc(6.25% - 1px) 6.25%),var(--panel)}
+html[data-skin=console] #view-lecture .wave-stack :is(#wave,#waveB){height:clamp(74px,10svh,117px)}
+html[data-skin=console] #view-lecture .controls #tryMix svg{color:var(--accent)}
+html[data-skin=console] body.ondes-v2 #ondesNavigation{border-radius:0}
+html[data-skin=console] body.ondes-v2 main #ondesNavigation button[aria-selected=true]{border-color:transparent;border-radius:0;border-top:3px solid var(--accent);background:transparent!important}
+
+/* Cassette. The tape label remains selectable text, with the two VU needles
+   driven by the existing track peaks and the transition gains. */
+html[data-skin=tape] #view-lecture #tapeDeck{display:block;position:relative;width:min(100%,48svh);align-self:center;aspect-ratio:363/230;background:url(assets/tape.svg) no-repeat center/contain;order:-5;filter:drop-shadow(0 4px 2px #0004);direction:ltr}
+html[data-skin=tape] #tapeTitle{position:absolute;left:15%;top:16%;transform:translateY(-50%);width:67%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#25190f;text-align:center;font:700 clamp(1.05rem,5.25vw,1.6rem)/1.3 "Bradley Hand","Segoe Print",cursive}
+html[data-skin=tape] #tapeDeck i{position:absolute;left:25.07%;top:43.48%;width:7.8%;aspect-ratio:1;border:2px solid #25221c;border-radius:50%;background:repeating-conic-gradient(#28241b 0deg 23deg,#f9edcb 24deg 60deg);animation:discTurn 3.2s linear infinite paused;translate:-50% -50%}
+html[data-skin=tape] #tapeDeck i::after{content:'';position:absolute;inset:23%;border-radius:50%;background:#27231d}
+html[data-skin=tape] #tapeDeck.turning i{animation-play-state:running}
+html[data-skin=tape] #tapeDeck i:last-child{left:74.66%}
+html[data-skin=tape] #view-lecture .wave-well{order:-4;margin-top:-12px}
+html[data-skin=tape] #view-lecture .wave-stack{display:none}
+html[data-skin=tape] #view-lecture .wave-well .time #currentKey{visibility:hidden}
+html[data-skin=tape] #view-lecture .skin-status{order:-3;align-self:center;position:relative;width:65%;margin:-47px 0 -12px;font-weight:700;justify-content:center;text-align:center;font-size:.88rem}
+html[data-skin=tape] #view-lecture .skin-status :is(svg,.status-tail){display:none}
+html[data-skin=tape] #view-lecture .mixcols{order:-2;gap:9px;max-width:500px;align-self:center}
+html[data-skin=tape] body.ondes-v2 #view-lecture .mixcols .deck{background:linear-gradient(#544d42,#27241e);box-shadow:0 3px var(--lip),inset 0 1px #fff5;border-radius:7px;gap:4px;padding:5px;border-color:#1b1715}
+html[data-skin=tape] #view-lecture .deck .deck-label{display:none}
+html[data-skin=tape] #view-lecture .deck b{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+html[data-skin=tape] #view-lecture .deck .vu{display:block;position:relative;width:100%;aspect-ratio:161/64;background:url(assets/vu.svg) center/contain no-repeat;overflow:hidden}
+html[data-skin=tape] #view-lecture .vu i{position:absolute;bottom:4%;left:50%;height:78%;width:2px;border-radius:4px;background:#a53218;transform-origin:bottom center;transform:rotate(var(--needle,-41deg));transition:transform .1s ease-out}
+html[data-skin=tape] #view-lecture .vu i::after{content:'';position:absolute;height:8px;width:8px;left:-3px;bottom:-3px;background:#2c231b;border-radius:50%}
+html[data-skin=tape] #view-lecture .deck .number{font:500 clamp(.74rem,3.8vw,1rem) ui-monospace,monospace;color:#fcefd1}
+html[data-skin=tape] #view-lecture #deckA .number::before{content:'A  '}
+html[data-skin=tape] #view-lecture #deckB .number::before{content:'B  '}
+html[data-skin=tape] body.ondes-v2 #view-lecture .controls button,html[data-skin=tape] body.ondes-v2 #view-lecture .ondes-shortcuts button.ondes-mode-shortcut{
+ border:1.75px solid var(--rim);border-radius:5px;background:linear-gradient(#fff2,transparent),var(--panel)!important;box-shadow:0 4px 0 var(--lip),0 6px 0 var(--rim),0 8px 7px #0003,inset 0 2px 2px #fff5
+}
+html[data-skin=tape] body.ondes-v2 #view-lecture .controls #play{background:linear-gradient(#ef986f,#d45829)!important;color:#241006}
+html[data-skin=tape] body.ondes-v2 #view-lecture .ondes-shortcuts button[aria-pressed=true]{background:linear-gradient(#fff3,transparent),var(--sel)!important;color:var(--text)}
+html[data-skin=tape] body.ondes-v2 #view-lecture .ondes-mode-shortcut::before{height:6px;border-radius:2px;width:10px}
+html[data-skin=tape] body.ondes-v2 #view-lecture .ondes-mode-shortcut[aria-pressed=true]::before{background:var(--accent)}
+html[data-skin=tape] #view-lecture .v2-queue{margin-top:5px;background:transparent;border:0;border-top:1px solid var(--line);border-radius:0}
+html[data-skin] #view-lecture .v2-queue .v2-queue-track{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 6px;align-items:center}
+#view-lecture #v2NextTitle{grid-area:2/1}
+#view-lecture #v2NextTempo{grid-area:1/2/3/3}
+html[data-skin] #view-lecture .v2-queue-label{color:var(--muted);font-size:.76rem}
+html[data-skin] #view-lecture .no-track{min-width:0}
+html[data-skin] body.ondes-v2 #view-lecture.no-track .ondes-player-links{order:-6}
+@media(max-width:370px){
+ html[data-theme][data-skin] body.ondes-v2 main .topbar{gap:4px}
+ html[data-skin] body.ondes-v2 #paper4dNight{gap:4px}
+ html[data-skin] body.ondes-v2 #view-lecture .ondes-shortcuts{gap:5px}
+ html[data-skin] body.ondes-v2 #view-lecture .ondes-shortcuts button.ondes-mode-shortcut{gap:3px}
+ html[data-skin] body.ondes-v2 #view-lecture .mixcols .deck{padding:8px 5px}
+ html[data-skin=tape] body.ondes-v2 #view-lecture .mixcols .deck{padding:4px}
+ html[data-skin] #view-lecture .deck .deck-label{font-size:.76rem;gap:4px}
+ html[data-skin=console] #view-lecture .deck .number{font-size:.85rem}
+ html[data-skin=console] #view-lecture .deck .deck-key{font-size:.7rem}
+ html[data-skin] body.ondes-v2 #view-settings #appearancePanel{padding:9px}
+}
+@media(max-height:740px){
+ html[data-skin] body.ondes-v2 #view-lecture{gap:10px}
+ html[data-skin] #view-lecture .deck .platter-holder{width:clamp(62px,11svh,85px)}
+ html[data-skin=tape] #view-lecture #tapeDeck{width:min(100%,44svh)}
+ html[data-skin=tape] #view-lecture .skin-status{margin-top:-43px}
+ html[data-skin=console] #view-lecture .wave-stack :is(#wave,#waveB){height:63px}
+}
+@media(prefers-reduced-motion:reduce){
+ html[data-skin] #view-lecture .deck .platter-face,html[data-skin=tape] #tapeDeck i{animation:none}
+ html[data-skin=tape] #view-lecture .vu i{transition:none}
+}

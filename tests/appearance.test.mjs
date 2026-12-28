@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {once} from 'node:events';
+import vm from 'node:vm';
+const read=(name,encoding='utf8')=>readFile(new URL('../'+name,import.meta.url),encoding);
+
+test('Toutes les traductions conservent les paramètres et les montants',async()=>{
+  const context={};
+  vm.runInNewContext(await read('locales.js'),context);
+  const fields=s=>s.match(/\{\w+\}/g)?.sort()??[];
+  assert.ok(context.OndesStrings.size>=280);
+  for(const [key,row] of context.OndesStrings){
+    assert.equal(row.length,8,key);
+    for(const cell of row){
+      assert.ok(cell.trim(),key);
+      if(key!=='{n} titre')assert.deepEqual(fields(cell),fields(key),key);
+      if(key.includes('9,99'))assert.match(cell,/9[,.]99/,key);
+      if(key.includes('14 jours'))assert.match(cell,/14/,key);
+    }
+  }
+});
+
+test('Les langues sont locales et les textes injectés par le moteur restent lisibles',async()=>{
+  const root={dataset:{}},storage=new Map();
+  const context={document:{documentElement:root,body:{nodeType:1,matches:()=>false,hasAttribute:()=>false,childNodes:[]},querySelectorAll:()=>[],dispatchEvent(){}},
+    MutationObserver:class{disconnect(){}observe(){}},CustomEvent:class{},
+    localStorage:{getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v)}};
+  vm.runInNewContext(await read('locales.js'),context);
+  const run=await read('language.js');vm.runInNewContext(run,context);
+  const ui=context.OndesLanguage;
+  for(const [locale,expected] of Object.entries({'fr-FR':'Réglages','en-GB':'Settings','en-US':'Settings','es-ES':'Ajustes','ru-RU':'Настройки','zh-CN':'设置','ja-JP':'設定','ko-KR':'설정',ar:'الإعدادات','hi-IN':'सेटिंग्स'})){
+    ui.setLocale(locale);
+    assert.equal(root.lang,locale);
+    assert.equal(root.dir,locale==='ar'?'rtl':'ltr');
+    assert.equal(ui.text('Réglages'),expected);
+    assert.match(ui.text('{mode} dans {time}',{mode:'GrandMix',time:'2:45'}),/2:45/);
+    if(locale!=='fr-FR'){
+      assert.doesNotMatch(ui.phrase('AutoMix · activé  |  GrandMix · prêt'),/activé|prêt/);
+      assert.doesNotMatch(ui.phrase('3 résultats sur 4 titres'),/titres/);
+      assert.doesNotMatch(ui.phrase('Lecture · préparation du prochain titre'),/prochain/);
+    }
+  }
+  ui.setLocale('en-GB');assert.equal(ui.text('Analyse…'),'Analysing…');
+  ui.setLocale('en-US');assert.equal(ui.text('Analyse…'),'Analyzing…');
+  vm.runInNewContext(run,context);assert.equal(context.OndesLanguage.locale,'en-US');
+  ui.setLocale('ru-RU');assert.equal(ui.phrase('22 titres'),'22 трека');
+  ui.setLocale('invalid');assert.equal(ui.locale,'fr-FR');
+  context.localStorage.setItem=()=>{throw new Error('blocked')};
+  ui.setLocale('ar');assert.equal(root.dir,'rtl');
+});
+
+// Isolate the actual UI scripts from the network and all sign-in/payment code.
+// This fixture neither loads the mixer nor opens a real account.
+async function checkUI(){
+  const failures=[],sizes=[];
+  const check=(v,why)=>{if(!v&&failures.length<24)failures.push(why)};
+  const frame=document.querySelector('iframe');
+  const w=frame.contentWindow,d=w.document,root=d.documentElement;
+  const $=id=>d.getElementById(id);
+  const visible=id=>$(id).getBoundingClientRect().width>0;
+  const rect=id=>$(id).getBoundingClientRect();
+  const wait=()=>new Promise(resolve=>setTimeout(resolve,0));
+  const select=(id,code)=>{$(id).value=code;$(id).dispatchEvent(new w.Event('change',{bubbles:true}))};
+  const prefs=new Map();
+  const ui=w.appearance.createAppearance({root,panel:$('paper4dPanel'),toggle:$('paper4dEnabled'),nightButton:$('paper4dNight'),read:key=>prefs.get(key),write:(key,v)=>prefs.set(key,v)});
+  const account={active:true,uid:'first',isAdmin:false,asClient:false};
+  check(d.querySelector('main').inert&&visible('loginLanguage')&&!visible('paper4dNight'),'initial gate');
+  select('loginLanguage','ja-JP');
+  check($('authLogin').textContent==='ログイン'&&d.querySelector('main').inert,'gate in Japanese');
+  ui.sync(account);
+  $('gate').hidden=true;d.querySelector('main').inert=false;
+  check(!visible('quickUltraMix')&&visible('paper4dNight'),'client permissions');
+  const c={name:'Réglages',analysis:{key:{camelot:'11A'}},duration:180,peaks:[.8]};
+  const next={name:'Lecture',analysis:{key:{camelot:'8A'}},duration:191,peaks:[.4]};
+  $('current').textContent=$('outName').textContent=c.name;
+  $('inName').toggleAttribute('data-track',true);$('inName').textContent=next.name;
+  w.appearance.displayDecks(c,next,'11A');
+  $('outTempo').textContent='100,5 BPM ?';$('inTempo').textContent='91,5 BPM';
+  $('play').dataset.playing='true';$('play').textContent='❚❚ Pause';
+  $('quickAutoMix').disabled=false;
+  $('librarySearch').value='Réglages';
+  const selector=$('settingsLanguage');
+  const locales=[...selector.options].map(o=>o.value);
+  check(locales.length===10&&new Set(locales).size===10,'ten locales');
+  for(const code of locales){
+    select('playerLanguage',code);await wait();
+    check(selector.value===code&&$('loginLanguage').value===code&&root.lang===code,code+' sync');
+    check(root.dir===(code==='ar'?'rtl':'ltr'),code+' RTL');
+    check($('tab-settings').textContent.trim()===w.OndesLanguage.text('Réglages'),code+' nav');
+    check($('play').textContent===w.OndesLanguage.text('❚❚ Pause')&&$('miniPlay').textContent==='Ⅱ',code+' pause');
+    check($('current').textContent==='Réglages'&&$('inName').textContent==='Lecture'&&$('tapeTitle').textContent==='Réglages'&&$('librarySearch').value==='Réglages',code+' metadata');
+    $('status').textContent='Lecture · préparation du prochain titre';await wait();
+    check($('status').textContent===w.OndesLanguage.phrase('Lecture · préparation du prochain titre'),code+' status');
+  }
+  const button=$('play'),previousOrder=$('playOrder').value;
+  for(const width of [320,390]){
+    frame.width=width;await wait();
+    for(const code of ['fr-FR','es-ES','ru-RU','ar','zh-CN','ja-JP','ko-KR','hi-IN','en-US','en-GB']){
+      select('settingsLanguage',code);await wait();
+      const colors=new Set();
+      for(const skin of ['studio','console','tape']){
+        $('tab-settings').click();
+        d.querySelector('#skinPicker input[value='+skin+']').click();
+        check(root.dataset.skin===skin&&visible('skinPicker'),skin+' picker');
+        $('tab-lecture').click();
+        for(const tone of ['day','night']){
+          if(root.dataset.tone!==tone)$('paper4dNight').click();
+          const tag=[width,code,skin,tone].join(' ');
+          colors.add(w.getComputedStyle(d.body).backgroundColor);
+          check(root.dataset.tone===tone&&visible('play')&&visible('playerLanguage'),tag+' controls');
+          check(rect('playerLanguage').right<=rect('paper4dNight').left+1,tag+' flag');
+          check(visible('tapeDeck')===(skin==='tape')&&visible('vuA')===(skin==='tape'),tag+' tape');
+          check(visible('wave')===(skin!=='tape'),tag+' waveform');
+          check(rect('deckA').right<=rect('deckB').left+1&&rect('deckB').right<=width,tag+' decks');
+          check(rect('quickAutoMix').width===rect('quickGrandMix').width,tag+' modes');
+          check(rect('ondesNavigation').bottom<=w.innerHeight+1&&rect('ondesNavigation').top>=w.innerHeight-110,tag+' nav');
+          check($('play')===button&&$('playOrder').value===previousOrder&&!visible('quickUltraMix'),tag+' state');
+          check(root.scrollWidth<=width+1,tag+' width '+root.scrollWidth);
+          if(code==='fr-FR'&&tone==='day')sizes.push([width,skin,Math.round(rect('deckA').height),Math.round(rect('wave').width),Math.round(rect('quickAutoMix').bottom),Math.round(rect('ondesNavigation').top)]);
+          for(const page of ['library','mix','settings','lecture']){
+            $('tab-'+page).click();
+            check(visible('view-'+page)&&root.scrollWidth<=width+1,tag+' '+page+' width '+root.scrollWidth);
+          }
+        }
+      }
+      check(colors.size===6,code+' palettes '+[...colors]);
+    }
+  }
+  select('settingsLanguage','fr-FR');await wait();
+  check($('tab-settings').textContent.trim()==='Réglages'&&$('authLogin').textContent==='Se connecter','French restored');
+  ui.sync({active:false});check(!visible('paper4dNight')&&root.dataset.tone==='day','logout');
+  ui.sync({...account,uid:'second'});check(root.dataset.skin==='studio'&&root.dataset.tone==='day','second user');
+  ui.sync(account);check(root.dataset.skin==='tape'&&root.dataset.tone==='night','settings restored');
+  return {failures,sizes};
+}
+const chrome=process.env.ONDES_CHROME||(process.env.GITHUB_ACTIONS==='true'&&process.platform==='linux'?'google-chrome':null);
+test('Chrome · 3 interfaces × 2 thèmes × 10 langues, quatre onglets, 320 et 390 px',
+ {skip:chrome?false:'Définir ONDES_CHROME pour tester les interfaces',timeout:85000},async()=>{
+  const profile=await mkdtemp(join(tmpdir(),'ondes-ui-'));
+  const html=(await read('index.html')).replace(/<script type="module" src="[^"]+"><\/script>/g,'')
+    .replace('</head>','<style>*{animation:none!important;transition:none!important}html body.ondes-enhanced .ondes-view:not([hidden]){animation:none!important}</style></head>')
+    .replace('</body>',`<script type="module">import * as api from './appearance.js';window.appearance=api</script></body>`);
+  let resolve,reject;
+  const done=new Promise((yes,no)=>{resolve=yes;reject=no});
+  const server=createServer(async(req,res)=>{
+    const file=new URL(req.url,'http://127.0.0.1/').pathname.slice(1);
+    if(file==='result'){
+      let data='';for await(const chunk of req)data+=chunk;
+      res.end('ok');resolve(JSON.parse(data));return;
+    }
+    res.setHeader('content-type','text/html;charset=utf-8');
+    if(!file)return res.end(`<!doctype html><iframe width="390" height="844" src="/screen"></iframe><script>
+      window.onload=async()=>{let result;try{result=await (`+checkUI.toString()+`)()}catch(e){result={failures:[String(e),e.stack]}}
+        fetch('/result',{method:'POST',body:JSON.stringify(result)})}</script>`);
+    if(file==='screen')return res.end(html);
+    if(/^(?:[a-z0-9-]+[.](?:js|css)|assets\/[a-z0-9-]+[.](?:svg|png))$/.test(file)){
+      res.setHeader('content-type',({js:'text/javascript',css:'text/css',svg:'image/svg+xml',png:'image/png'})[file.split('.').pop()]);
+      try{return res.end(await read(file,null))}catch{}
+    }
+    res.writeHead(404).end();
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const child=spawn(chrome,['--headless','--disable-gpu','--no-first-run','--disable-background-networking','--user-data-dir='+profile,
+    'http://127.0.0.1:'+server.address().port+'/'],{stdio:['ignore','ignore','pipe']});
+  let log='';child.stderr.on('data',d=>{log=(log+d).slice(-600)});
+  child.on('error',reject);child.once('exit',code=>reject(new Error('Chrome '+code+' '+log)));
+  const timer=setTimeout(()=>reject(new Error('Timeout '+log)),70000);
+  try{
+    const rows=await done;
+    console.log('Width, skin, deck height, wave width, modes bottom, nav top',rows.sizes);
+    assert.deepEqual(rows.failures,[]);
+  }finally{
+    clearTimeout(timer);server.close();server.closeAllConnections();
+    if(child.pid&&child.exitCode===null){const exited=once(child,'exit');child.kill();await exited}
+    await rm(profile,{force:true,recursive:true,maxRetries:5});
+  }
+});

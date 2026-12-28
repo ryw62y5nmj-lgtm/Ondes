@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="22 388 161 64"><defs><linearGradient id="shine" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#fff" stop-opacity="0.33"/><stop offset="50%" stop-color="#fff" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity="0.05"/></linearGradient><linearGradient id="disc" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#151717" stop-opacity="1"/><stop offset="25%" stop-color="#323638" stop-opacity="1"/><stop offset="50%" stop-color="#111415" stop-opacity="1"/><stop offset="75%" stop-color="#272c2e" stop-opacity="1"/><stop offset="100%" stop-color="#080a0b" stop-opacity="1"/></linearGradient><linearGradient id="thumb" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#fffdf9" stop-opacity="1"/><stop offset="100%" stop-color="#dbd9cd" stop-opacity="1"/></linearGradient><linearGradient id="well" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#bab5a9" stop-opacity="1"/><stop offset="100%" stop-color="#e4ded2" stop-opacity="1"/></linearGradient><linearGradient id="case" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#36332e" stop-opacity="1"/><stop offset="50%" stop-color="#211f1b" stop-opacity="1"/><stop offset="100%" stop-color="#393a34" stop-opacity="1"/></linearGradient><linearGradient id="metal" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#e3dbbf" stop-opacity="1"/><stop offset="50%" stop-color="#8c8778" stop-opacity="1"/><stop offset="100%" stop-color="#c8c0ab" stop-opacity="1"/></linearGradient><clipPath id="window"><rect x="140" y="161" width="110" height="40" rx="4"/></clipPath></defs>
+<rect x="22" y="388" width="161" height="64" rx="3" fill="#fff0c9" stroke="#211f1b" stroke-width="1" opacity="1"/>
+<path d="M40 429Q102.5 376 165 429" stroke="#685744" stroke-width="1.8" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+<g transform="rotate(-44 102.5 462)" >
+<path d="M102.5 396L102.5 405" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-40 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-36 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-32 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-28 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-24 102.5 462)" >
+<path d="M102.5 396L102.5 405" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-20 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-16 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-12 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-8 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(-4 102.5 462)" >
+<path d="M102.5 396L102.5 405" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(0 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(4 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(8 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(12 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(16 102.5 462)" >
+<path d="M102.5 396L102.5 405" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(20 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#211f1b" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(24 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#d6582e" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(28 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#d6582e" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(32 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#d6582e" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(36 102.5 462)" >
+<path d="M102.5 396L102.5 405" stroke="#d6582e" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(40 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#d6582e" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="rotate(44 102.5 462)" >
+<path d="M102.5 396L102.5 401" stroke="#d6582e" stroke-width="1.25" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="41" y="443" font-family="DM Sans, sans-serif" font-size="11" font-weight="700" fill="#211f1b" text-anchor="middle" letter-spacing="0" >−</text>
+<text x="164" y="443" font-family="DM Sans, sans-serif" font-size="12" font-weight="700" fill="#d6582e" text-anchor="middle" letter-spacing="0" >+</text>
+<text x="102.5" y="434" font-family="Barlow Condensed, sans-serif" font-size="14" font-weight="700" fill="#211f1b" text-anchor="middle" letter-spacing="1" >VU</text>
+</svg>
