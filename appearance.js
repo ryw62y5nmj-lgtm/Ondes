@@ -3,9 +3,8 @@ import {createPaper4d} from './paper4d.js?v=2612272311';
 // Appearance is independent of audio permissions. Only the original optional
 // texture experiment keeps its administrator-only preference.
 export function createAppearance({root,panel,toggle,read,write,nightButton,themeColor}){
-  const picker=document.getElementById('skinPicker');
   const texture=createPaper4d({root,panel,toggle,read:(k)=>read(k)??'1',write});
-  const palettes={studio:['#f5ecda','#202626'],console:['#edf3f7','#0c141b'],tape:['#e9dfc8','#231e1b']};
+  const palettes={studio:['#f5ecda','#202626']};
   let uid=null,skin='studio',dark=false,admin=false;
   function paint(){
     root.dataset.skin=skin;
@@ -13,16 +12,12 @@ export function createAppearance({root,panel,toggle,read,write,nightButton,theme
     root.classList.toggle('paper4d',skin==='studio'&&(!admin||toggle.checked));
     root.classList.toggle('paper4d-night',dark&&skin==='studio');
     panel.hidden=!admin||skin!=='studio';
-    for(const input of picker.querySelectorAll('input'))input.checked=input.value===skin;
     nightButton.hidden=nightButton.disabled=!uid;
     nightButton.setAttribute('aria-pressed',String(dark));
     if(themeColor)themeColor.content=palettes[skin][Number(dark)];
   }
   toggle.addEventListener('change',paint);
-  picker.addEventListener('change',e=>{
-    if(!uid||!Object.hasOwn(palettes,e.target.value))return;
-    skin=e.target.value;write('skin-'+uid,skin);paint();
-  });
+
   nightButton.addEventListener('click',()=>{
     if(!uid)return;
     dark=!dark;write('paper4d-night-'+uid,dark?'1':'0');paint();
@@ -32,8 +27,7 @@ export function createAppearance({root,panel,toggle,read,write,nightButton,theme
     admin=!!owner&&account.isAdmin&&!account.asClient;
     if(uid!==owner){
       uid=owner;
-      const saved=uid&&read('skin-'+uid);
-      skin=Object.hasOwn(palettes,saved)?saved:'studio';
+      skin='studio';
       dark=!!uid&&read('paper4d-night-'+uid)==='1';
     }
     texture.sync(account);paint();
