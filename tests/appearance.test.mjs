@@ -127,6 +127,15 @@ async function checkUI(){
           check(visible('keyA')===(skin==='console')&&visible('keyB')===(skin==='console'),tag+' keys');
           check((d.querySelector('#deckA .platter').offsetWidth>0)===(skin==='studio'),tag+' platter');
           check(visible('vuA')===visible('vuB'),tag+' needles');
+          if(skin==='studio'){
+            for(const id of ['deckA','deckB']){
+              const holder=$(id).querySelector('.platter-holder'),disc=holder.getBoundingClientRect();
+              const grooves=w.getComputedStyle(holder,'::after');
+              check(disc.width>=rect(id).width*.8&&disc.width<rect(id).width&&Math.abs(disc.width-disc.height)<1,tag+' vinyl size '+disc.width);
+              check(grooves.backgroundImage.includes('repeating-radial-gradient')&&grooves.maskImage!=='none',tag+' vinyl grooves');
+              check(disc.bottom<=$(id).querySelector('b').getBoundingClientRect().top,tag+' title clearance');
+            }
+          }
           check(rect('deckA').height>65,tag+' deck height');
           check(rect('tab-library').height>=44&&rect('playerLanguage').height>=44,tag+' touch targets');
           check(rect('play').right<rect('next').left,tag+' transport');

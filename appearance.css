@@ -92,7 +92,24 @@ html[data-skin] #view-lecture .deck-letter{display:grid;place-items:center;order
 html[data-skin] #view-lecture .deck b{font-size:clamp(.95rem,4.35vw,1.3rem);align-self:center;line-height:1.25;color:var(--text);max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.02em}
 html[data-skin] #view-lecture .deck .number{font-size:.875rem;align-self:center;color:var(--deck-tone);font-variant-numeric:tabular-nums;white-space:normal;line-height:1.25}
 html[data-skin] #view-lecture .deck .meter,html[data-skin] #view-lecture :where(.deck-key,.vu),html[data-skin] #view-lecture #tapeDeck{display:none}
-html[data-skin] #view-lecture .deck .platter-holder{width:clamp(72px,min(27vw,13.4svh),144px);max-width:100%;aspect-ratio:1;margin:4px auto;filter:drop-shadow(1px 3px 1.5px #0003)}
+html[data-skin=studio] #view-lecture .deck .platter-holder{
+ position:relative;width:min(96%,clamp(124px,18svh,210px));max-width:100%;
+ aspect-ratio:1;margin:2px auto 4px;filter:drop-shadow(1px 3px 2px #0004)
+}
+/* The cover rotates under a fixed reflection. Mask off the label and lip so
+   the fine grooves stay sharp instead of shimmering during rotation. */
+html[data-skin=studio] #view-lecture .platter-holder::after{
+ content:'';position:absolute;inset:0;pointer-events:none;border-radius:50%;
+ --vinyl-ring:radial-gradient(circle closest-side,transparent 40%,#000 41% 95%,transparent 97%);
+ -webkit-mask-image:var(--vinyl-ring);mask-image:var(--vinyl-ring);
+ background:
+  repeating-radial-gradient(circle closest-side,#02040899 0,#02040870 .45px,#d2e0eb38 .8px,#14161b44 1.15px,#07080a70 1.65px),
+  radial-gradient(circle closest-side,transparent 55%,#010204b0 56% 57%,transparent 58% 73%,#010204a6 74% 75%,transparent 76% 88%,#01020499 89% 90%,transparent 91%),
+  repeating-conic-gradient(from 6deg,#05070855 0deg,transparent 24deg,#bccfdd24 37deg,#edf6ff47 43deg,#bbd4e118 52deg,transparent 65deg,#04050866 102deg,#ead8ba1f 138deg,#05070855 180deg),
+  #0e10144d
+}
+html[data-skin=studio] #view-lecture .deck .platter{border-radius:50%;box-shadow:0 1px 1px #0008}
+html[data-skin=studio] #view-lecture .mixcols .deck{gap:4px}
 html[data-skin] #view-lecture .platter{display:block;width:100%;height:auto;aspect-ratio:1;position:relative;background:transparent;border:0;box-shadow:none;padding:0}
 #view-lecture .platter::before,#view-lecture .platter::after,#view-lecture .platter .groove,#view-lecture .platter .index-mark,#view-lecture .disc-center:not(.has-artwork),#view-lecture .disc-center span{display:none}
 html[data-skin] #view-lecture .deck .platter-face{position:absolute;inset:0;display:grid;place-items:center;background:transparent url(assets/record-a.svg) no-repeat center/contain!important;box-shadow:none;border:0;width:100%;height:100%;animation:discTurn 6s linear infinite paused}
@@ -269,7 +286,7 @@ html[data-skin] body.ondes-v2 #view-lecture.no-track .ondes-player-links{order:-
 }
 @media(max-height:740px){
  html[data-skin] body.ondes-v2 #view-lecture{gap:10px}
- html[data-skin] #view-lecture .deck .platter-holder{width:clamp(62px,11svh,85px)}
+ html[data-skin=studio] #view-lecture .deck .platter-holder{width:min(96%,clamp(112px,19svh,138px))}
  html[data-skin=tape] #view-lecture #tapeDeck{width:min(100%,44svh)}
  html[data-skin=tape] #view-lecture .skin-status{margin-top:-43px}
  html[data-skin=console] #view-lecture .wave-stack :is(#wave,#waveB){height:63px}
