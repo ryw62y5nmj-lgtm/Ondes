@@ -129,6 +129,9 @@ async function checkUI(){
           check(visible('vuA')===visible('vuB'),tag+' needles');
           if(skin==='studio'){
             const cards=['deckA','deckB'].map(id=>w.getComputedStyle($(id)));
+            const activeTab=w.getComputedStyle($('tab-lecture'));
+            check(activeTab.backgroundColor!==w.getComputedStyle($('tab-mix')).backgroundColor&&activeTab.boxShadow!=='none',tag+' active paper tab');
+            check(w.getComputedStyle($('outTempo')).fontVariantNumeric.includes('tabular-nums'),tag+' stable tempo digits');
             check(cards[0].backgroundColor!==cards[1].backgroundColor&&cards.every(c=>c.backgroundColor!=='rgba(0, 0, 0, 0)'&&parseFloat(c.borderTopWidth)>=2&&parseFloat(c.borderRadius)>=18&&c.boxShadow!=='none'&&c.backgroundImage.includes('linear-gradient')),tag+' tinted glass decks');
             check(w.getComputedStyle(d.querySelector('#ondesNavigation [aria-selected=true]'),'::after').clipPath!=='none',tag+' pencil underline');
             check(w.getComputedStyle($('ondesNavigation'),'::after').clipPath!=='none',tag+' paper edges');
