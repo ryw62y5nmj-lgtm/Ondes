@@ -324,14 +324,28 @@ html[data-skin=studio] body.ondes-v2 main :is(#view-settings,#view-library,#view
 /* Les groupes internes partagent la feuille, sans cumul de textures. */
 html[data-skin=studio] body.ondes-v2 main :is(#view-settings,#view-library,#view-mix,#view-lecture)
  :is(.wave-well,.wave-stack,.wave-row,.v2-queue,.feedback-panel,.empty-library,.graph-well,.melody-preview-control,.strategy-tile,.gm-panel,.cloud-panel,details,.mix-context,.mix-mode-selector,.switch,.ondes-playlist-panel,.library-import,.ondes-search-row,.ondes-shortcuts,.controls,.ondes-player-links,.learn-panel,#queue),
-html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols :is(#deckA,#deckB),
 html[data-skin=studio] body.ondes-v2 main #view-library #queue li.track{
  box-sizing:border-box;min-width:0;background:transparent!important;border:0!important;
  border-radius:0!important;box-shadow:none!important;color:var(--text);
 }
 html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols .deck{padding-inline:6px}
 html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols{position:relative;background:transparent!important;box-shadow:none;border:0}
-html[data-skin=studio] #view-lecture .mixcols::after{content:"";position:absolute;inset:6% auto 6% 50%;border-left:var(--paper-rule);pointer-events:none}
+/* Verre clair sur papier, sans modifier la largeur des vinyles. */
+html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols :is(#deckA,#deckB){
+ --glass-fill:linear-gradient(135deg,#fff7, #ffffff24 40%, #ffffff12 65%, #fff4);
+ --glass-rim:#ffffffa8;
+ --glass-shade:#49372124;
+ box-sizing:border-box;min-width:0;border:0!important;border-radius:18px!important;
+ background:var(--glass-fill)!important;
+ -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+ box-shadow:inset 0 0 0 1px var(--glass-rim),inset 0 2px 3px #ffffff38,
+  0 1px 2px var(--glass-shade),0 5px 12px -4px var(--glass-shade)!important;
+}
+html[data-skin=studio][data-tone=night] body.ondes-v2 main #view-lecture .mixcols :is(#deckA,#deckB){
+ --glass-fill:linear-gradient(135deg,#ffffff21,#ffffff09 48%,#0001 74%,#ffffff0d);
+ --glass-rim:#ffffff36;
+ --glass-shade:#0005;
+}
 html[data-skin=studio] body.ondes-v2 main #view-settings > :is(details,.cloud-panel),
 html[data-skin=studio] body.ondes-v2 main #view-lecture :is(.v2-queue,.feedback-panel,.wave-well),
 html[data-skin=studio] body.ondes-v2 main #view-library #queue li.track,
