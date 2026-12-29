@@ -43,7 +43,32 @@ Basse|Bass|Bajo|Бас|贝斯|ベース|베이스|الباس|बेस
 Voix|Vocals|Voces|Вокал|人声|ボーカル|보컬|الغناء|आवाज़
 Mélodies|Melodies|Melodías|Мелодии|旋律|メロディー|멜로디|الألحان|धुनें
 AutoMix : 19–30 s, calcul local|AutoMix · 19–30 s, processed locally|AutoMix · 19–30 s, cálculo local|AutoMix · 19–30 с, локально|AutoMix · 19–30 秒，本地处理|AutoMix · 19～30秒、端末で処理|AutoMix · 19~30초, 기기에서 처리|AutoMix · 19–30 ثانية، معالجة محلية|AutoMix · 19–30 सेकंड, डिवाइस पर
-UltraMix · en développement (administration uniquement) : A + 1 ou 2 donneurs avant AutoMix.|UltraMix · in development (admin only) · A with one or two sources before AutoMix.|UltraMix · en desarrollo (solo administración) · A con una o dos fuentes antes de AutoMix.|UltraMix · в разработке (для администратора) · A с 1–2 источниками до AutoMix.|UltraMix · 开发中（仅管理员），AutoMix 前将 A 与 1–2 首曲目混合。|UltraMix · 開発中（管理者専用）。AutoMix の前に A に1～2曲を合成。|UltraMix · 개발 중(관리자 전용). AutoMix 전에 A와 소스 1~2곡을 믹스합니다.|UltraMix · قيد التطوير للمشرف فقط. مزج A مع مصدر أو مصدرين قبل AutoMix.|UltraMix · विकास जारी है (केवल व्यवस्थापक)। AutoMix से पहले A के साथ 1 या 2 स्रोत।
+UltraMix garde la voix du titre en cours. Prévois 3 titres compatibles, ou 4 pour combiner deux sources. Le suivant reste réservé à AutoMix.|UltraMix keeps the current vocal. Use 3 compatible tracks, or 4 to combine two sources. The next track is reserved for AutoMix.|UltraMix mantiene la voz actual. Usa 3 temas compatibles o 4 para combinar dos fuentes. El siguiente se reserva para AutoMix.|UltraMix сохраняет вокал текущего трека. Нужно 3 совместимых трека или 4 для двух источников. Следующий трек остаётся для AutoMix.|UltraMix 保留当前曲目的人声。需 3 首兼容曲目，混合两个来源需 4 首。下一首留给 AutoMix。|UltraMix は現在の曲のボーカルを維持します。対応する曲が3曲、2つの音源を組み合わせるには4曲必要です。次の曲は AutoMix 用です。|UltraMix는 현재 곡의 보컬을 유지합니다. 호환되는 곡이 3개 필요하며 두 소스를 섞으려면 4개가 필요합니다. 다음 곡은 AutoMix 전용입니다.|يحتفظ UltraMix بغناء المقطع الحالي. تحتاج إلى 3 مقاطع متوافقة أو 4 لدمج مصدرين. المقطع التالي محجوز لـ AutoMix.|UltraMix मौजूदा गाने की आवाज़ बनाए रखता है। 3 संगत गाने रखें या दो स्रोत मिलाने के लिए 4 गाने। अगला गाना AutoMix के लिए है।
+Style du prochain UltraMix|Style for the next UltraMix|Estilo del próximo UltraMix|Стиль следующего UltraMix|下次 UltraMix 的风格|次の UltraMix のスタイル|다음 UltraMix 스타일|نمط UltraMix التالي|अगले UltraMix की शैली
+Choix automatique|Automatic selection|Selección automática|Автовыбор|自动选择|自動選択|자동 선택|اختيار تلقائي|स्वचालित चयन
+Reconstruction rythmique|Rhythm rebuild|Reconstrucción rítmica|Новый ритм|节奏重构|リズム再構成|리듬 재구성|إعادة بناء الإيقاع|ताल का पुनर्निर्माण
+Fusion des basses|Bass fusion|Fusión de bajos|Слияние басов|低音融合|ベース融合|베이스 퓨전|دمج الباس|बेस फ़्यूज़न
+Mashup instrumental|Instrumental mashup|Mashup instrumental|Инструментальный мэшап|器乐混搭|楽器のマッシュアップ|악기 매시업|مزج الآلات|वाद्य मैशअप
+Performance DJ|DJ performance|Sesión de DJ|Диджейский сет|DJ 表演|DJ パフォーマンス|DJ 퍼포먼스|أداء دي جي|डीजे प्रदर्शन
+Break & Drop|Break & Drop|Pausa y caída|Брейк и дроп|间奏与爆发|ブレイク＆ドロップ|브레이크와 드롭|استراحة وانطلاق|ब्रेक और ड्रॉप
+Remix harmonique|Harmonic remix|Remix armónico|Гармонический ремикс|和声混音|ハーモニックリミックス|하모닉 리믹스|ريمكس هارموني|हार्मोनिक रीमिक्स
+Dernier UltraMix ·|Last UltraMix ·|Último UltraMix ·|Последний UltraMix ·|上次 UltraMix ·|前回の UltraMix ·|지난 UltraMix ·|آخر UltraMix ·|पिछला UltraMix ·
+Plus souvent|More often|Más a menudo|Чаще|增加频率|増やす|더 자주|أكثر تكرارًا|अधिक बार
+Moins souvent|Less often|Menos a menudo|Реже|减少频率|減らす|덜 자주|أقل تكرارًا|कम बार
+Ces avis restent sur cet appareil.|These ratings stay on this device.|Estas valoraciones se guardan en este dispositivo.|Оценки хранятся только на этом устройстве.|评分只保存在此设备上。|評価はこの端末にのみ保存されます。|평가는 이 기기에만 저장됩니다.|تُحفظ هذه التقييمات على هذا الجهاز فقط.|ये रेटिंग इसी डिवाइस पर रहती हैं।
+UltraMix local|Local UltraMix|UltraMix local|Локальный UltraMix|本地 UltraMix|ローカル UltraMix|로컬 UltraMix|UltraMix محلي|स्थानीय UltraMix
+Rythme local|Local rhythm|Ritmo local|Локальный ритм|本地节奏|ローカルリズム|로컬 리듬|إيقاع محلي|स्थानीय ताल
+Introduction|Intro|Introducción|Вступление|前奏|イントロ|인트로|مقدمة|शुरुआत
+Montée|Build-up|Subida|Нарастание|渐强|ビルドアップ|빌드업|تصاعد|उभार
+Temps fort|Peak|Clímax|Кульминация|高潮|ピーク|절정|ذروة|चरम
+Respiration|Break|Pausa|Пауза|间奏|ブレイク|브레이크|استراحة|विराम
+Relance|Drop|Retoma|Возврат ритма|节奏回归|ドロップ|드롭|عودة الإيقاع|ताल की वापसी
+Retour à A|Return to A|Vuelta a A|Возврат к A|回到 A|A に戻る|A로 복귀|العودة إلى A|A पर वापसी
+A original|Original A|A original|Оригинал A|原始 A|元の A|원본 A|A الأصلي|मूल A
+Contretemps|Offbeat|Contratiempo|Слабая доля|反拍|裏拍|엇박|نبرة عكسية|ऑफ़बीट
+Réponse|Response|Respuesta|Ответ|应答|応答|응답|جواب|जवाब
+Roulement|Drum roll|Redoble|Дробь|滚奏|ロール|롤|دحرجة الطبل|ड्रम रोल
+rythmes sans séparation cloud|rhythms without cloud separation|ritmos sin separación en la nube|ритм без облачного разделения|无需云端分离的节奏|クラウド分離なしのリズム|클라우드 분리 없는 리듬|إيقاعات بلا فصل سحابي|क्लाउड पृथक्करण के बिना ताल
 Ordre de lecture|Play order|Orden de reproducción|Порядок воспроизведения|播放顺序|再生順|재생 순서|ترتيب التشغيل|प्लेबैक क्रम
 Aléatoire|Shuffle|Aleatorio|В случайном порядке|随机播放|シャッフル|무작위|عشوائي|फेरबदल
 À la suite|In order|En orden|По порядку|顺序播放|順番に再生|순서대로|بالترتيب|क्रम में

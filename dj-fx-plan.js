@@ -134,17 +134,20 @@ export function planDjSequence(options={}){
 
 // UltraMix uses only instrumental buses. Effects land on a measured
 // downbeat; vocal phrasing is preserved because the vocal bus is never touched.
-export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,excluded=[]}={}){
+export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,excluded=[],target=2,style=''}={}){
  const impacts=['cut','gater','roll','scratch','spinback','brake'],textures=['filter-up','filter-down','echo'];
  const candidates=safeOnly?textures:[...impacts,...textures];
  const used=new Set(excluded),last=history.at(-1),selected=[];
- // Two distinct cues whenever the passage has at least two cells:
- // one in the build-up, the other near the return to native A.
- const indices=blocks.length>=2?[Math.floor((blocks.length-1)*.25),blocks.length-1]:[0];
+ // Spread the gestures across verified cells. The first cell can be
+ // left exposed on long passages, so the new groove is heard on its own.
+ const total=Math.min(blocks.length,safeOnly?2:8,Math.max(0,Math.floor(target)));
+ const first=total===2?Math.floor((blocks.length-1)*.25):Number(blocks.length>total);
+ const indices=Array.from({length:total},(_,i)=>total===1?blocks.length-1:
+   first+Math.round(i*(blocks.length-1-first)/(total-1)));
  for(const [slot,index] of indices.entries()){
   const block=blocks[index],g=block?.out;if(!g||g.length<17)continue;
   const energy=block.metrics?.energy??.5;
-  const group=slot===0?impacts:textures;
+  const group=slot===total-1||block.scene==='respiration'||(slot%2&&style!=='performance')?textures:impacts;
   const ordered=candidates.filter(t=>t!==last&&!used.has(t)&&(!['scratch','spinback','brake'].includes(t)||energy>=.55)).sort((a,b)=>{
    const rank=t=>history.filter(v=>v===t).length*2+hash(seed+':'+index+':'+t)/4294967295+(safeOnly||group.includes(t)?0:3);
    return rank(a)-rank(b);

@@ -189,7 +189,25 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <label class="switch" id="ultraMixControl" hidden title="Recomposition de A avec d’autres titres, avant AutoMix (cible 60–90 s)"><input id="ultraMix" type="checkbox" disabled><span class="switch-track"></span>UltraMix</label>
 </div>
 <p class="muted mix-mode-help">AutoMix : 19–30 s, calcul local</p>
-<p id="ultraHelp" class="muted mix-mode-help" hidden>UltraMix · en développement (administration uniquement) : A + 1 ou 2 donneurs avant AutoMix.</p>
+<p id="ultraHelp" class="muted mix-mode-help" hidden>UltraMix garde la voix du titre en cours. Prévois 3 titres compatibles, ou 4 pour combiner deux sources. Le suivant reste réservé à AutoMix.</p>
+<div id="ultraPanel" hidden>
+<label for="ultraStyle">Style du prochain UltraMix</label>
+<select id="ultraStyle" aria-describedby="ultraHelp" style="width:100%;min-height:44px">
+<option value="auto">Choix automatique</option>
+<option value="rhythm">Reconstruction rythmique</option>
+<option value="bass">Fusion des basses</option>
+<option value="mashup">Mashup instrumental</option>
+<option value="performance">Performance DJ</option>
+<option value="drop">Break &amp; Drop</option>
+<option value="harmony">Remix harmonique</option>
+</select>
+<div id="ultraVote" hidden>
+<p class="muted">Dernier UltraMix · <strong id="ultraVoteLabel"></strong></p>
+<button type="button" id="ultraUp">Plus souvent</button>
+<button type="button" id="ultraDown">Moins souvent</button>
+<p class="muted">Ces avis restent sur cet appareil.</p>
+</div>
+</div>
 <p id="ultraAvailability" class="muted mix-mode-help" role="status" hidden></p>
 <p id="ultraStatus" class="muted" role="status" hidden></p>
 <div class="mix-context">
@@ -352,12 +370,12 @@ window.addEventListener('error',function(e){
  if(!window.ondesAuthReady && (e.message || e.target?.tagName==='SCRIPT')) document.getElementById('gateMsg').textContent='Erreur de chargement Ondes. Vérifie la connexion réseau et recharge.';
 },true);
 </script>
-<script defer src="locales.js?v=2612280945"></script>
+<script defer src="locales.js?v=2612291100"></script>
 <script defer src="language.js?v=2612280945"></script>
 <script defer src="sketch-ui.js?v=2612280945"></script>
 <script defer src="v2-ui.js?v=2612272350"></script>
 <script type="module" src="ondes-tune.js?v=2612270500"></script>
-<script type="module" src="app.js?v=2612290200"></script>
+<script type="module" src="app.js?v=2612291100"></script>
 
 </body>
 </html>

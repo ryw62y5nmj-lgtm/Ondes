@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planUltraMix,rankUltraDonors,ultraMetrics,ultraGains,ultraSourceAt,buildUltraMix,ultraOps,ultraPhaseEvidence,recoveryUltraPlans,ULTRA} from '../ultramix.js';
+import {ULTRA_STYLES} from '../ultra-arrangement.js';
+import {buildLocalUltra,planUltraMix,rankUltraDonors,ultraMetrics,ultraGains,ultraSourceAt,buildUltraMix,ultraOps,ultraPhaseEvidence,recoveryUltraPlans,ULTRA} from '../ultramix.js';
 import {mathematicalScore} from '../mathematical-intelligence.js';
 import {planUltraGestures} from '../dj-fx-plan.js';
 import {PEAK_CEILING} from '../dsp.js';
@@ -50,7 +51,7 @@ test('octaves, partial windows, strict measured harmony and no B in planner',()=
  assert.ok(plan(1,A,[C],{exitLimit:85}).T<60);
 });
 test('gestures are on a downbeat, bounded and non-repeating, with energy changing choices',()=>{
- const p=plan();assert.ok(p.ok);assert.ok(p.gestures.length>=1&&p.gestures.length<=2);
+ const p=plan();assert.ok(p.ok);assert.ok(p.gestures.length>=4&&p.gestures.length<=8);
  for(const g of p.gestures){assert.equal(g.side,'instrumental');assert.ok(p.blocks.some(b=>b.out[12]===g.end&&b.out.includes(g.start)));assert.ok(Math.abs(g.start+g.duration-g.end)<1e-8)}
  const history=p.gestures.map(g=>g.type),next=planUltraGestures({blocks:p.blocks,history,seed:'C|D'});
  assert.ok(next.every(g=>g.type!==history.at(-1)));assert.equal(new Set(next.map(g=>g.type)).size,next.length);
@@ -281,12 +282,29 @@ test('actual unequal BPM and independent beat offsets are corrected in the rende
  assert.ok(r.ok,r.why);assert.ok(r.metrics.phase.length);
  for(const x of r.metrics.phase)assert.ok(Math.abs(x.native.center-x.warped.center)<=18);
  assert.ok(r.plan.blocks.every(b=>Math.abs((b.warpSource[1]-b.warpSource[0])/(b.warpOut[1]-b.warpOut[0])-120/108)<.001)); // source-time per output-time is 120/108
+ // D has its own BPM and a third attack offset. Its phase proof cannot
+ // be inherited from C even when the two play on the same downbeat.
+ const d=make('D',126,.020);
+ const duo=await buildUltraMix({...h.build,A:a,candidates:[c,d],prefs:{style:'mashup'}});
+ assert.ok(duo.ok,duo.why);assert.ok(duo.plan.combinedSec>=16);
+ for(const x of duo.metrics.phase.filter(x=>x.layer)){
+  assert.notEqual(x.donor,x.layer.donor);
+  for(const entry of [x,x.layer])assert.ok(Math.abs(entry.native.center-entry.warped.center)<=18);
+ }
 });
 test('arrangement does not deliberately restore all native instruments during the middle of UltraMix',()=>{
  const p=plan();assert.ok(p.ok,p.why);
- assert.ok(p.blocks.slice(1).every(b=>b.roles.includes('bass')&&b.roles.includes('other')));
+ assert.ok(p.blocks.every(b=>b.roles.includes('drums')));
+ assert.equal(p.style,'mashup');
+ assert.ok(p.blocks.some(b=>b.scene==='respiration'&&!b.roles.includes('bass')));
+ assert.ok(p.blocks.some(b=>b.scene==='relance'&&b.roles.includes('bass')&&b.roles.includes('other')));
+ assert.deepEqual(p.blocks.at(-1).roles,['drums']);
  assert.equal(p.blocks[0].donor,p.blocks[1].donor);
- for(const b of p.blocks.slice(2)){const t=b.out[0];assert.equal(ultraGains(p,t-.02).d.other,1);assert.equal(ultraGains(p,t+.02).d.other,1)}
+ for(const [i,b] of p.blocks.entries()){
+  if(!i)continue;
+  const t=b.out[0],expected=Number(b.roles.includes('other')&&p.blocks[i-1].roles.includes('other'));
+  for(const delta of [-.02,.02])assert.ok(Math.abs(ultraGains(p,t+delta).d.other-expected)<.01);
+ }
 });
 
 test('incompatible harmony falls back to actual verified drums only, no donor voice bass or melody',async()=>{
@@ -301,7 +319,7 @@ test('one rejected phrase does not destroy verified neighbours and native fallba
  const h=fixture();let rejected;
  const r=await buildUltraMix({...h.build,engine:{call:async m=>{
   const result=ultraOps[m.op](m);
-  if(m.op==='ultraInit'&&!rejected&&result.resolved.length>1){
+  if(m.op==='ultraInit'&&rejected===undefined&&result.resolved.length>1){
    const x=result.resolved[0];rejected=x.start;
    x.roles=[];x.reason='calage donneur non confirmé';
   }
@@ -399,7 +417,7 @@ test('full DSP recovery at the reported 93.3 BPM with a 96 BPM donor and unrepor
 test('UltraMix is placed as late as the measured downbeat allows with a two-second AutoMix guard',()=>{
  const p=plan(1);assert.ok(p.ok,p.why);
  assert.ok(155-p.end>=ULTRA.margin&&155-p.end<=ULTRA.margin+2);assert.ok(p.T>=60&&p.T<=68);
- assert.equal(p.resume,p.end);assert.equal(p.gestures.length,2);
+ assert.equal(p.resume,p.end);assert.ok(p.gestures.length>=4&&p.gestures.length<=8);
  assert.ok(p.gestures.some(g=>['cut','roll','gater','scratch','spinback','brake'].includes(g.type)));
  assert.ok(p.gestures.some(g=>['echo','filter-up','filter-down'].includes(g.type)));
  assert.notEqual(p.gestures[0].type,p.gestures[1].type);
@@ -412,7 +430,7 @@ test('provisional meter uses two audible safe gestures instead of uncertain cuts
  assert.equal(cut.type,'cut');assert.equal(cut.division,2);assert.ok(cut.duty<=.58&&cut.depth>=.58);
 });
 test('actual rendered UltraMix gestures change the instrumental audio and report only what is applied',async()=>{
- const h=fixture();const wet=await buildUltraMix(h.build);assert.ok(wet.ok,wet.why);assert.equal(wet.plan.gestures.length,2);
+ const h=fixture();const wet=await buildUltraMix(h.build);assert.ok(wet.ok,wet.why);assert.ok(wet.plan.gestures.length>=4&&wet.plan.gestures.length<=8);
  const dry=await buildUltraMix({...h.build,engine:{call:async m=>ultraOps[m.op](m.op==='ultraChunk'?{...m,gestureLimit:0}:m)}});
  assert.ok(dry.ok,dry.why);assert.equal(dry.plan.gestures.length,0);assert.equal(wet.plan.start,dry.plan.start);
  let difference=0;for(let i=0;i<wet.L.length;i++)difference+=Math.abs(wet.L[i]-dry.L[i]);
@@ -426,4 +444,103 @@ test('a late short arrangement is preferred to an early long one, and an excessi
  const early=track('A');early.analysis.audible.end=115;
  const refuse=planUltraMix(early,B,ranked,{...opts,exitLimit:155,count:1,short:true,maxEndGap:ULTRA.maxEndGap});
  assert.equal(refuse.ok,false);
+});
+
+test('UltraMix V2 · 72–174 BPM, no single-loop default, 30 s per window, 120 s total',()=>{
+ for(const tempo of [72,82,90,93.3,100,110,120,128,140,160,174]){
+  const p=plan(2,track('A',tempo),[track('C',tempo),track('D',tempo)],{sr:48000});
+  assert.ok(p.ok,p.why);assert.ok(p.T>=60&&p.T<=90,String(tempo));
+  assert.ok(p.chunks.every(c=>c.to-c.from+2*c.pad<30&&c.pad>=.48));
+  assert.ok(p.donors.every(d=>d.to-d.from+2*ULTRA.pad<=30));
+  const seconds=p.donors.reduce((v,d)=>v+d.cost,0)+p.chunks.reduce((v,c)=>v+c.to-c.from+2*c.pad,0);
+  assert.ok(Math.abs(seconds-p.requestSec)<1e-6&&seconds<=120);
+  assert.ok(p.cloudCalls<=5);
+  const variants=new Set(p.blocks.map(b=>b.donor+':'+b.variant));
+  assert.ok(variants.size>=3);
+  if([100,110].includes(tempo))assert.equal(variants.size,4);
+  assert.ok(p.blocks.some(b=>b.layer?.donor&&b.layer.donor!==b.donor));
+ }
+});
+test('Six selectable scores have different instrumentation or rhythmic density, constrained by harmony',()=>{
+ const shapes=new Set();
+ for(const style of Object.keys(ULTRA_STYLES)){
+  const p=plan(2,A,[C,D],{prefs:{style}});
+  assert.equal(p.style,style);
+  shapes.add(p.blocks.map(b=>b.roles.join('/')+(b.layer?.donor||'')).join('|')+':'+p.gestures.length);
+  assert.ok(new Set(p.gestures.map(g=>g.type)).size===p.gestures.length);
+  assert.ok(p.gestures.length>=4&&p.gestures.length<=8);
+ }
+ assert.equal(shapes.size,6);
+ const history=plan(2,A,[C,D],{prefs:{recent:['mashup']}});
+ assert.notEqual(history.style,'mashup');
+ const limited=plan(1,A,[C],{prefs:{style:'mashup'}});
+ assert.notEqual(limited.style,'mashup');assert.ok(limited.blocks.every(b=>!b.layer));
+ const rhythmic=planUltraMix(A,B,rankUltraDonors(A,B,[C],{rhythmOnly:true}),{...opts,count:1,prefs:{style:'harmony'}});
+ assert.ok(rhythmic.blocks.every(b=>b.roles.join()==='drums'&&!b.layer));
+ assert.equal(rankUltraDonors(A,B,[C,D],{ratings:{D:2}})[0].track.key,'D');
+ assert.equal(rankUltraDonors(A,B,[B],{ratings:{B:40}}).length,0);
+});
+test('Actual DSP · C percussion + D low stem, optional layer rejection keeps the primary groove',async()=>{
+ const render=async (mute,fail=false)=>{
+  const h=fixture();let calls=0;
+  const r=await buildUltraMix({...h.build,prefs:{style:'mashup'},separate:async(...a)=>{
+   const stems=await h.build.separate(...a);
+   if(++calls===2&&mute){stems.bass.L.fill(0);stems.bass.R.fill(0)}
+   return stems;
+  },engine:{call:async m=>{
+   const out=ultraOps[m.op](m);
+   if(fail&&m.op==='ultraInit'&&m.bank.key==='D'){
+    const entry=out.resolved.find(e=>e.roles.includes('bass'));
+    entry.roles=[];entry.reason='calage donneur non confirmé';
+   }
+   return out;
+  }}});
+  assert.ok(r.ok,r.why);return r;
+ };
+ const wet=await render(false),muted=await render(true),failed=await render(false,true);
+ const block=wet.plan.blocks.find(b=>b.donor==='C'&&b.layer?.donor==='D'&&b.roles.includes('bass'));
+ assert.ok(block);assert.ok(wet.plan.combinedSec>=16);
+ assert.equal(wet.metrics.phase.find(r=>r.start===block.out[0]).layer.donor,'D');
+ const check=r=>r.plan.blocks.find(b=>b.out[0]===block.out[0]);
+ assert.ok(check(muted).heldRoles.includes('bass'));
+ assert.deepEqual(check(failed).roles,['drums']);
+ const start=Math.round((block.out[0]+2.5)*4000);
+ assert.notDeepEqual(wet.L.slice(start,start+2000),muted.L.slice(start,start+2000));
+ assert.equal(wet.metrics.cloudCalls,muted.metrics.cloudCalls);
+});
+test('Standalone local fallback · native edges, real onset requirement, no B, no cloud, variation',async()=>{
+ const h=fixture(),before=h.a.x.slice();
+ const run=patterns=>buildLocalUltra({...h.build,position:()=>0,cancelled:()=>false,prefs:{patterns}});
+ const first=await run([]);assert.ok(first.ok,first.why);assert.equal(first.metrics.cloudCalls,0);
+ assert.ok(first.plan.resume<=h.build.exitLimit-2&&first.metrics.peakValid);
+ const start=Math.round(first.plan.start*4000),end=Math.round(first.plan.end*4000);
+ assert.deepEqual(first.L.slice(0,200),before.slice(start,start+200));
+ assert.deepEqual(first.L.slice(-200),before.slice(end-200,end));
+ const second=await run([first.plan.pattern]);
+ assert.notEqual(first.plan.pattern,second.plan.pattern);assert.notDeepEqual(first.L,second.L);
+ assert.deepEqual(h.a.x,before);assert.equal(h.calls.length,0);
+ h.c.x.fill(0);h.d.x.fill(0);assert.equal((await run([])).ok,false);
+});
+test('Break & Drop · measured reduction, vocal preserved and full rhythm back on the downbeat',async()=>{
+ const h=fixture();
+ const r=await buildUltraMix({...h.build,prefs:{style:'drop'}});
+ assert.ok(r.ok,r.why);const p=r.plan,i=p.blocks.findIndex(b=>b.scene==='respiration'),b=p.blocks[i];
+ assert.equal(p.blocks[i+1].scene,'relance');
+ const mid=ultraGains(p,b.out[14]),after=ultraGains(p,b.out[16]);
+ assert.equal(mid.a.vocals,1);assert.equal(mid.a.other,1);
+ assert.ok(mid.a.drums+mid.d.drums<.26&&mid.a.bass+mid.d.bass<.36);
+ assert.equal(after.a.drums+after.d.drums,1);
+ // The source is stationary. Compare two FX-free bars at matched beats.
+ const power=t=>r.L.slice(Math.round(4000*t),Math.round(4000*(t+.95))).reduce((s,v)=>s+v*v,0);
+ assert.ok(power(b.out[14])<power(b.out[6])*.72);
+ assert.ok(power(b.out[16])>power(b.out[14]));
+});
+test('A requested mashup keeps both donors in the 98 BPM window. Auto retains its full minute.',()=>{
+ const a=track('A',98),candidates=[track('C',98),track('D',98)],ranked=rankUltraDonors(a,B,candidates);
+ const pick=style=>ultraOps.ultraPlan({A:a,B,ranked,options:{...opts,sr:48000,prefs:{style}},count:0}).result;
+ const manual=pick('mashup'),auto=pick('auto');
+ assert.equal(manual.style,'mashup');assert.equal(manual.donors.length,2);
+ assert.ok(manual.T>=40&&manual.T<60&&manual.blocks.some(b=>b.layer));
+ assert.ok(manual.cloudCalls<=5&&manual.requestSec<=120);
+ assert.ok(auto.T>=60);
 });

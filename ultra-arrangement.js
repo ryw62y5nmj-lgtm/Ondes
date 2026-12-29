@@ -1,0 +1,77 @@
+// One complete four-bar cell per step. A always supplies the lead voice.
+// A missing role means "retain A", never a gap in the arrangement.
+import {planUltraGestures} from './dj-fx-plan.js?v=2612291100';
+
+export const ULTRA_STYLES=Object.freeze({
+ rhythm:'Reconstruction rythmique',bass:'Fusion des basses',mashup:'Mashup instrumental',
+ performance:'Performance DJ',drop:'Break & Drop',harmony:'Remix harmonique'
+});
+const styles=Object.keys(ULTRA_STYLES);
+const mean=(rows,f,def=.5)=>{
+ const values=rows.map(f).filter(Number.isFinite);
+ return values.length?values.reduce((a,b)=>a+b)/values.length:def;
+};
+export function chooseUltraStyle(blocks,banks,{style,recent=[],ratings={}}={}){
+ const harmonic=banks.some(b=>!b.rhythmOnly),duo=banks.length>1;
+ const possible=styles.filter(s=> (harmonic||['rhythm','performance','drop'].includes(s)) &&
+  (s!=='mashup'||duo) && (s!=='drop'||blocks.length>=4));
+ if(possible.includes(style))return style;
+ const harmony=mean(blocks,b=>b.metrics?.harmony),energy=mean(blocks,b=>b.metrics?.energy);
+ const score={rhythm:harmonic?.35:1.2,bass:.58+energy*.32,mashup:1+harmony*.25,
+  performance:.26+energy*.52,drop:.44+Math.min(.4,blocks.length*.04),harmony:.46+harmony*.48};
+ const weight=s=>{
+  const votes=Number.isFinite(ratings[s])?Math.tanh(ratings[s]/3):0;
+  const age=recent.slice(-4).reverse().indexOf(s);
+  return score[s]+.42*votes-(age===-1?0:[2,1.05,.65,.3][age]);
+ };
+ return possible.sort((a,b)=>weight(b)-weight(a))[0];
+}
+
+function sceneAt(i,n,style){
+ if(i===0)return 'intro';
+ if(i===n-1)return 'retour';
+ const pause=style==='drop'?Math.min(n-3,Math.max(1,Math.floor(n*.55))):n-3;
+ if(n>=4&&i===pause)return 'respiration';
+ if(i===pause+1&&n>=4)return 'relance';
+ return i<n*.42?'montee':'temps-fort';
+}
+// d = beat from the primary bank. b/m = bass / pitched instruments.
+// An optional second bank supplies the tonal parts together. This avoids
+// combining two unrelated chord progressions even when both match A.
+const parts={
+ //                       intro, build, peak, breath, drop, return
+ rhythm:                  ['d','d','db','d','d','d'],
+ bass:                    ['d','db','db','d','db','d'],
+ mashup:                  ['d','db','dbm','dm','dbm','d'],
+ performance:             ['d','dm','db','d','dbm','d'],
+ drop:                    ['d','dm','dbm','d','db','d'],
+ harmony:                 ['dm','dm','dbm','dm','dm','d']
+};
+const stages=['intro','montee','temps-fort','respiration','relance','retour'];
+export function scoreArrangement(blocks,banks,prefs){
+ const style=chooseUltraStyle(blocks,banks,prefs);
+ for(const [i,b] of blocks.entries()){
+  b.scene=sceneAt(i,blocks.length,style);
+  const mask=parts[style][stages.indexOf(b.scene)];
+  b.roles=['drums'];
+  if(b.rhythmOnly)continue;
+  if(mask.includes('b'))b.roles.push('bass');
+  if(mask.includes('m'))b.roles.push('other');
+  const alt=banks.find(d=>d.key!==b.donor&&!d.rhythmOnly&&d.blocks[i]);
+  if(!alt||b.roles.length===1)continue;
+  const c=alt.blocks[i];
+  // bankOptions checked the alternate against this exact interval in A.
+  if(style==='mashup'||style==='bass'||b.scene==='relance'||(style==='harmony'&&i%3===1)){
+   b.layer={donor:alt.key,variant:c.variant,warpSource:c.warpSource,warpOut:c.warpOut};
+  }
+ }
+ return style;
+}
+export function ultraCues(plan,history=[]){
+ const blocks=plan.blocks.filter(b=>b.roles.length);
+ if(!blocks.length)return [];
+ const safeOnly=plan.provisionalMeter;
+ const target=safeOnly?2:Math.min(8,Math.max(1,Math.round(plan.T/(plan.style==='performance'?9:plan.style==='rhythm'?12:15))));
+ return planUltraGestures({blocks,history,seed:plan.donors.map(d=>d.key).join('|')+'|'+plan.style,
+  safeOnly,target,style:plan.style});
+}

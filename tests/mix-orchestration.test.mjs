@@ -90,7 +90,8 @@ test('une ancienne préférence mélodie ne déclenche jamais Modal si GrandMix 
 // Real UltraMix DSP/phrase planner with simulated PCM stems and a browser-like
 // scheduler. Account UI re-rendering and token refresh used to invalidate GMS.gen.
 import {chooseLocalGmPattern,buildGrandMixRecovery,gmOps} from '../grandmix.js';
-import {buildUltraMix,ultraOps,ultraGains,ULTRA} from '../ultramix.js';
+import {ULTRA_STYLES} from '../ultra-arrangement.js';
+import {buildLocalUltra,buildUltraMix,ultraOps,ultraGains,ULTRA} from '../ultramix.js';
 import {viewCurve} from '../engine.js';
 function ultraHarness(invalidate=null){
  const sr=4000,secs=180,signal=new AbortController(),events=[],nodes=new Map(),notes=[];
@@ -127,7 +128,7 @@ function ultraHarness(invalidate=null){
      if(invalidate==='server')throw Error('serveur indisponible');
      return Object.fromEntries(Object.entries({vocals:.35,drums:.25,bass:.25,other:.15}).map(([k,g])=>[k,{L:Float32Array.from(L,x=>x*g),R:Float32Array.from(R,x=>x*g)}]));
    }}),
-   A:{accessToken:async()=>{s.refreshView();return 'test-token-'+(++tokens)}},buildUltraMix,chooseLocalGmPattern,buildGrandMixRecovery,ultraGains,ULTRA,viewCurve,saveDiversity:()=>{},
+   A:{accessToken:async()=>{s.refreshView();return 'test-token-'+(++tokens)}},learn:{enabled:true},ULTRA_STYLES,buildLocalUltra,buildUltraMix,chooseLocalGmPattern,buildGrandMixRecovery,ultraGains,ULTRA,viewCurve,saveDiversity:()=>{},
    getBuffer:async i=>{if(i===1)throw Error('UltraMix used B');return tracks[i].buffer},gmTrackKey:t=>t.id,normGain:()=>1,intensityFor:()=> 'equilibre',time:t=>String(t),
    loadChroma:async()=>null,saveChroma:async()=>{},curPos:()=>0,ready:()=>true,mixAllowed:()=>true,renderAll:()=>{},renderGm:()=>{},
    grid:x=>x,masterIn:{},setCycle:()=>{},killSched:()=>{events.push('old-schedule-replaced');env.P.sched=null},onNativeEnded:()=>{},releaseFinishedMix:()=>{}
@@ -238,4 +239,23 @@ test('UltraMix local ne prélève jamais B même avec un doublon de B ou un donn
  const h=ultraHarness();h.env.S.tracks[2].id='b';h.env.S.tracks[3].noMix=true;
  await h.s.prepare(5,h.signal.signal,h.worker,true);
  assert.equal(h.calls(),0);assert.ok(!h.env.P.ultra);assert.equal(h.env.P.sched,h.old);
+});
+test('UltraMix · avis après écoute seulement, un par passage, isolé par compte et désactivable',async()=>{
+ const h=ultraHarness(),s=h.s,store=new Map();
+ s.ls=(k,v)=>v===undefined?store.get(k):store.set(k,v);s.status=()=>{};
+ s.refreshView();s.writeUltraPrefs({style:'bass'});
+ assert.equal(s.ultraPrefs().style,'bass');
+ await s.prepare(5,h.signal.signal,h.worker,true);
+ assert.equal(s.$('ultraVote').hidden,true);s.rateUltra(1);
+ assert.equal(s.ultraPrefs().votes.length,0);
+ const slot=s.P.ultra;assert.ok(slot.plan.local);assert.equal(h.calls(),0);
+ slot.src.onended();assert.equal(s.$('ultraVote').hidden,false);
+ s.rateUltra(1);s.rateUltra(-1);
+ assert.equal(s.ultraPrefs().votes.length,1);assert.equal(s.ultraPrefs().ratings[slot.plan.pattern],1);
+ assert.equal(s.ultraPrefs().donors.c,1);assert.equal(s.$('ultraVote').hidden,true);
+ s.learn.enabled=false;assert.equal(s.ultraPrefs().votes.length,0);
+ s.learn.enabled=true;s.finishUltra(slot);s.cacheUid=()=> 'other-user';s.rateUltra(-1);s.refreshView();
+ assert.equal(s.ultraPrefs().style,'auto');assert.equal(s.ultraPrefs().votes.length,0);
+ assert.equal(s.$('ultraVote').hidden,true);
+ s.ACC.access.is_admin=false;s.refreshView();assert.equal(s.$('ultraPanel').hidden,true);
 });
