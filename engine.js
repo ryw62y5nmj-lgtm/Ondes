@@ -1,3 +1,4 @@
+import {structureSectionAt,structureBoundary} from './music-structure.js?v=2612292400';
 import {tempoRelation,phaseEvidence,localPhraseHarmony} from './intelligence-v4.js';
 import {mathematicalScore,acousticCompatibility,contextualCompatibility} from './mathematical-intelligence.js?v=2612262500';
 import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?v=2612262500';
@@ -5,7 +6,7 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
    Toute constante réglable est dans CONFIG. Aucun Math.random : une même paire + un même réglage donnent le même plan. */
 
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612272000';
-import {stemGains,zpf,bufferTruePeak,PEAK_CEILING,spectralDeck,limit} from './dsp.js?v=2612270400';
+import {stemGains,zpf,bufferTruePeak,PEAK_CEILING,spectralDeck,limit} from './dsp.js?v=2612292400';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
 import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612270400';
 import {applyDjEffect} from './effects.js?v=2612270400';
@@ -64,7 +65,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612290200'){
+export function createEngine(url='engine-worker.js?v=2612292400'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -199,6 +200,22 @@ function applyFx(automation,fx,floorHz,tech){
     'A.lpfHz':v=>Math.max(120,20000*Math.pow(v/20000,kO)),'A.hpfHz':v=>Math.min(5000,20*Math.pow(Math.max(v,20)/20,kO)),
     'B.hpfHz':v=>v<=floorHz?v:Math.min(5000,floorHz*Math.pow(v/floorHz,kI)),'B.lpfHz':v=>Math.max(250,20000*Math.pow(v/20000,kI))};
   for(const o of automation){const m=map[o.target];if(m)o.points=o.points.map(p=>({...p,v:m(p.v)}))}
+}
+// Bonus borné : la grille, l'harmonie et la sécurité audio restent prioritaires.
+// Ne pas démarrer un mix au milieu d'un refrain/drop fiable sans raison musicale.
+export function structureMixBias(a,b,e,f,n,k=1){
+  if(!Number.isFinite(k)||k<=0||!Number.isFinite(n)||n<=0)return 0;
+  const at=(x,bar)=>{const s=structureSectionAt(x,bar);return s&&s.confidence>=0.65?s:null};
+  const out=at(a,e),end=at(a,e+n),incoming=at(b,f),landing=at(b,f+n/k);
+  let bias=0;
+  if(out&&['outro','break'].includes(out.label))bias+=0.045*out.confidence;
+  if(out&&['chorus','drop'].includes(out.label)&&e>out.startBar&&e+n<out.endBar)bias-=0.075*out.confidence;
+  if(incoming&&['intro','break'].includes(incoming.label))bias+=0.045*incoming.confidence;
+  if(incoming&&['chorus','verse','drop'].includes(incoming.label)&&f>incoming.startBar)bias-=0.065*incoming.confidence;
+  if(landing&&['chorus','drop','verse'].includes(landing.label)&&Math.abs(f+n/k-landing.startBar)<0.01)bias+=0.05*landing.confidence;
+  if(end&&end.startBar===e+n)bias+=0.025*end.confidence;
+  bias+=0.035*(structureBoundary(a,e+n)+structureBoundary(b,f+n/k));
+  return Math.max(-0.15,Math.min(0.16,bias));
 }
 // Les anciennes analyses ne possèdent pas roleConfidence. Leurs étiquettes
 // restent utilisables avec une confiance modérée.
@@ -1129,9 +1146,10 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const introSection=sectionProfile.intro.seconds>0?b.sections?.[0]:null;
           const roleBonus=(outroSection&&t0>=outroSection.start-0.1?0.035*sectionProfile.outro.confidence:0)+
             (introSection&&tf<=introSection.end+0.1?0.035*sectionProfile.intro.confidence:0);
+          const structureBias=structureMixBias(a,b,e,f,N,local.k);
           const doubleHint=tech==='blend-eq'&&[...dropsA].some(d=>d-e>=2&&d-e<=N-2&&
             dropsB.has(f+(d-e)/local.k))?0.25:0;
-          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,score:score+(evidence?.bonus||0)+(phraseHarmony?(phraseHarmony.score-.5)*phraseHarmony.coverage*.12:0)+preview+roleBonus+doubleHint-.22*energyPenalty-(fixedTiming?.score||0)*.9,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts&&gridPts.length>2,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
+          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,score:score+(evidence?.bonus||0)+(phraseHarmony?(phraseHarmony.score-.5)*phraseHarmony.coverage*.12:0)+preview+roleBonus+structureBias+doubleHint-.22*energyPenalty-(fixedTiming?.score||0)*.9,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts&&gridPts.length>2,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
         }
       }
       if(cands.length){cands.sort((x,y)=>y.score-x.score);byN.push({N,cands});if(byN.length>=(fixed?8:typeof opts.grandMixFeasible==='function'&&sync?8:4))break}

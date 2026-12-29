@@ -12,7 +12,9 @@ test('le changement de niveau et de grave est localisé sur la grille issue du P
         +(beat%2===1?.4*Math.exp(-t*80)*Math.sin(2*Math.PI*680*t):0));
     }
   }
-  const {perBar,grid}=analyseTrack({L,R:L});
+  const {perBar,grid,structure}=analyseTrack({L,R:L});
+  assert.equal(structure.version,'structure-v1');
+  assert.ok(Number.isFinite(structure.confidence)&&structure.confidence>=0&&structure.confidence<=1);
   for(const key of ['activity','lowActivity','phraseStrength']){
     const xs=perBar[key];
     assert.equal(xs.length,grid.downbeats.length);

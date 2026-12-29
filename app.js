@@ -8,12 +8,13 @@ import {leadRatePoints,leadSourceOffset,leadElapsedAtSource,audioClockPosition,g
 import {fitRanker,scoreRanker,personalVoteBias} from './transition-ranker.js?v=2612271200';
 import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems,stemUsage} from './stem-cache.js?v=2612210200';
 import {SITE} from './config.js?v=2612201806';
+import {STRUCTURE_VERSION,detectMusicStructure} from './music-structure.js?v=2612292400';
 import {readBpmTag} from './tags.js?v=2612201806';
-import {stemGains,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612291900';
-import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612291900';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,chooseLocalGmPattern,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612290200';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612290200';
+import {stemGains,PEAK_CEILING} from './dsp.js?v=2612292400';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612292400';
+import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612292400';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,chooseLocalGmPattern,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612292400';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612292400';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -53,7 +54,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612291900');
+  const worker=createEngine('engine-worker.js?v=2612292400');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -98,7 +99,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612291900'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612292400'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -185,6 +186,21 @@ function queueMusicEnrichment(file,hash,key,r){
     await A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration});
   }).catch(e=>console.warn('Analyse cloud indisponible, analyse locale conservée',e));
 }
+// Structure is derived solely from existing bar features. Keep tempo, chroma and
+// stem cache keys stable and save this additive upgrade only in local IndexedDB.
+function upgradeCachedStructure(analysis){
+  const {structure:s,grid,perBar:b,sections,durationSec}=analysis;
+  if(s?.version===STRUCTURE_VERSION&&Number.isFinite(s.confidence)&&Array.isArray(s.sections)&&
+    s.sections.every(x=>Number.isInteger(x?.startBar)&&Number.isInteger(x.endBar)))return false;
+  if(!Number.isFinite(durationSec)||![grid?.downbeats,b?.barLUFS,b?.activity,b?.lowActivity,sections].every(Array.isArray))return false;
+  try{
+    analysis.structure=detectMusicStructure(analysis);
+    return true;
+  }catch{
+    // Partial legacy features must not prevent playback of a valid cached track.
+    return false;
+  }
+}
 async function addFiles(list){
   ensureCtx();
   const files=[...list].filter(f=>f.type.startsWith('audio/')||/\.(mp3|flac|m4a|wav|ogg|opus|aac|aif|aiff)$/i.test(f.name));
@@ -200,8 +216,22 @@ async function addFiles(list){
       t.hash=hash;t.tagBpm=readBpmTag(bytes);t.coverTags=localAudioTags(bytes,f.name);try{const cover=embeddedCover(bytes);if(cover)coverCache.set(t,{url:URL.createObjectURL(cover)})}catch{}bytes=null;S.tracks.push(t);fresh.push(t);renderQueue(t);
       let r=await cacheGet(key),from='analyse',previousCloud=r?.analysis?.musicIntelligence||null;
       if(r?.analysis?.version!=='v9-tempo13')r=null;
-      if(!(r&&r.analysis&&r.peaks)&&accountActive()){try{const c=await A.readAnalysis(hash);previousCloud=c?.analysis?.musicIntelligence||previousCloud;if(c&&c.analysis?.version==='v9-tempo13'&&c.peaks){r=c;from='compte';await cachePut(key,r)}}catch(e){console.warn('cache du compte indisponible',e)}}
-      if(r&&r.analysis&&r.peaks)from=from==='compte'?'compte':'mémoire';else{r=await analyseFile(getEngine(),f,previousCloud?.analysis?.tempo_confidence>=2?previousCloud.analysis.bpm:t.tagBpm);if(previousCloud)r.analysis.musicIntelligence=previousCloud;await cachePut(key,r)}
+      if(!r?.peaks&&accountActive()){
+        try{
+          const c=await A.readAnalysis(hash);
+          previousCloud=c?.analysis?.musicIntelligence||previousCloud;
+          if(c?.analysis?.version==='v9-tempo13'&&c.peaks){r=c;from='compte'}
+        }catch(e){console.warn('cache du compte indisponible',e)}
+      }
+      if(r?.peaks){
+        if(from!=='compte')from='mémoire';
+        const upgraded=upgradeCachedStructure(r.analysis);
+        if(upgraded||from==='compte')await cachePut(key,r);
+      }else{
+        r=await analyseFile(getEngine(),f,previousCloud?.analysis?.tempo_confidence>=2?previousCloud.analysis.bpm:t.tagBpm);
+        if(previousCloud)r.analysis.musicIntelligence=previousCloud;
+        await cachePut(key,r);
+      }
       if(from==='analyse'&&accountActive())A.writeAnalysis(hash,{analysis:r.analysis,peaks:Array.from(r.peaks),duration:r.duration}).catch(e=>console.warn('analyse non enregistrée dans le compte',e));
       const savedCloud=r.analysis.musicIntelligence,ref=savedCloud?.analysis?.bpm;
       if(from!=='analyse'&&!P.srcA&&Number.isFinite(ref)&&savedCloud.analysis.tempo_confidence>=2&&Math.abs(r.analysis.grid.beatBPM/ref-1)>=.035&&r.analysis.tempoConsensusReference!==ref){
@@ -235,7 +265,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612291900');
+  const meter=createEngine('engine-worker.js?v=2612292400');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -1726,7 +1756,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612291900')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612292400')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})

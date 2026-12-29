@@ -2,6 +2,7 @@
  * Entrée  : audio stéréo à 22 050 Hz (le navigateur le produit avec OfflineAudioContext(2, n, 22050)).
  * Sortie  : objet TrackAnalysis (voir spec §7). Toute constante réglable est dans CFG.
  * Limites assumées (Phase 1) : méta-structure « backbeat » (caisse claire sur 2 et 4) ; pas de tonalité, pas de voix, pas de stems. */
+import {detectMusicStructure} from './music-structure.js?v=2612292400';
 export const SR=22050;
 /* minKickDelta : seuil calibré UNIQUEMENT sur signaux synthétiques (accent 0,95/0,70 → 0,044 ; sans accent → 0,003). À recalibrer sur de vrais titres. */
 export const CFG={
@@ -503,7 +504,7 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
   const conf=clamp(Math.min(clamp(maxEnh/0.55),0.20*hit+0.15*clamp(1-cv*20)+0.20*meter.confidence+0.25*best.observed+0.20*clamp(margin/0.2)));
   const tempoStatus=events.length<3||maxEnh<0.08?'unknown':conf>=0.76&&octaveMargin>=0.08&&cv<0.015?'stable':cv>=0.015&&conf>=0.55?'variable':'uncertain';
   const chroma=[],key=keyOf(mono,bars,chroma);
-  return {
+  const analysis={
     version:'v9-tempo13',id,durationSec:+dur.toFixed(3),
     audible:fades.audible,fadeIn:fades.fadeIn,fadeOut:fades.fadeOut,endType:fades.endType,endLenSec:fades.endLen,
     loudness:{integratedLUFS:loud.integratedLUFS,relativeGateLUFS:loud.relativeGateLUFS,refMomentaryLUFS:fades.refLU,
@@ -517,6 +518,8 @@ export function analyseTrack({L,R,sampleRate=SR,id=null,referenceBpm=null}){
     mixPoints:{exits:top(exits),entries:top(entries)},
     key,stems:{status:'none'},profile:{percussive:null,gridStable:cv<0.01&&hit>0.9,speech:false,liveLike:cv>=0.01}
   };
+  analysis.structure=detectMusicStructure(analysis);
+  return analysis;
 }
 
 

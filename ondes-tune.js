@@ -1,6 +1,6 @@
 // Applique les réglages GrandMix à l'exécution, sans modifier le moteur.
 // Les deux URL ci-dessous doivent rester identiques à celles importées par app.js et engine.js.
-import {GM} from './grandmix.js?v=2612272000';
+import {GM} from './grandmix.js?v=2612292400';
 import {setMaxGap} from './musical-policy.js?v=2612262500';
 
 GM.bars = [8];

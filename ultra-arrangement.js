@@ -72,13 +72,28 @@ export function scoreArrangement(blocks,banks,prefs){
    -(age&&i===pause?.09:0)-Math.abs(i-(n-3-age%Math.max(1,n-2-first)))*.002;
   pause=candidates.slice(first,n-2).sort((a,b)=>value(b)-value(a))[0].i;
  }
+ // Keep the entry/return intact. Prefer a measured break and the first
+ // bar of the next refrain over the generic intensity-based pause.
+ const hook=b=>b.section==='chorus'||b.section==='drop';
+ let strongest=0;
+ for(let i=1;i<=n-3;i++){
+  const b=blocks[i],next=blocks[i+1];
+  if(hook(b))continue;
+  const weight=(b.section==='break'?2:0)+(next.sectionStart&&hook(next)?3:0);
+  if(weight>strongest){strongest=weight;pause=i}
+ }
  for(const [i,b] of blocks.entries()){
   b.scene=sceneAt(i,n,style,pause);
+  if(i>0&&i<n-1){
+   if(b.section==='break')b.scene='respiration';
+   if(hook(b))b.scene=b.sectionStart?'relance':'temps-fort';
+  }
   const mask=parts[style][stages.indexOf(b.scene)];
   b.roles=['drums'];
   if(b.rhythmOnly)continue;
-  if(mask.includes('b'))b.roles.push('bass');
-  if(mask.includes('m'))b.roles.push('other');
+  if(mask.includes('b')&&b.section!=='break')b.roles.push('bass');
+  // Keep the recognizable hook on A, even in a gap between vocal lines.
+  if(mask.includes('m')&&!hook(b))b.roles.push('other');
   const alt=banks.find(d=>d.key!==b.donor&&!d.rhythmOnly&&d.blocks[i]&&!d.blocks[i].rhythmOnly);
   if(!alt||b.roles.length===1)continue;
   const c=alt.blocks[i];

@@ -1,6 +1,6 @@
 /* Local fallback. The donor determines the colours and decay of short drum
    hits. Only band envelopes drive the noise carriers, never donor samples. */
-import {strongOnsets,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=2612270600';
+import {strongOnsets,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=2612292400';
 
 const signatures={
   contretemps:[[.5,2.5],[.5,1.5,2.5,3.5],[1.5,3.5],[.5,1.5,2.5,3,3.5]],

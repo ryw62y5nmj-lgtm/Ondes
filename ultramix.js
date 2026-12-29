@@ -1,16 +1,16 @@
 import {guardUltraGroove} from './ultra-groove.js?v=2612291900';
-import {ultraHarmonyOk,guardUltraStems} from './ultra-harmony.js?v=2612291900';
+import {ultraHarmonyOk,guardUltraStems} from './ultra-harmony.js?v=2612292400';
 import {playDeckMove} from './ultra-deck.js?v=2612291900';
 import {melodicReplies,placeUltraCue,rememberDrum,playDrumMove,ultraDuck} from './ultra-performance.js?v=2612291900';
-import {localAccents,localPattern} from './ultra-local.js?v=2612291810';
+import {localAccents,localPattern} from './ultra-local.js?v=2612292400';
 import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
-import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {barChroma,harmScore,precomputeGrandMixChroma} from './grandmix.js?v=2612290200';
+import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612292400';
+import {barChroma,harmScore,precomputeGrandMixChroma,mixSectionAt} from './grandmix.js?v=2612292400';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
 import {planUltraGestures,ULTRA_MOVES,ULTRA_FX,ultraSignature} from './dj-fx-plan.js?v=2612291900';
-import {scoreArrangement,ultraCues} from './ultra-arrangement.js?v=2612291900';
+import {scoreArrangement,ultraCues} from './ultra-arrangement.js?v=2612292400';
 import {applyDjEffect} from './effects.js?v=2612270400';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
@@ -208,7 +208,7 @@ function placements(A,{earliest,exitLimit,sr,minSec=ULTRA.shortMinSec,minBlocks=
   if(endSec>endLimit)break;
   // Any measured downbeat can end a four-bar arrangement. This avoids
   // a needless gap of up to four bars before the scheduled AutoMix.
-  const phraseEnd=e%4===0||A.analysis.sections?.some(s=>s.endBar===e);
+  const phraseEnd=e%4===0||A.analysis.sections?.some(s=>s.endBar===e)||mixSectionAt(A.analysis,e)?.startBar===e;
   for(let n=minBlocks;n<=16;n++){
    const start=end-16*n;if(start<0||!fourBars(a,start,n*4)||!validBeats(a.beats,start,end))continue;
    const startSec=a.beats[start],T=endSec-startSec;
@@ -231,7 +231,7 @@ function bankOptions(A,w,row,aChroma,bChroma,fixed=null){
  if(!rhythmOnly&&(!aChroma?.length||!bChroma?.length))return opts;
  const baseChroma=rhythmOnly?null:w.times.map(t=>phraseChroma(aChroma,t));
  for(let j=0;j<b.db.length;j+=1){
-  if(!rhythmOnly&&j%4!==0&&!B.analysis.sections?.some(s=>s.startBar===j))continue;
+  if(!rhythmOnly&&j%4!==0&&!B.analysis.sections?.some(s=>s.startBar===j)&&mixSectionAt(B.analysis,j)?.startBar!==j)continue;
   const i=b.db[j];
   if(fixed&&Math.abs(b.beats[i]-fixed.from)>1e-7)continue;
   for(const count of fixed?[fixed.variantCount]:[2,1]){
@@ -243,13 +243,22 @@ function bankOptions(A,w,row,aChroma,bChroma,fixed=null){
    if(fixed&&(Math.abs(from-fixed.from)>1e-7||Math.abs(to-fixed.to)>1e-7))continue;
    if(from<(B.analysis.audible?.start??0)+ULTRA.pad||to>(B.analysis.audible?.end??B.analysis.durationSec)-ULTRA.pad||cost>ULTRA.maxBankSec)continue;
    const donorChroma=rhythmOnly?null:variants.map(d=>phraseChroma(bChroma,d.source));let last=-1;
+   // A bank can run at half or double tempo. Its own bar count determines
+   // whether a four-bar output cell crosses a section boundary.
+   const sectionScores=variants.map((_,v)=>{
+    const bar=j+v*4*factor,s=mixSectionAt(B.analysis,bar);
+    if(!s)return 0;
+    if(s.endBar<bar+4*factor)return -5;
+    if(['intro','outro','break'].includes(s.label))return -3;
+    return s.startBar===bar?4:1;
+   });
    const blocks=w.times.map((t,k)=>{
     const choices=variants.map((d,v)=>{
      const m=warpAnchors(t.map(x=>x-w.start),d),h=rhythmOnly?null:harmScore(baseChroma[k],donorChroma[v],0);
      if(!compatibleRates(m.warpOut,m.warpSource,rhythmOnly?ULTRA.protectedStretch:ULTRA.maxStretch))return null;
      const drumsOnly=rhythmOnly||!ultraHarmonyOk(h);
      const metrics=ultraMetrics(A.analysis,B.analysis,{factor,key:B.key,fromA:w.startBar+4*k,toA:w.startBar+4*k+4,fromB:j+v*4*factor,toB:j+(v+1)*4*factor,harmony:h?.score});
-     return {...m,score:mathematicalScore(metrics).score-warpPenalty(m.warpOut,m.warpSource),metrics,variant:v,rhythmOnly:drumsOnly};
+     return {...m,score:mathematicalScore(metrics).score-warpPenalty(m.warpOut,m.warpSource)+sectionScores[v],metrics,variant:v,rhythmOnly:drumsOnly};
     }).filter(Boolean).sort((a,b)=>Number(a.rhythmOnly)-Number(b.rhythmOnly)||(b.score-(b.variant===last?5:0))-(a.score-(a.variant===last?5:0)));
     if(!choices.length)return null;last=choices[0].variant;return choices[0];
    });
@@ -295,7 +304,10 @@ export function arrange(w,banks,recent,prefs={}){
  const info=prefs.barInfo;
  for(const [i,b] of blocks.entries())b.landings=Array.from({length:5},(_,k)=>{
   const bar=w.startBar+4*i+k,lift=info?.barLUFS?.[bar]-info?.barLUFS?.[bar-1];
-  return {strength:info?.phraseStrength?.[bar]||0,lift:Number.isFinite(lift)?clamp(lift/6,-1,1):0};
+  const s=mixSectionAt(prefs.master,bar),boundary=s?.startBar===bar;
+  if(k===0&&s&&s.endBar>=bar+4){b.section=s.label;b.sectionStart=boundary}
+  const strength=info?.phraseStrength?.[bar]||0;
+  return {strength:boundary?Math.max(strength,s.confidence):strength,lift:Number.isFinite(lift)?clamp(lift/6,-1,1):0};
  });
  const style=scoreArrangement(blocks,banks,prefs);
  // Structural phrases group 1, 2 or 4 consecutive four-bar cells.
@@ -330,7 +342,16 @@ export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,c
  // Prefer 60 s or more when the end stays within one musical bar of the best slot.
  const gap=eligible[0]?.endGap??0,bar=240/(A.analysis.grid.beatBPM||120);
  const priority=w=>w.T>=ULTRA.minSec&&w.endGap<=gap+bar?0:1;
- const opts=eligible.sort((a,b)=>priority(a)-priority(b)).slice(0,short?48:24);
+ // Among full-length slots within a bar of the latest valid return, favour
+ // handing A back for the first beat of its chorus/drop. Keep shorter
+ // recovery slots and the existing deadlines unchanged.
+ const preferred=w=>{
+  if(priority(w)||!A.analysis.structure)return 0;
+  const end=w.startBar+w.barCount,s=mixSectionAt(A.analysis,end);
+  return (s?.startBar===end?(['chorus','drop'].includes(s.label)?3:2):0)
+   +Number(mixSectionAt(A.analysis,w.startBar)?.startBar===w.startBar);
+ };
+ const opts=eligible.sort((a,b)=>priority(a)-priority(b)||preferred(b)-preferred(a)).slice(0,short?48:24);
  for(const w of opts){
   if(w.cloudCalls+count>budget.calls)continue;
   const rows=ranked.filter(r=>r.track.key!==A.key&&r.track.key!==B.key&&!r.track.noMix&&(!onlyKeys||onlyKeys.includes(r.track.key))).map(r=>bankOptions(A,w,r,aChroma,chromas.get(r.track.key))).filter(x=>x.length);
@@ -338,7 +359,7 @@ export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,c
    const choices=count===1?[[c]]:rows.slice(i+1).flatMap(row=>row.map(d=>[c,d]));
    for(const banks of choices){
     if(w.requestSec+banks.reduce((s,b)=>s+b.cost,0)>budget.sec)continue;
-    const p=arrange(w,banks,recent,{...prefs,trackKey:A.key,barInfo:A.analysis.perBar});if(p)return p;
+    const p=arrange(w,banks,recent,{...prefs,trackKey:A.key,barInfo:A.analysis.perBar,master:A.analysis});if(p)return p;
    }
   }
  }
@@ -360,7 +381,7 @@ export function recoveryUltraPlans(A,ranked,retained,original,{earliest,exitLimi
  for(const w of affordable){
   const cells=w.times.length;if(lengths.has(cells))continue;
   const fixed=bankOptions(A,w,row,aChroma,chromas.get(row.track.key),retained)[0];
-  const p=fixed&&arrange(w,[fixed],recent,{...prefs,trackKey:A.key,barInfo:A.analysis.perBar});
+  const p=fixed&&arrange(w,[fixed],recent,{...prefs,trackKey:A.key,barInfo:A.analysis.perBar,master:A.analysis});
   if(!p)continue;
   // arrange includes a new donor call, but this bank is already in RAM.
   p.cloudCalls=w.cloudCalls;p.requestSec=w.requestSec;
@@ -997,7 +1018,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    check();const r=await engine.call({op:'ultraRecoverGrid',pcm:mono.buffer,sr:rate,offset:lo/sourceRate,bpm,preferLate,priorDownbeats:Array.from(g.downbeats||[]),meterKnown:[4,8].includes(g.pulsesPerBar)&&(g.meter?.confidence??g.confidence)>=.55},copyTransport?[]:[mono.buffer]);check();
    if(!r.grid)return null;
    log('UltraMix · grille locale mesurée : '+r.grid.beatBPM.toFixed(1)+' BPM · '+r.grid.verifiedCells+' phrases');
-   return {...track,analysis:{...track.analysis,grid:r.grid,perBar:{},sections:[]}};
+   return {...track,analysis:{...track.analysis,grid:r.grid,perBar:{},sections:[],structure:undefined}};
   };
   const hasPlacement=()=>placements(A,{earliest:Math.max(earliest,position()+3),exitLimit,sr,minSec:0,minBlocks:1}).some(w=>w.endGap<=ULTRA.maxEndGap);
   if(!grid(A.analysis,true)||!hasPlacement()){
@@ -1028,8 +1049,8 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
   if(aChroma)for(const row of ranked){const c=await get(row.track);check();if(c?.length)chromas.set(row.track.key,c)}
   // Never clone AudioBuffers, file handles or the B track to plan a mix.
   const describe=({key,name,analysis})=>{
-   const {grid,perBar,sections,durationSec,audible,key:tonality}=analysis;
-   return {key,name,analysis:{grid,perBar,sections,durationSec,audible,key:tonality}};
+   const {grid,perBar,sections,structure,durationSec,audible,key:tonality}=analysis;
+   return {key,name,analysis:{grid,perBar,sections,structure,durationSec,audible,key:tonality}};
   };
   const plan=async(count,b=budget(),onlyKeys=null,short=false)=>{
    check();

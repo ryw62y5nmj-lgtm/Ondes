@@ -1,5 +1,5 @@
-import {grandMixHarmonyOk} from './grandmix.js?v=2612290200';
-import {makeFFT} from './analysis.js?v=2612290100';
+import {grandMixHarmonyOk} from './grandmix.js?v=2612292400';
+import {makeFFT} from './analysis.js?v=2612292400';
 
 // harmScore already counted the individual bar correlations. A good global
 // key must not conceal a failed bar. Allow one rest in a four-bar cell.

@@ -1,4 +1,5 @@
 import {tempoRelation,separationBudget} from './intelligence-v4.js';
+import {structureSectionAt} from './music-structure.js?v=2612292400';
 import {mathematicalScore,acousticCompatibility} from './mathematical-intelligence.js?v=2612262500';
 /* Ondes — GrandMix.
    Deux titres : la voix reste celle de A et B fournit soit la mélodie,
@@ -11,8 +12,8 @@ import {mathematicalScore,acousticCompatibility} from './mathematical-intelligen
    - le clip final (niveau sans trou ni bosse, pas de craquement ajouté) avant d'être programmé.
    Ce fichier sert à la fois au fil principal (plan, enchaînement des étapes) et au worker (calculs lourds : gmOps). */
 import {incomingSourceAt,leadElapsedAtSource,rateIntegral} from './mix-clock.js?v=2612272000';
-import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612270400';
-import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612290100';
+import {stretch,strongOnsets,limit,zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
+import {loudness,makeFFT,onsetFeatures,FRAME_RATE,SR as ASR} from './analysis.js?v=2612292400';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smoothstep=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
@@ -62,6 +63,13 @@ export function grandMixTempoAllowed(fit,plan,maxGap=GM.maxGap){
 }
 function phraseBars(a){const s=new Set();for(const x of a.sections||[])for(let b=x.startBar;b<x.endBar;b+=4)s.add(b);return s}
 const sectionOf=(a,b)=>(a.sections||[]).find(s=>b>=s.startBar&&b<s.endBar);
+// Only use labels measured on the same downbeat grid. A recovered local
+// clock and the shifted overlap fallback have different bar coordinates.
+export function mixSectionAt(a,bar){
+  if(!a?.structure||a.grid?.source==='ultra-local'||!Number.isInteger(bar)||bar<0)return null;
+  const s=structureSectionAt(a,bar);
+  return s?.confidence>=.62&&s.label&&s.label!=='unknown'?s:null;
+}
 const gridOk=a=>{const g=a?.grid;return !!(g&&Number.isFinite(g.beatBPM)&&g.beatBPM>0&&g.beats&&g.beats.length>=33&&g.pulsesPerBar&&g.pulsesPerBar%4===0&&g.downbeats&&g.downbeats.length>=9&&(g.confidence??1)>=0.5)};
 
 // Fin du relais dans le temps source de A. La durée du chevauchement AutoMix
@@ -151,9 +159,15 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,m
       const i0=nearestIdx(beats,db[s]);if(i0<0||Math.abs(beats[i0]-db[s])>0.25*beat||i0+4*nb>beats.length-1)continue;
       const sec=sectionOf(a,s);if(nb>4&&sec&&/intro|outro/.test(sec.label)&&!shortWindows)continue;
       const lu=barLU.slice(s,e);if(lu.length&&mean(lu)<body-4)continue;
-      const score=0.7*ph.has(s)-0.4*(rank-1);
+      // Among valid handoffs prefer complete sections and avoid starting
+      // halfway through a hook. Never change the clock or length to fit.
+      const section=mixSectionAt(a,s),boundary=section?.startBar===s;
+      const shape=section?(boundary?1.35:0)+(section.endBar===e?.65:0)
+        -(section.endBar<e?.8:0)-(!boundary&&['chorus','drop'].includes(section.label)?.65:0):0;
+      const score=0.7*ph.has(s)-0.4*(rank-1)+shape;
       const w0=beats[i0],beatT=Array.from({length:4*nb+1},(_,k)=>beats[i0+k]-w0);
       const window={ok:true,nb,i0,startBar:s,prepSec:prep,w0,w1:beats[i0+4*nb],T:beatT[4*nb],beatT,beat,bar,phrase:ph.has(s)};
+      if(section){window.section=section.label;window.phrase||=boundary}
       // Tester chaque placement, pas seulement le meilleur avant le test de raccord.
       if(window.T>Math.min(30,GM.maxSec)||accept&&!accept(window))continue;
       if(!best||score>best.score)best={score,window};
@@ -170,9 +184,10 @@ export function gmWindow(a,earliest,limitSec,estimateSec,handoff=0,accept=null,m
 export function donorStarts(d,needBeats,max=4){
   const g=d.grid,beats=g.beats,db=g.downbeats,ph=phraseBars(d),barLU=d.perBar?.barLUFS||[],tEnd=(d.audible?.end??d.durationSec)-6,tBeg=(d.audible?.start||0)+4,out=[];
   for(let b=0;b<db.length;b++){
-    if(!ph.has(b))continue;const j=nearestIdx(beats,db[b]);if(j<0||Math.abs(beats[j]-db[b])>0.1)continue;
+    const section=mixSectionAt(d,b);
+    if(!ph.has(b)&&section?.startBar!==b)continue;const j=nearestIdx(beats,db[b]);if(j<0||Math.abs(beats[j]-db[b])>0.1)continue;
     if(db[b]<tBeg||beatAt(beats,j+needBeats)>tEnd)continue;
-    const sec=sectionOf(d,b);if(sec&&/intro|outro/.test(sec.label))continue;
+    const sec=section||sectionOf(d,b);if(sec&&/intro|outro/.test(sec.label))continue;
     const lu=mean(barLU.slice(b,b+Math.ceil(needBeats/4)));
     out.push({j,bar:b,t:db[b],lu,sectionStart:!!(sec&&sec.startBar===b),score:lu+(sec&&sec.startBar===b?1:0)});
   }
@@ -987,7 +1002,7 @@ export function joinedGrandMixWindow(a,b,plan,{earliest,limit,estimateSec,handof
     // sur la même grille, sans décaler le titre B ni inventer de préambule.
     for(let phase=1;phase<4;phase++){
       const beats=a.grid.beats,downbeats=a.grid.downbeats.map(t=>beats[nearestIdx(beats,t)+phase]).filter(Number.isFinite);
-      const shifted={...a,grid:{...a.grid,downbeats}};
+      const shifted={...a,structure:undefined,grid:{...a.grid,downbeats}};
       const alternative=gmWindow(shifted,earliest,limit,estimateSec,handoff,w=>
         timely(w)&&w.w0>=entry-.025&&handoff-w.w0>=.7*bar&&!!anchor(w),maxBars,true,relayBars,minimum);
       if(alternative.ok)return {...alternative,overlapOnly:true,beatPhase:phase};
@@ -1176,7 +1191,8 @@ async function buildGrandMixAttempt(o){
   const roles=grandMixRoleScores(aa,next.analysis,{harmony:h.coverage>=.5?h.score:undefined,rhythm:fit?1-clamp(Math.abs(fit.gap)/GM.maxGap,0,1):undefined,melodyBias:preference('melody'),drumsBias:preference('drums'),bassBias:preference('bass')});
   const v3=roles.melody;
   const tempoRatio=1+(o.incomingPlan.tempo?.gap??0),wideTempo=tempoRatio>0&&Math.max(tempoRatio,1/tempoRatio)-1>=.15;
-  const preferGroove=rhythmOnly||!o.incomingMelodyOnly&&wideTempo||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'))||(!o.incomingMelodyOnly&&(roles.preferGroove||v3.coverage>=.45&&v3.score<55));
+  const keepHook=['chorus','drop'].includes(W.section);
+  const preferGroove=rhythmOnly||!o.incomingMelodyOnly&&(wideTempo||keepHook)||h.score+0.04*preference('melody')<0.6+0.02*(preference('drums')+preference('bass'))||(!o.incomingMelodyOnly&&(roles.preferGroove||v3.coverage>=.45&&v3.score<55));
   const incoming={...next,tf:fit,q:anchor.q,start:anchor,best:{s:0,sc:h.score},shift:0,useA:0,useB:W.T};
   const donors=[incoming],entry=o.incomingPlan.exit.time+(o.incomingPlan.bDelay||0)*(o.incomingPlan.aRate?.rA??1);
   const releaseEnd=Math.min(W.w1,o.handoff)-W.w0;
