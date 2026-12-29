@@ -51,7 +51,7 @@ function kitFromHits(x,hits,sr){
   });
  });
 }
-export function localAccents({L,R,mono,sr,beats,sourceBeats,pattern,gain},clock){
+export function localAccents({L,R,mono,sr,beats,sourceBeats,pattern,sections=[],gain},clock){
  const skip=why=>({result:{ok:false,why}});
  if(!L.length||L.length!==R.length||beats.length<17||!(gain>0)||!Number.isFinite(gain))return skip('fenêtre locale invalide');
  const hits=strongOnsets(mono,mono,sr);
@@ -75,7 +75,12 @@ export function localAccents({L,R,mono,sr,beats,sourceBeats,pattern,gain},clock)
    const q=bar/n,step=bar===n-1?0:q<.25?0:q<.55?1:q<.7?2:3;
    const amp=Math.min(.18,rms*(step===3?1.4:step===2?.76:1.05));
    const before=events.length;
-   for(const pos of shape[step]){
+   // A full mix cannot expose its vocal stem. Keep recognizable hooks
+   // sparse and leave a detected break available for the native recording.
+   const section=sections[bar];
+   if(section==='break')continue;
+   const accents=['intro','outro','chorus','drop'].includes(section)?shape[step].slice(0,1):shape[step];
+   for(const pos of accents){
     const beat=j+Math.floor(pos),f=pos%1;
     const t=beats[beat]+(beats[beat+1]-beats[beat])*f;
     const offset=Math.round((t+pulse.beatAt(t)/1000)*sr);

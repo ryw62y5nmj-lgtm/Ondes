@@ -33,15 +33,17 @@ function ui(){
 const variants=[
   ['vocal-chop','vocal-chop','Découpe vocale'],['double-drop',undefined,'Double drop'],
   ['scratch','baby','Baby scratch'],['scratch','chirp','Chirp scratch'],
+  ['scratch','flare','Flare scratch'],['cut','accent-cut','Cut à contretemps'],
+  ['juggle','chase','Beat chase'],['toneplay',undefined,'Réponse tonale'],['vocal-chop','word-echo','Rappel de mot'],
   ['cut','transformer','Cut transformer'],['echo','echo-out','Écho de sortie'],
   ['spinback','spinback','Spinback']
 ];
 
-test('UltraMix V4 · chaque variante jouée possède un libellé traduit et une famille stable',()=>{
+test('UltraMix V5 · chaque variante jouée possède un libellé traduit et une famille stable',()=>{
   const s=ui(),target=s.$('ultraTarget'),html=read('index.html');
-  assert.match(html,/<strong>UltraMix V4<\/strong>/);
+  assert.match(html,/<strong>UltraMix V5<\/strong>/);
   const help=html.match(/id="ultraHelp"[^>]*>([^<]+)/)[1];
-  assert.ok(s.OndesStrings.get(help).every(t=>t.includes('UltraMix V4')));
+  assert.ok(s.OndesStrings.get(help).every(t=>t.includes('UltraMix V5')));
   for(const [type,technique,title] of variants){
     s.finishUltra({owner:'owner',plan:{style:'performance',gestures:[{type,technique}],donors:[]}});
     assert.equal(target.length,2);
@@ -52,7 +54,7 @@ test('UltraMix V4 · chaque variante jouée possède un libellé traduit et une 
   assert.equal(s.ultraFxLabel({type:'echo',technique:'chirp'}),'Écho');
 });
 
-test('UltraMix V4 · les votes et exclusions V3 survivent au changement de variante',()=>{
+test('UltraMix V5 · les votes et exclusions V3 survivent au changement de variante',()=>{
   const s=ui(),target=s.$('ultraTarget');
   const plan={style:'performance',donors:[],gestures:[
     {type:'scratch',technique:'baby'},{type:'vocal-chop'},{type:'double-drop'},
@@ -70,7 +72,7 @@ test('UltraMix V4 · les votes et exclusions V3 survivent au changement de varia
   assert.deepEqual(target.options.map(o=>o.value),['']);
 });
 
-test('UltraMix V4 · l’horloge ne révèle le geste que pendant son écoute',()=>{
+test('UltraMix V5 · l’horloge ne révèle le geste que pendant son écoute',()=>{
   const s=ui(),plan={gestures:[{type:'cut',technique:'transformer',start:2,end:3}]};
   const ultra={t0:10,t1:40,gestureLabelAt:t=>s.ultraFxAt(plan,t)};
   const caption=now=>{

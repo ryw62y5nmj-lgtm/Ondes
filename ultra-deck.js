@@ -1,3 +1,4 @@
+import {wordPickup} from './ultra-wordplay.js?v=2612292500';
 // Offline stereo deck gestures. All positions are relative to one verified
 // cell. Only samples in the cue can change, never the transport or A's stem.
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
@@ -19,6 +20,72 @@ function platter(x,pos,filter){
  if(!filter)return dry;
  const left=x[i-1]+b-2*a,right=a+x[i+2]-2*b;
  return dry+.25*filter*(left+(right-left)*f);
+}
+// A V5 cue is played on the separated, phase-verified drum deck. Cue up a
+// measured attack and limit platter travel to the audible length of the hit.
+function flareScratch({bus,hits,at,count,sr,variant,L,R}){
+ const lo=at(0),beat=at(1)-lo;
+ const hop=Math.max(2,Math.round(.008*sr));
+ let source=-1,energy=0;
+ for(const hit of hits||[]){
+  if(!Number.isInteger(hit)||hit<lo-beat||hit>lo+.03*sr||hit+2*hop>=bus.L.length)continue;
+  const level=power(bus,hit,hit+2*hop);
+  // A recent attack is more useful than a louder stab from another beat.
+  if(level>.002**2&&level>energy*.6){source=Math.max(1,hit-Math.round(.002*sr));energy=level}
+ }
+ if(source<0)return false;
+ const limit=Math.min(Math.round(beat*.46),Math.round(sr*.17),bus.L.length-source-3);
+ if(limit<hop*4)return false;
+ let reach=hop*4;
+ while(reach+hop<=limit&&power(bus,source+reach-hop,source+reach)>energy*.025)reach+=hop;
+ const pauses=variant===1?[.34,.69]:[.5];
+ for(let b=0;b<count;b++){
+  const first=at(b),end=at(b+1),mid=at(b+[.50,.625,.375][variant]);
+  for(let i=first;i<end;i++){
+   const forward=i<mid,stroke=forward?mid-first:end-mid;
+   const t=forward?(i-first)/stroke:(end-i)/stroke;
+   const pos=source+reach*smooth(t),speed=6*t*(1-t)*reach/stroke;
+   let gate=1;
+   for(const pause of pauses)gate=Math.min(gate,smooth((Math.abs(t-pause)-.045)/.035));
+   const gain=gate*smooth(speed/.17);
+   const filter=clamp(speed-1,0,1),k=i-lo;
+   L[k]=platter(bus.L,pos,filter)*gain;R[k]=platter(bus.R,pos,filter)*gain;
+  }
+ }
+ return 'flare';
+}
+
+// Preserve every on-beat attack. Close the fader in the spaces between
+// attacks, reopening ahead of the next beat on the actual local grid.
+function accentCut({bus,hits,at,count,sr,variant,L,R}){
+ const lo=at(0),end=at(count);
+ L.set(bus.L.subarray(lo,end));R.set(bus.R.subarray(lo,end));
+ const closures=[[.38,.68],[.28,.48,.68,.84],[.45,.79]];
+ for(let b=0;b<count;b++){
+  const gates=closures[(variant+b)%closures.length];
+  for(let k=0;k<gates.length;k+=2){
+   const start=at(b+gates[k]),stop=at(b+gates[k+1]);
+   const edge=Math.min(sr*.005,(stop-start)/4);
+   for(let i=start;i<stop;i++){
+    const gain=1-.97*smooth(Math.min(i-start,stop-1-i)/edge);
+    L[i-lo]*=gain;R[i-lo]*=gain;
+   }
+  }
+  // If the fader closes on silence, release a short copy of the actual
+  // attack on the last reopening. The live downbeat remains untouched.
+  const beat=at(b),reopen=at(b+gates.at(-1)),next=at(b+1);
+  const marker=hits?.find(hit=>Number.isInteger(hit)&&Math.abs(hit-beat)<=sr*.024);
+  if(marker==null)continue;
+  const length=Math.min(Math.round(sr*.08),next-reopen-Math.round(sr*.01),bus.L.length-marker);
+  if(length<sr*.025)continue;
+  const attackPower=power(bus,marker,marker+length);
+  if(attackPower<.003**2||power(bus,at(b+.25),next)>.012*attackPower)continue;
+  for(let i=0;i<length;i++){
+   const env=.43*smooth(Math.min(i/(.0015*sr),(length-1-i)/(.012*sr)));
+   L[reopen-lo+i]+=env*bus.L[marker+i];R[reopen-lo+i]+=env*bus.R[marker+i];
+  }
+ }
+ return 'accent-cut';
 }
 function vinyl({bus,at,count,n,sr,variant,L,R},spin){
  const lo=at(0),beat=at(1)-lo;
@@ -107,12 +174,19 @@ function echoOut({bus,at,count,n,sr,variant,L,R}){
 
 // Quote only a recent voiced fragment from A, at native pitch. Recheck
 // the whole rest in short windows so a single syllable can veto the edit.
-function vocalChop({bus,voice,offset,at,first,count,n,sr,variant,L,R,rms}){
+function vocalChop({bus,voice,offset,at,first,count,n,sr,variant,L,R,rms,wordCues,sourceTime}){
  const lo=at(0),end=lo+offset,hop=Math.round(.012*sr);
  if(!stereo(voice)||!Number.isInteger(offset)||offset<0||end+n>voice.L.length)return false;
- const size=Math.round(Math.min(.155*sr,(at(1)-lo)*.39));
+ const beat=(at(1)-lo)/sr;
+ const word=wordPickup(wordCues,sourceTime+lo/sr,sourceTime+(lo+n)/sr,beat);
+ const size=word?Math.round((word.end-word.at)*sr):Math.round(Math.min(.155*sr,(at(1)-lo)*.39));
  let source=-1,energy=0;
- for(let i=end-size;i>=offset+at(-Math.min(2,first));i-=hop){
+ if(word){
+  source=offset+Math.round((word.at-sourceTime)*sr);
+  if(source<0||source+size>end)return false;
+  energy=power(voice,source,source+size);
+ }
+ for(let i=end-size;!word&&i>=offset+at(-Math.min(2,first));i-=hop){
   const v=power(voice,i,i+size);
   if(v>energy*1.25){source=i;energy=v}
  }
@@ -125,7 +199,7 @@ function vocalChop({bus,voice,offset,at,first,count,n,sr,variant,L,R,rms}){
  const gain=Math.min(1.35,.86*rms/Math.sqrt(energy));
  if(gain*Math.sqrt(energy)<.28*rms)return false;
  L.set(bus.L.subarray(lo,lo+n));R.set(bus.R.subarray(lo,lo+n));
- const pattern=[[0,.5],[0,.375,.75],[.25,.625]][variant];
+ const pattern=word?[0]:[[0,.5],[0,.375,.75],[.25,.625]][variant];
  for(let b=0;b<count;b++)for(let j=0;j<pattern.length;j++){
   const a=at(b+pattern[j])-lo,z=at(b+(pattern[j+1]??1))-lo;
   const len=Math.min(size,z-a),amp=gain*.82**j;
@@ -135,10 +209,10 @@ function vocalChop({bus,voice,offset,at,first,count,n,sr,variant,L,R,rms}){
    R[a+i]+=w*(amp*voice.R[source+i]-.32*R[a+i]);
   }
  }
- return 'vocal-chop';
+ return word?'word-echo':'vocal-chop';
 }
 
-export function playDeckMove({cue,bus,voice,offset=0,sr}={}){
+export function playDeckMove({cue,bus,voice,hits,offset=0,sr,wordCues,sourceTime}={}){
  if(!moves.includes(cue?.type)||!stereo(bus)||!Number.isFinite(sr)||sr<4000||sr>192000)return false;
  if(overlaps(bus.L,bus.R)&&bus.L!==bus.R)return false;
  if(stereo(voice)&&[voice.L,voice.R].some(x=>overlaps(x,bus.L)||overlaps(x,bus.R)))return false;
@@ -159,8 +233,10 @@ export function playDeckMove({cue,bus,voice,offset=0,sr}={}){
  // Render to a cue-sized scratch buffer. Nothing is committed until the
  // output passes level, finite-sample and audible-difference checks.
  const L=new Float32Array(n),R=new Float32Array(n);
- const work={bus,voice,offset,sr,at,first,count:last-first,n,variant,L,R,rms};
- const technique=cue.type==='cut'?transformer(work):cue.type==='echo'?echoOut(work):
+ const work={bus,voice,hits,offset,sr,wordCues:cue.performanceVersion===5?wordCues:null,sourceTime,at,first,count:last-first,n,variant,L,R,rms};
+ const matched=cue.performanceVersion===5;
+ const technique=cue.type==='scratch'&&matched?flareScratch(work):
+  cue.type==='cut'?(matched?accentCut(work):transformer(work)):cue.type==='echo'?echoOut(work):
   cue.type==='vocal-chop'?vocalChop(work):vinyl(work,cue.type==='spinback');
  if(!technique)return false;
  let max=0;

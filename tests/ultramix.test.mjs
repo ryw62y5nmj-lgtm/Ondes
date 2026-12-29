@@ -524,6 +524,22 @@ test('Standalone local fallback · native edges, real onset requirement, no B, n
  assert.deepEqual(h.a.x,before);assert.equal(h.calls.length,0);
  h.c.x.fill(0);h.d.x.fill(0);assert.equal((await run([])).ok,false);
 });
+test('V5 local percussion leaves a confidently identified break dry and uses no separation',async()=>{
+ const h=fixture(),track=h.build.A.analysis;
+ const run=()=>buildLocalUltra({...h.build,position:()=>0,cancelled:()=>false});
+ const reference=await run();assert.ok(reference.ok,reference.why);
+ const bars=track.grid.downbeats;
+ const first=bars.findIndex(t=>Math.abs(t-reference.plan.start)<.001);
+ assert.ok(first>=0);
+ track.structure={version:'structure-v1',sections:[{label:'break',confidence:.9,startBar:first+1,endBar:first+3}]};
+ const wet=await run();assert.ok(wet.ok,wet.why);assert.equal(wet.plan.version,5);
+ assert.equal(wet.plan.start,reference.plan.start);assert.equal(wet.metrics.cloudCalls,0);
+ assert.ok(wet.metrics.bars.every(b=>b!==1&&b!==2));
+ // Exclude the last 80 ms decay of an accent before the break.
+ const lo=Math.ceil((bars[first+1]+.1)*4000),hi=Math.floor(bars[first+3]*4000);
+ const start=Math.round(wet.plan.start*4000);
+ assert.deepEqual(wet.L.slice(lo-start,hi-start),h.a.x.slice(lo,hi));
+});
 test('Break & Drop · measured reduction, vocal preserved and full rhythm back on the downbeat',async()=>{
  const h=fixture();
  const r=await buildUltraMix({...h.build,prefs:{style:'drop'}});

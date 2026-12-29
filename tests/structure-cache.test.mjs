@@ -22,7 +22,7 @@ function harness(local,account){
   const s=vm.createContext({
     CACHE_VER:cacheVersion,STRUCTURE_VERSION,S:{tracks:[],nextId:1,cur:-1},P:{},setTimeout,
     $:()=>({setAttribute(){},removeAttribute(){}}),ensureCtx(){},cleanName:x=>x,status(){},
-    sha256:async()=> 'hash',readBpmTag(){},localAudioTags(){},embeddedCover(){},renderQueue(){},
+    sha256:async()=> 'hash',readBpmTag(){},readWordCues(){return []},localAudioTags(){},embeddedCover(){},renderQueue(){},
     renderAll(){},showIdle(){},warmPlaylistChroma(){},buttons(){},releaseTrackAssets(){},
     ls:()=> 'no',accountActive:()=>true,
     detectMusicStructure:a=>{events.push('detect');return detectMusicStructure(a)},

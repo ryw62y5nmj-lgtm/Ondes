@@ -137,7 +137,7 @@ const impacts=['cut','gater','roll','scratch','spinback','brake'];
 const textures=['filter-up','filter-down','echo'];
 export const ultraVariation=key=>hash(key)/4294967296;
 export const ULTRA_MOVES=['juggle','false-drop','double-drop','half-time','a-cappella','recall'];
-export const ULTRA_FX=[...ULTRA_MOVES,...impacts,...textures,'vocal-chop'];
+export const ULTRA_FX=[...ULTRA_MOVES,...impacts,...textures,'vocal-chop','toneplay'];
 
 export function ultraWindow(block,type,anchor){
  const n=type==='half-time'?8:type==='juggle'?4:['scratch','spinback','brake'].includes(type)?1:2;
@@ -159,9 +159,33 @@ export function ultraAnchors(type,block){
  // really lands on that boundary, and another verified cell follows.
  return block?.allowExit?[4,8,12,16]:[4,8,12];
 }
-export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,excluded=[],target=2,style='',expressive=false,moveRatings={},memory=[]}={}){
+const protectedSections=new Set(['chorus','drop','intro','outro']);
+const setupGestures=new Set(['scratch','cut','juggle','roll','echo','filter-up','filter-down','recall']);
+const replyGestures=new Set(['scratch','cut','juggle','recall','echo','vocal-chop']);
+
+// Only use labels derived on this master's verified grid. The release time
+// belongs to the source recording, even when the previous cell ends off-grid.
+export function ultraPhrasePlacement(block,type,span){
+ const landings=block.landings||[];
+ const firstBar=Math.floor(span.first/4),lastBar=Math.ceil(span.last/4);
+ for(let bar=firstBar;bar<lastBar;bar++){
+  if(protectedSections.has(landings[bar]?.section))return null;
+ }
+ const bar=span.anchor/4,landing=landings[bar];
+ if(span.last===span.anchor&&landing?.sectionStart&&setupGestures.has(type)){
+  return {phraseRole:'setup',phraseAnchor:span.anchor,section:landing.section};
+ }
+ const first=landings[firstBar];
+ if(first?.sectionStart&&['break','bridge','verse'].includes(first.section)&&
+    lastBar===firstBar+1&&replyGestures.has(type)){
+  return {phraseRole:'response',phraseAnchor:span.anchor,section:first.section};
+ }
+ return {};
+}
+export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,excluded=[],target=2,style='',expressive=false,moveRatings={},memory=[],performanceVersion=4}={}){
  const forbidden=new Set(excluded),last=history.at(-1),selected=[];
  const recent=memory.slice(-3).flat(),n=blocks.length;
+ const sectionAware=performanceVersion>=5&&blocks.some(b=>b.landings?.some(l=>l.section));
  const total=Math.min(n,safeOnly?2:8,Math.max(0,Math.floor(target)));
  if(!total)return selected;
  const prefix=seed+'|'+history.join(',')+'|'+recent.join(',')+'|';
@@ -189,11 +213,14 @@ export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,e
    if(type==='double-drop'&&b.scene==='respiration')continue;
    for(const anchor of ultraAnchors(type,{allowExit:i<n-1&&blocks[i+1]?.out[0]===g[16]})){
     const pos=ultraWindow(b,type,anchor);if(!pos)continue;
+    const phrase=sectionAware?ultraPhrasePlacement(b,type,pos):{};
+    if(!phrase)continue;
     const variant=hash(prefix+':gesture:'+i+':'+type+':'+anchor)%3;
     const division=type==='cut'?2:type==='roll'?(variant===0?.25:.5):type==='gater'?(variant===0?.5:.25):.5;
     const duty=type==='cut'?[.42,.5,.58][variant]:[.48,.58,.68][variant];
     const depth=energy<.5?.58:impacts.includes(type)?.86:.78;
     const cue={type,...pos,variant,scene:b.scene,response,division,depth,duty,fadeSec:.025,edgeSec:.008,side:'instrumental'};
+    if(performanceVersion>=5)Object.assign(cue,{performanceVersion:5},phrase);
     const signature=ultraSignature(cue);
     if(recent.includes(signature))continue;
     const repeated=history.filter(t=>t===type).length+recent.filter(s=>s.startsWith(type+'|')).length;
@@ -212,7 +239,9 @@ export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,e
      (type==='vocal-chop'?(b.scene==='respiration'?.1:-.32):0)+
      (['cut','scratch'].includes(type)?.33:0)+
      (transition?.42:0)+(b.scene==='retour'?(type==='echo'?.16:-.32):0);
-    options.push({i,cue,merit:rand(i+':'+signature)+vote*1.6-repeated*.85-familiar*1.2+contrast*.45+lift});
+    // A real phrase takes precedence over seeded variations of a gesture.
+    const phrasePreference=phrase.phraseRole==='setup'?2.4:phrase.phraseRole==='response'?1.8:0;
+    options.push({i,cue,merit:phrasePreference+rand(i+':'+signature)+vote*1.6-repeated*.85-familiar*1.2+contrast*.45+lift});
    }
   }
   return options;
@@ -237,7 +266,7 @@ export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,e
   const center=ordinary===1?n-1:(slot+.5)*n/ordinary-.5;
   const options=[];
   for(let i=0;i<n;i++){
-   if(chosen.has(i))continue;
+   if(chosen.has(i)||sectionAware&&[...chosen].some(j=>Math.abs(j-i)<2))continue;
    for(const o of candidates(i,safeOnly?textures:[...impacts,'vocal-chop',...textures])){
     const distance=selected.reduce((v,s)=>Math.min(v,Math.max(s.start-o.cue.end,o.cue.start-s.end)/o.cue.beat),Infinity);
     o.merit-=Math.abs(center-i)*.54+(group.includes(o.cue.type)?0:3)+Math.max(0,5-distance)*.6;

@@ -1,6 +1,6 @@
 // Worker-only performance. No file access, donor vocals, global clock changes
 // or extra separations. All edits stay inside a phase-verified four-bar cell.
-import {ULTRA_MOVES,ultraAnchors,ultraWindow,ultraSignature} from './dj-fx-plan.js?v=2612291900';
+import {ULTRA_MOVES,ultraAnchors,ultraWindow,ultraSignature,ultraPhrasePlacement} from './dj-fx-plan.js?v=2612292500';
 
 const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(x,hi));
 const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
@@ -51,6 +51,7 @@ export function placeUltraCue({cue,b,sr,voice,native,offset,drums,bass,hits,seco
   if(['a-cappella','false-drop','double-drop'].includes(type)&&!b.roles.includes('bass'))return null;
   let best=null,score=-Infinity;
   const spans=ultraAnchors(type,b).flatMap(anchor=>{
+   if(cue.phraseAnchor!=null&&anchor!==cue.phraseAnchor)return [];
    const full=ultraWindow(b,type,anchor);
    if(!full)return [];
    if(type!=='vocal-chop')return [full];
@@ -61,7 +62,9 @@ export function placeUltraCue({cue,b,sr,voice,native,offset,drums,bass,hits,seco
   });
   for(const span of spans){
    const {anchor}=span;
-   const candidate={...cue,...span,type};
+   const placement=cue.performanceVersion===5?ultraPhrasePlacement(b,type,span):{};
+   if(!placement||(cue.phraseRole&&cue.phraseRole!==placement.phraseRole))continue;
+   const candidate={...cue,...span,...placement,type};
    if(recent.includes(ultraSignature(candidate)))continue;
    const lo=at(span.start),hi=at(span.end);
    const v=power(voice,offset+lo,offset+hi),d=power(drums,lo,hi);
@@ -127,9 +130,53 @@ export function rememberDrum(b,drums,sr,index){
  return {index,donor:b.donor,start:b.out[k],L:drums.L.slice(start,end),R:drums.R.slice(start,end)};
 }
 
+// Two synchronized drum decks trade short attacks in the open spaces of a
+// four-beat call. Preserve primary downbeats and natural sample pitch even
+// when the measured beat durations are uneven. Only the drum stem is edited.
+function chaseDrums({result,drums,second,hits,secondHits,at,k,lo,hi,sr,variant}){
+ if(!second||!hits?.length||!secondHits?.length)return false;
+ const nearest=(markers,pos)=>{
+  let best=-1,distance=.055*sr;
+  for(const sample of markers){
+   const delta=Math.abs(sample-pos);
+   if(Number.isInteger(sample)&&delta<distance){best=sample;distance=delta}
+  }
+  return best;
+ };
+ const steps=[
+  [[.5,0,true],[1.75,1,false],[2.5,2,true],[3.5,1,false]],
+  [[.75,1,true],[1.5,0,false],[2.5,1,true],[3.25,2,false],[3.75,1,true]],
+  [[.5,0,true],[1.5,1,false],[2.75,2,true],[3.5,1,true]]
+ ][variant];
+ if(!steps)return false;
+ let primary=0,secondary=0;
+ for(const [offset,shape,alternate] of steps){
+  const source=alternate?second:drums;
+  const hit=nearest(alternate?secondHits:hits,at(k+shape));
+  if(hit<0)continue;
+  const start=at(k+offset);
+  const end=Math.min(hi,at(k+offset+.24),at(k+Math.ceil(offset))-Math.round(.01*sr));
+  const size=Math.min(end-start,source.L.length-hit,Math.round(.125*sr));
+  if(size<.025*sr)continue;
+  const strength=power(source,hit,hit+size);
+  if(strength<.003)continue;
+  const beat=at(k+shape),ref=power(drums,beat,Math.min(drums.L.length,beat+size));
+  const gain=clamp(ref/strength,.42,1.3)*(alternate?.82:.67);
+  const attack=Math.max(2,.002*sr),release=Math.max(2,.012*sr);
+  for(let i=0;i<size;i++){
+   const w=smooth(Math.min(i/attack,(size-1-i)/release));
+   const dst=start-lo+i;
+   result.L[dst]+=w*(source.L[hit+i]*gain-result.L[dst]*.74);
+   result.R[dst]+=w*(source.R[hit+i]*gain-result.R[dst]*.74);
+  }
+  if(alternate)secondary++;else primary++;
+ }
+ return primary>0&&secondary>0;
+}
+
 // A brief edge ramp protects each splice. The unedited source is always
 // available for both sides of the splice, even if an earlier hit was moved.
-export function playDrumMove({cue:g,b,drums,second,motif,sr}){
+export function playDrumMove({cue:g,b,drums,second,hits,secondHits,motif,sr}){
  if(!g||!ULTRA_MOVES.includes(g.type)||g.type==='a-cappella')return false;
  const at=beat=>{
   const i=Math.floor(beat),f=beat-i;
@@ -165,7 +212,9 @@ export function playDrumMove({cue:g,b,drums,second,motif,sr}){
   }
  };
  const k=g.first;
- if(g.type==='juggle'){
+ if(g.type==='juggle'&&g.performanceVersion===5){
+  if(g.last-g.first!==4||!b.layer||!chaseDrums({result,drums,second,hits,secondHits,at,k,lo,hi,sr,variant:g.variant??0}))return false;
+ }else if(g.type==='juggle'){
   // Two phase-checked decks answer each other. Each cue contains
   // source beat, position, length and deck. No donor vocal enters.
   if(!second)return false;
@@ -213,6 +262,7 @@ export function playDrumMove({cue:g,b,drums,second,motif,sr}){
  for(let i=0;i<n;i+=4)delta+=(result.L[i]-drums.L[lo+i])**2+(result.R[i]-drums.R[lo+i])**2;
  if(delta<level*level*n*.00001)return false;
  drums.L.set(result.L,lo);drums.R.set(result.R,lo);
+ if(g.type==='juggle'&&g.performanceVersion===5){g.technique='chase';g.partner=b.layer.donor}
  return true;
 }
 

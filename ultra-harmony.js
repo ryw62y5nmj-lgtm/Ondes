@@ -10,7 +10,7 @@ export function ultraHarmonyOk(h){
 // A conservative veto after separation and time stretching. Keep the
 // full-track chroma decision for chords, unpitched speech and noisy stems.
 // Only a prominent, well-resolved note can overturn it.
-function pitchProbe(sr){
+export function pitchProbe(sr){
  const N=4096,fft=makeFFT(N),re=new Float64Array(N),im=new Float64Array(N);
  const step=Math.max(1,Math.round(sr/4096)),rate=sr/step;
  const power=k=>re[k]*re[k]+im[k]*im[k];

@@ -8,7 +8,7 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612272000';
 import {stemGains,zpf,bufferTruePeak,PEAK_CEILING,spectralDeck,limit} from './dsp.js?v=2612292400';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
-import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612270400';
+import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612292500';
 import {applyDjEffect} from './effects.js?v=2612270400';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
@@ -65,7 +65,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612292400'){
+export function createEngine(url='engine-worker.js?v=2612292500'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
