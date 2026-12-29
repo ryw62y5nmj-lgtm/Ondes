@@ -138,9 +138,11 @@ function ultraHarness(invalidate=null){
  return {s,env,signal,events,old,base,notes,nodes,worker:{call:async m=>(ultraOps[m.op]||gmOps[m.op])(m)},calls:()=>calls};
 }
 test('UltraMix complet réellement rendu et programmé malgré les actualisations du compte et annulations GrandMix',async()=>{
- const h=ultraHarness();h.s.refreshView();assert.equal(h.env.GMS.gen,10);
+ const h=ultraHarness(),logs=[];h.s.diagnostic=(name,data)=>logs.push({name,data});h.s.refreshView();assert.equal(h.env.GMS.gen,10);
  await h.s.prepare(5,h.signal.signal,h.worker);
  const p=h.env.P.ultra;
+ const metrics=logs.find(row=>row.name==='ultra-clock')?.data;
+ assert.ok(metrics?.measured>0&&Number.isFinite(metrics.maxMs)&&metrics.over20ms>=0);
  assert.equal(h.env.P.sched,h.old);assert.equal(h.env.S.mix,h.base);assert.ok(p,h.nodes.get('ultraStatus')?.textContent);
  assert.ok(p.plan.donors.length>=1);assert.ok(p.plan.T>=40&&p.plan.T<=90);
  assert.ok(h.calls()>=2&&h.calls()<=ULTRA.maxCalls);assert.ok(h.env.GMS.gen>10);
@@ -276,4 +278,17 @@ test('UltraMix V3 · avis par geste joué, exclusions et mémoire séparés par 
  assert.deepEqual([...s.ultraPrefs().excluded],['juggle']);assert.equal(s.ultraPrefs().moveRatings.scratch,undefined);
  s.cacheUid=()=> 'other';s.refreshView();assert.equal(s.ultraPrefs().memory.length,0);assert.equal(s.ultraPrefs().excluded.length,0);
  s.ACC.access.is_admin=false;s.setUltraExclusion('cut',true);assert.equal(s.ultraPrefs().excluded.length,0);
+});
+test('UltraMix · a delayed audio copy cannot start a stale performance or change A and AutoMix',()=>{
+ const h=ultraHarness(),{P,ctx}=h.env;
+ const pcm=new Float32Array(ctx.sampleRate*8);
+ const r={ok:true,plan:{start:.26,resume:8.26},L:pcm,R:pcm};
+ let writes=0,starts=0;
+ P.gateA.gain.cancelScheduledValues=()=>writes++;
+ const make=ctx.createBufferSource;
+ ctx.createBufferSource=()=>({...make(),start(){starts++}});
+ ctx.createBuffer=()=>({copyToChannel(){ctx.currentTime+=.18}});
+ assert.equal(h.s.scheduleUltra(r,h.old),false);
+ assert.equal(starts,0);assert.equal(writes,0);assert.ok(!P.ultra);
+ assert.equal(P.sched,h.old);
 });

@@ -78,7 +78,7 @@ export function localAccents({L,R,mono,sr,beats,sourceBeats,pattern,gain},clock)
    for(const pos of shape[step]){
     const beat=j+Math.floor(pos),f=pos%1;
     const t=beats[beat]+(beats[beat+1]-beats[beat])*f;
-    const offset=Math.round((t+pulse.at(t)/1000)*sr);
+    const offset=Math.round((t+pulse.beatAt(t)/1000)*sr);
     const hit=kit[(events.length+step)%kit.length];
     if(offset<.15*sr||offset+hit.length>L.length-.15*sr)continue;
     const level=amp*(pos%1===0?1:.73);

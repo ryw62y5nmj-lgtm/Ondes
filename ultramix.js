@@ -1,5 +1,5 @@
 import {melodicReplies,placeUltraCue,rememberDrum,playDrumMove,ultraDuck} from './ultra-performance.js?v=2612291800';
-import {localAccents,localPattern} from './ultra-local.js?v=2612291800';
+import {localAccents,localPattern} from './ultra-local.js?v=2612291810';
 import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
@@ -104,8 +104,8 @@ function replay(x,trace,n,sr){
  for(let i=0;i<n;i++)if(ws[i]>1e-12)out[i]/=ws[i];
  return out;
 }
-function warpBank(bank,sr,out,source,extra=0,roles=ROLES){
- const o0=out[0],o=out.map(t=>t-o0),s=source.map(t=>t-bank.offset),n=Math.round((o.at(-1)+extra)*sr);
+function warpBank(bank,sr,out,source,roles=ROLES){
+ const o0=out[0],o=out.map(t=>t-o0),s=source.map(t=>t-bank.offset),n=Math.round(o.at(-1)*sr);
  const rate=t=>{let i=1;while(i<o.length-1&&t>o[i])i++;return (s[i]-s[i-1])/(o[i]-o[i-1])};
  if(roles.length===ROLES.length){
   const lo=clamp(Math.round(s[0]*sr),0,bank.ref.L.length),hi=clamp(Math.round(s.at(-1)*sr),lo,bank.ref.L.length);
@@ -388,19 +388,27 @@ export function ultraGains(p,t){
 export function ultraSourceAt(p,t){return clamp(p.start+t,p.start,p.end)}
 
 const median=v=>{const x=[...v].sort((a,b)=>a-b);return x.length?x[Math.floor(x.length/2)]:NaN};
+// Signed errors in ms. A beat cannot borrow an onset from the adjacent
+// pulse, even at double tempo. Missing evidence is distinct from zero.
+function attackOffsets(onsets,beats,sr,inspect=false){
+ return beats.map((t,i)=>{
+  if(t<.035||!onsets.length)return NaN;
+  const dt=onsets[nearest(onsets,t*sr)]/sr-t;
+  const interval=dt>0?beats[i+1]-t:t-beats[i-1];
+  // Inspect right up to the offbeat for a contradiction, never use that
+  // broad window to move an attack.
+  const period=interval||beats[1]-beats[0];
+  const radius=inspect?.5*period:Math.min(.1,.45*period);
+  return Math.abs(dt)<=radius?dt*1000:NaN;
+ });
+}
 // Independent measured drum attacks versus the declared beat clock.
 // A syncopated/missing quarter is inconclusive, not a phase error;
 // repeated reliable offsets or insufficient evidence reject the donor.
 export function ultraPhaseEvidence(onsets,beats,sr){
- const windows=[];
+ const windows=[],offsets=attackOffsets(onsets,beats,sr);
  for(let q=0;q<4;q++){
-  const errors=[];
-  for(const t of beats.slice(Math.floor(q*(beats.length-1)/4),Math.floor((q+1)*(beats.length-1)/4))){
-   const sample=t*sr;
-   if(sample<.035*sr||!onsets.length)continue;
-   const o=onsets[nearest(onsets,sample)],ms=(o-sample)*1000/sr;
-   if(Math.abs(ms)<=100)errors.push(ms);
-  }
+  const errors=offsets.slice(Math.floor(q*(beats.length-1)/4),Math.floor((q+1)*(beats.length-1)/4)).filter(Number.isFinite);
   const center=median(errors),support=errors.filter(x=>Math.abs(x-center)<=22).length;
   windows.push({ms:center,support,ok:support>=2});
  }
@@ -421,7 +429,30 @@ export function ultraAttackClock(onsets,beats,sr){
   const errors=points.map(w=>Math.abs(w.ms-at(w.t))),inliers=errors.filter(e=>e<=22);
   return {at,center,slope,support:inliers.length,loss:inliers.reduce((a,b)=>a+b,0)+Math.abs(slope)*.3};
  }).filter(x=>x.support>=3&&beats.every(t=>Math.abs(x.at(t))<=95)).sort((a,b)=>b.support-a.support||a.loss-b.loss);
- return models[0]||null;
+ const model=models[0];if(!model)return null;
+ // Preserve the robust line for a lone fill or a missing kick. A sequence
+ // of corroborating hits can depart from it for a whole bar, or less.
+ // A repeated pulse outside the correction range is not a silent bar.
+ // Do not infer the beat from the three remaining bars in this case.
+ const observed=attackOffsets(onsets,beats,sr,true);
+ if(observed.some((ms,i)=>Math.abs(ms)>100&&
+    [i+1,i+2].every(j=>Math.abs(observed[j])>100&&Math.abs(Math.abs(observed[j])-Math.abs(ms))<=22)))return null;
+ const raw=attackOffsets(onsets,beats,sr);
+ const floorMs=Math.max(3,32000/sr);
+ const offsets=raw.map((ms,i)=>{
+  const predicted=model.at(beats[i]);
+  const agrees=j=>Math.abs(raw[j]-ms)<=20;
+  const backed=agrees(i-1)||agrees(i+1)||
+   raw.filter((_,j)=>j%4===i%4&&agrees(j)).length>=3;
+  // Shared downbeats must resolve identically from either side. Each
+  // window has padded audio at the edge, but only one sees the next beat.
+  const boundary=(i===0||i===raw.length-1)&&Number.isFinite(ms);
+  const phase=backed||boundary?ms:predicted;
+  return Math.abs(phase)<=floorMs?0:phase;
+ });
+ // Use the very same beat corrections for the primary and secondary
+ // banks, including interpolated subdivisions and local percussive hits.
+ return {...model,beatAt:t=>interp(beats,offsets,t)};
 }
 // Local recovery uses the displayed tempo only as a hypothesis. The
 // audio must independently support a full four-bar cell. No global
@@ -496,17 +527,28 @@ function recoverGridPCM(m){
 function donorAnchors(bank,b,sr,native=null){
  const source=b.warpSource.map(t=>t-bank.offset),clock=ultraAttackClock(bank.onsets,source,sr);
  if(!clock)throw Error('attaques donneur insuffisamment stables');
- const anchored=b.warpSource.map((t,i)=>{
-  const j=Math.min(i,b.warpSource.length-2),rate=(b.warpSource[j+1]-b.warpSource[j])/(b.warpOut[j+1]-b.warpOut[j]);
-  const target=native?native.at(b.warpOut[i]):0;
-  return t+(clock.at(source[i])-target*rate)/1000;
- });
- if(!compatibleRates(b.warpOut,anchored,ULTRA.protectedStretch))throw Error('étirement local hors limites');
- return anchored;
+ // Map measured attacks to measured attacks. The audio buffer boundaries
+ // are fixed on A's native clock, independently of the beat correction.
+ const hits=b.warpSource.map((t,i)=>t+clock.beatAt(source[i])/1000);
+ const goals=b.warpOut.map(t=>t+(native?native.at(t)/1000:0));
+ if(!compatibleRates(goals,hits,ULTRA.protectedStretch))throw Error('étirement local hors limites');
+ const start=b.warpOut[0],end=b.warpOut.at(-1);
+ const out=goals.slice(),input=hits.slice();
+ out[0]=start;out[out.length-1]=end;
+ input[0]=interp(goals,hits,start);input[input.length-1]=interp(goals,hits,end);
+ return {out,input,targets:goals.map(t=>t-start)};
 }
-function relativePhase(native,donor){
- const paired=native.windows.map((a,i)=>a.ok&&donor.windows[i].ok?donor.windows[i].ms-a.ms:NaN).filter(Number.isFinite);
- return paired.length>=3&&Math.abs(median(paired))<=18&&paired.filter(x=>Math.abs(x)>28).length<=1;
+// Check the rendered drums against A, before intentional cuts. A median
+// can hide one displaced bar, or alternate early and late beats.
+function checkRenderedClock(hits,targets,sr){
+ const evidence=ultraPhaseEvidence(hits,targets,sr);
+ const errors=attackOffsets(hits,targets,sr).slice(0,-1).map(Math.abs);
+ const offBeat=errors.filter(x=>x>20);
+ const repeated=errors.some((x,i)=>x>20&&errors[i-1]>20);
+ const valid=evidence.valid&&Math.abs(evidence.center)<=18&&!repeated&&offBeat.length<=2&&
+  evidence.windows.every(w=>!w.ok||Math.abs(w.ms)<=22);
+ return {valid,measured:errors.filter(Number.isFinite).length,over20ms:offBeat.length,
+  maxMs:Math.max(0,...errors.filter(Number.isFinite))};
 }
 function stemBank(m){
  const {sampleCount,sr,offset,gain}=m;
@@ -541,6 +583,22 @@ function availableRoles(block,warped,bank,sr){
  if(!audibleRole(warped.drums,bank.gain,sr))throw Error('batterie donneur inaudible');
  return block.roles.filter(role=>role==='drums'||audibleRole(warped[role],bank.gain,sr));
 }
+// Keep separation context on both sides, but play each sample from its
+// phase-checked owner exactly once. Smooth only a discontinuity at the cut,
+// without shifting time, overwriting an attack or summing a second kick.
+function joinCore(dst,src,at,sr){
+ const length=Math.min(src.length,dst.length-at);
+ dst.set(src.subarray(0,length),at);
+ const n=Math.min(at,length,Math.round(.003*sr));
+ if(n<2)return;
+ const step=dst[at]-dst[at-1];
+ const neighbour=Math.max(Math.abs(dst[at-1]-dst[at-2]),Math.abs(dst[at+1]-dst[at]));
+ if(Math.abs(step)<=Math.max(.0005,neighbour*2))return;
+ for(let i=0;i<n;i++){
+  const delta=.5*step*(1-smooth(i/(n-1)));
+  dst[at-1-i]+=delta;dst[at+i]-=delta;
+ }
+}
 function renderChunk(m,banks){
  const {sr,plan,from,to,offset,gainA,sampleCount}=m,n=Math.round(to*sr)-Math.round(from*sr);
  const A=unpackStems(m.stemPCM,sampleCount,ALL_ROLES,'Pistes A');
@@ -570,10 +628,9 @@ function renderChunk(m,banks){
  }
  for(const b of p.blocks){
   const bs=Math.round(b.out[0]*sr),be=Math.round(b.out.at(-1)*sr);
-  if(be<=clip0||bs>=clip0+n)continue;
-  const owns=bs>=clip0&&be<=clip0+n;
+  if(bs<clip0||be>clip0+n)continue;
   const keepNative=reason=>{
-   b.roles=[];if(owns)resolved.push({start:b.out[0],donor:b.donor,roles:[],reason});
+   b.roles=[];resolved.push({start:b.out[0],donor:b.donor,roles:[],reason});
    for(let i=Math.max(0,bs-clip0);i<Math.min(n,be-clip0);i++){
     const k=base+i;
     // At the end the protected original voice/bass are added back once.
@@ -586,24 +643,21 @@ function renderChunk(m,banks){
   try{
   const bank=banks.get(b.donor);if(!bank)throw Error('banque absente');
   const {reference=aOns,model:nativeModel=null}=nativeClocks.get(b)||{};
-  if(owns&&!nativeModel)throw Error('grille de A non confirmée');
-  const nativeClock=nativeModel?{at:t=>nativeModel.at(p.start+t-offset)}:null;
+  if(!nativeModel)throw Error('grille de A non confirmée');
+  const nativeClock={at:t=>nativeModel.beatAt(p.start+t-offset)};
   // Every source uses its own measured attacks against the same A clock.
   // The secondary drums are analysed for alignment but never summed.
   const prepare=(source,owner,requested)=>{
    const anchors=donorAnchors(owner,source,sr,nativeClock);
-   const audio=warpBank(owner,sr,source.warpOut,anchors,0,requested);
+   const audio=warpBank(owner,sr,anchors.out,anchors.input,requested);
    const valid=availableRoles({roles:requested},audio,owner,sr);
-   let proof;
-   if(owns){
-    const hits=strongOnsets(audio.drums.L,audio.drums.R,sr);
-    const common=source.warpOut.filter(t=>b.out.some(x=>Math.abs(x-t)<1e-6));
-    const native=ultraPhaseEvidence(reference,common.map(t=>p.start+t-offset),sr);
-    const donor=ultraPhaseEvidence(hits,common.map(t=>t-source.warpOut[0]),sr);
-    const all=ultraPhaseEvidence(hits,source.warpOut.map(t=>t-source.warpOut[0]+nativeClock.at(t)/1000),sr);
-    if(!all.valid||Math.abs(all.center)>18||(!relativePhase(native,donor)&&native.windows.filter(w=>w.ok).length>=3&&donor.windows.filter(w=>w.ok).length>=3))throw Error('calage de phrase non confirmé : '+source.donor);
-    proof={start:b.out[0],donor:source.donor,native,warped:donor};
-   }
+   const hits=strongOnsets(audio.drums.L,audio.drums.R,sr);
+   const common=source.warpOut.filter(t=>b.out.some(x=>Math.abs(x-t)<1e-6));
+   const native=ultraPhaseEvidence(reference,common.map(t=>p.start+t-offset),sr);
+   const donor=ultraPhaseEvidence(hits,common.map(t=>t-source.warpOut[0]),sr);
+   const alignment=checkRenderedClock(hits,anchors.targets,sr);
+   if(!alignment.valid)throw Error('calage de phrase non confirmé : '+source.donor);
+   const proof={start:b.out[0],donor:source.donor,native,warped:donor,alignment};
    return {audio,valid,proof};
   };
   let secondDrums;
@@ -618,16 +672,19 @@ function renderChunk(m,banks){
     for(const role of tonal.valid)if(role!=='drums'){
      warped[role]=tonal.audio[role];gains[role]=secondary.gain;roles.push(role);
     }
-    if(owns&&roles.length>1){proof.layer=tonal.proof;secondDrums=tonal.audio.drums}
+    if(roles.length>1){proof.layer=tonal.proof;secondDrums=tonal.audio.drums}
    }catch(e){
     if(!musicalFailure(e))throw e;
-    if(owns)proof.heldReason=e.message;
+    proof.heldReason=e.message;
    }
   }
-  if(owns)phase.push(proof);
+  phase.push(proof);
+  // All edits (including stored motifs) use A's actual interior beats.
+  // Preserve the first/last sample for the native joins and chunk lookup.
+  b.out=b.out.map((t,i)=>i===0||i===b.out.length-1?t:t+nativeClock.at(t)/1000);
   const lo=clamp(base+bs-clip0,0,A.drums.L.length),hi=clamp(lo+be-bs,lo,A.drums.L.length);
   if(p.adaptive&&roles.includes('other')){
-   b.replies=owns?melodicReplies({b,voice:A.vocals,native:original,other:warped.other,offset:lo,sr}):[];
+   b.replies=melodicReplies({b,voice:A.vocals,native:original,other:warped.other,offset:lo,sr});
    if(!b.replies.length)roles.splice(roles.indexOf('other'),1);
   }
   const levels={};
@@ -636,7 +693,7 @@ function renderChunk(m,banks){
    levels[role]=gains[role]*10**(clamp(20*Math.log10(Math.max(.003,a)/d),-4,4)/20);
   }
   b.roles=roles;
-  if(owns)resolved.push({start:b.out[0],donor:b.donor,roles,replies:b.replies});
+  resolved.push({start:b.out[0],donor:b.donor,roles,out:b.out,replies:b.replies});
   // Follow each actual source across a change in instrumentation.
   const idx=p.blocks.indexOf(b),prev=p.blocks[idx-1],next=p.blocks[idx+1];
   const source=(cell,role)=>role!=='drums'&&cell.layer?cell.layer:cell;
@@ -650,10 +707,9 @@ function renderChunk(m,banks){
    const seam=seams[role];
    return Math.min(seam?.left?smooth((t-b.out[0])/.009):1,seam?.right?smooth((b.out.at(-1)-t)/.009):1);
   };
-  // Only a cell owned by this chunk can play a gesture. Its overlap
-  // neighbours must stay dry. Keep just one beat across chunk boundaries.
+  // Keep just one beat across chunk boundaries.
   let action=null;
-  if(owns&&limit>appliedGestures.length){
+  if(limit>appliedGestures.length){
    const motif=memory?.motif&&idx-memory.motif.index>=2?memory.motif:null;
    if(memory&&!memory.motif)memory.motif=rememberDrum(b,warped.drums,sr,idx);
    const cue=p.gestures.find(g=>g.start>=b.out[0]&&g.end<=b.out.at(-1));
@@ -721,8 +777,9 @@ function verifyBankBlocks(bank,blocks,sr){
    const signature=JSON.stringify([b.warpSource,b.warpOut.map(t=>t-b.warpOut[0]),b.roles]);
    const same=checked.get(signature);
    if(same){roles.push({...same,start:b.out[0],donor:b.donor});continue}
-   const warped=warpBank(bank,sr,b.warpOut,donorAnchors(bank,b,sr),0,b.roles);
-   const evidence=ultraPhaseEvidence(strongOnsets(warped.drums.L,warped.drums.R,sr),b.warpOut.map(t=>t-b.warpOut[0]),sr);
+   const anchors=donorAnchors(bank,b,sr);
+   const warped=warpBank(bank,sr,anchors.out,anchors.input,b.roles);
+   const evidence=checkRenderedClock(strongOnsets(warped.drums.L,warped.drums.R,sr),anchors.targets,sr);
    if(!evidence.valid)throw Error('calage donneur non confirmé');
    roles.push({start:b.out[0],donor:b.donor,roles:availableRoles(b,warped,bank,sr),roleRms:Object.fromEntries(b.roles.map(k=>[k,rms(warped[k].L,warped[k].R)*bank.gain]))});
    checked.set(signature,roles.at(-1));
@@ -908,6 +965,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    for(const entry of entries||[]){
     const b=blocks.find(b=>b.out[0]===entry.start);
     if(!b)continue;
+    if(entry.out)b.out=entry.out;
     if(entry.replies)b.replies=entry.replies;
     if(entry.roleRms)b.roleRms={...b.roleRms,...entry.roleRms};
     if(entry.reason){b.reason=entry.reason;log('UltraMix · piste conservée sur A · '+entry.reason)}
@@ -1001,16 +1059,11 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const sampleCount=x.L.length;
    if(!validStems(stems,sampleCount))throw Error('Pistes A incomplètes avant rendu');
    const stemPCM=packStems(stems,ALL_ROLES),originalPCM=[pcmBuffer(x.L),pcmBuffer(x.R)];
-   const r=await engine.call({op:'ultraChunk',sr,plan:p,gestureLimit:Math.max(0,p.gestures.length-appliedGestures.length),gestureHistory:[...recent,...appliedGestures.map(g=>g.type)],usedGestures:appliedGestures.map(g=>g.type),stemPCM,originalPCM,sampleCount,offset:x.offset,from:c.from,to:c.to,gainA},copyTransport?[]:[...new Set([...originalPCM,...transferPCM(stemPCM,separate.ownsBuffers)])]);check(p.start);pPhase.push(...r.phase);appliedGestures.push(...(r.appliedGestures||[]));resolveRoles(p.blocks,r.resolved);
-   const off=Math.round(c.from*sr),end=Math.min(N,off+r.L.length);
+   const r=await engine.call({op:'ultraChunk',sr,plan:p,gestureLimit:Math.max(0,p.gestures.length-appliedGestures.length),gestureHistory:[...recent,...appliedGestures.map(g=>g.type)],usedGestures:appliedGestures.map(g=>g.type),stemPCM,originalPCM,sampleCount,offset:x.offset,from:c.coreFrom,to:c.coreTo,gainA},copyTransport?[]:[...new Set([...originalPCM,...transferPCM(stemPCM,separate.ownsBuffers)])]);check(p.start);pPhase.push(...r.phase);appliedGestures.push(...(r.appliedGestures||[]));resolveRoles(p.blocks,r.resolved);
+   const off=Math.round(c.coreFrom*sr);
+   if(r.L.length!==Math.round(c.coreTo*sr)-off||r.R.length!==r.L.length)throw Error('durée de phrase UltraMix incohérente');
    clickRef=Math.max(clickRef,r.nativeClicks);
-   // Only the overlap needs a per-sample blend on the UI thread.
-   const join=i?Math.min(end,Math.ceil((c.coreFrom+ULTRA.overlap)*sr)):off;
-   for(let j=off;j<join;j++){
-    const w=smooth((j/sr-c.from)/Math.max(.001,c.coreFrom+ULTRA.overlap-c.from));
-    L[j]=L[j]*(1-w)+r.L[j-off]*w;R[j]=R[j]*(1-w)+r.R[j-off]*w;
-   }
-   L.set(r.L.subarray(join-off,end-off),join);R.set(r.R.subarray(join-off,end-off),join);
+   joinCore(L,r.L,off,sr);joinCore(R,r.R,off,sr);
   }
   const active=p.blocks.filter(b=>b.roles.length);
   if(!active.length)return bad('aucune phrase calée après vérification des attaques');

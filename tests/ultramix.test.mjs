@@ -671,3 +671,92 @@ test('V3 · automatic melodic replies require a sustained vocal rest and return 
   }
  }
 });
+
+// Timing regressions use an independent peak picker on the final waveform.
+// The nominal grids stay perfectly straight even when the attacks move.
+const srPulse=8000;
+function pulseFixture(delayA,delayC=()=>0){
+ const make=(key,delay)=>{
+  const t=track(key),x=new Float32Array(180*srPulse);
+  for(const [i,t0] of t.analysis.grid.beats.entries()){
+   const start=Math.round((t0+delay(i)/1000)*srPulse);
+   for(let j=0;j<.05*srPulse;j++)if(start+j>=0)
+    x[start+j]=.48*Math.sin(2*Math.PI*95*j/srPulse)*Math.exp(-j/(.011*srPulse));
+  }
+  const buffer={length:x.length,duration:180,sampleRate:srPulse,numberOfChannels:1,getChannelData:()=>x};
+  return {...t,x,buffer,load:async()=>buffer};
+ };
+ const silent=n=>({L:new Float32Array(n),R:new Float32Array(n)});
+ const separate=async(L,R)=>({drums:{L,R},bass:silent(L.length),other:silent(L.length),vocals:silent(L.length)});
+ return {A:make('A',delayA),B,candidates:[make('C',delayC)],engine:{call:async m=>ultraOps[m.op](m)},separate,
+  earliest:30,exitLimit:155,chroma:new Map([['A',chroma(1)],['C',chroma(1)]]),prefs:{style:'auto',excluded:ULTRA_FX}};
+}
+const firstBar=i=>i%16<4;
+const secondBar=i=>i%16>=4&&i%16<8;
+function pulsePeak(samples,t){
+ const a=Math.round(t*srPulse),radius=Math.round(.145*srPulse);
+ let peak=a;
+ for(let i=a-radius;i<=a+radius;i++)if(Math.abs(samples[i])>Math.abs(samples[peak]))peak=i;
+ assert.ok(Math.abs(samples[peak])>.08,'missing attack at '+t);
+ return peak;
+}
+test('UltraMix · align successive attacks when one bar disagrees with the other three',async()=>{
+ for(const [a,c] of [
+  [i=>secondBar(i)?68:0,()=>0],
+  [i=>secondBar(i)?68:0,i=>secondBar(i)?-54:0],
+  [i=>i%4<2?32:-32,()=>0],
+  [i=>firstBar(i)?-68:0,()=>0],
+  [()=>0,i=>firstBar(i)?-68:0]
+ ]){
+  const h=pulseFixture(a,c),r=await buildUltraMix(h);
+  assert.ok(r.ok,r.why);
+  const p=r.plan,base=Math.round(p.start*srPulse);
+  assert.equal(p.verifiedSec,p.T);assert.ok(p.T>=60);
+  assert.ok(r.metrics.cloudCalls<=5&&r.metrics.requestSec<=120);
+  assert.ok(p.resume<=h.exitLimit-ULTRA.margin);
+  for(let t=2;t<p.T-2;t+=.5){
+   const err=pulsePeak(r.L,t)+base-pulsePeak(h.A.x,t+p.start);
+   assert.ok(Math.abs(err)<=.020*srPulse,'drift at '+t+' s = '+1000*err/srPulse+' ms');
+  }
+  for(const proof of r.metrics.phase)assert.ok(proof.alignment.valid&&proof.alignment.measured>=12);
+ }
+});
+test('UltraMix · no nominal-grid ghost kick where two separation windows meet',async()=>{
+ const h=pulseFixture(()=>68),r=await buildUltraMix(h);
+ assert.ok(r.ok,r.why);assert.ok(r.plan.chunks.length>=2);
+ for(const {coreFrom:t} of r.plan.chunks.slice(1)){
+  for(const channel of [r.L,r.R]){
+   const edge=Math.round(t*srPulse);
+   assert.ok(channel.slice(edge-80,edge+200).every(v=>Math.abs(v)<.005),'unshifted hit at '+t);
+   assert.ok(Math.abs(pulsePeak(channel,t)-edge-.068*srPulse)<.012*srPulse);
+  }
+ }
+ const base=Math.round(r.plan.resume*srPulse);
+ assert.deepEqual(r.L.slice(-200),h.A.x.slice(base-200,base));
+});
+test('UltraMix · local accents and performed cuts follow the same measured A clock',async()=>{
+ const h=pulseFixture(i=>secondBar(i)?68:0);
+ const local=await buildLocalUltra({...h,prefs:{style:'bass'}});
+ assert.ok(local.ok,local.why);assert.equal(local.metrics.cloudCalls,0);
+ const base=Math.round(local.plan.start*srPulse);
+ const added=t=>local.L.slice(Math.round(t*srPulse),Math.round((t+.04)*srPulse))
+  .some((x,i)=>Math.abs(x-h.A.x[base+Math.round(t*srPulse)+i])>.0001);
+ assert.ok(added(3.068));assert.equal(added(3),false);
+ const wet=await buildUltraMix({...pulseFixture(()=>54),prefs:{style:'performance',excluded:ULTRA_FX.filter(t=>t!=='cut')}});
+ assert.ok(wet.ok,wet.why);assert.equal(wet.plan.gestures.length,1);
+ const g=wet.plan.gestures[0];assert.equal(g.type,'cut');
+ for(const t of [g.start,g.end])assert.ok(Math.abs(t-Math.round(2*t)/2-.054)<.006);
+});
+test('UltraMix · repeated attacks beyond the correctable range are not treated as a silent bar',async()=>{
+ const {ultraAttackClock}=await import('../ultramix.js');
+ for(const [bpm,delay] of [[120,.235],[200,.136]]){
+  const beats=Array.from({length:17},(_,i)=>1+60*i/bpm);
+  const hits=Int32Array.from(beats,(t,i)=>Math.round((t+(secondBar(i)?delay:0))*srPulse));
+  assert.equal(ultraAttackClock(hits,beats,srPulse),null);
+ }
+ const displaced=i=>secondBar(i)?136:0;
+ const r=await buildUltraMix(pulseFixture(displaced));
+ assert.equal(r.ok,false);assert.match(r.why,/aucune phrase calée/);
+ const local=await buildLocalUltra(pulseFixture(displaced));
+ assert.equal(local.ok,false);
+});
