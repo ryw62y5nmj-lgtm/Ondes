@@ -4,7 +4,7 @@ import {createPaper4d} from './paper4d.js?v=2612272311';
 // texture experiment keeps its administrator-only preference.
 export function createAppearance({root,panel,toggle,read,write,nightButton,themeColor}){
   const texture=createPaper4d({root,panel,toggle,read:(k)=>read(k)??'1',write});
-  const palettes={studio:['#f5ecda','#202626']};
+  const palettes={studio:['#f7e6d1','#141f1d']};
   let uid=null,skin='studio',dark=false,admin=false;
   function paint(){
     root.dataset.skin=skin;
@@ -17,6 +17,8 @@ export function createAppearance({root,panel,toggle,read,write,nightButton,theme
     if(themeColor)themeColor.content=palettes[skin][Number(dark)];
   }
   toggle.addEventListener('change',paint);
+  const seek=root.ownerDocument.getElementById('seek');
+  seek.addEventListener('input',()=>paintProgress(seek));
 
   nightButton.addEventListener('click',()=>{
     if(!uid)return;
@@ -46,12 +48,19 @@ export function displayDecks(current,next,key){
   label('currentKey',current?key:'');
   el('view-lecture').classList.toggle('no-track',!current);
 }
+// Use the range's actual value for keyboard, touch and playback. Only the
+// thumb track is invalidated, with no extra timer or layout measurement.
+function paintProgress(seek){
+  const progress=(100 * seek.valueAsNumber / (Number(seek.max)||1)).toFixed(1)+'%';
+  if(seek.style.getPropertyValue('--played')!==progress)seek.style.setProperty('--played',progress);
+}
 let lastFrame=-1;
 export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc,playing,format}){
   if(el('view-lecture').hidden)return;
   const stamp=performance.now();
   if(lastFrame>0&&stamp-lastFrame<85)return;
   lastFrame=stamp;
+  paintProgress(el('seek'));
   const t=globalThis.OndesLanguage?.text??(x=>x);
   let caption='';
   if(current){

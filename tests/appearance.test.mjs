@@ -130,6 +130,11 @@ async function checkUI(){
           if(skin==='studio'){
             const cards=['deckA','deckB'].map(id=>w.getComputedStyle($(id)));
             const activeTab=w.getComputedStyle($('tab-lecture'));
+            check(cards.every((card,i)=>card.backgroundImage.includes('ondes-glass-'+(i?'b':'a')+'-'+tone+'.webp')),tag+' glass rims');
+            check(w.getComputedStyle($('ondesNavigation'),'::after').backgroundImage.includes('ondes-paper-'+tone+'.webp'),tag+' layered navigation');
+            check(activeTab.backgroundImage.includes('ondes-tab-'+tone+'.webp'),tag+' raised paper tab');
+            check(rect('play').bottom<rect('ondesNavigation').top&&rect('tryMix').top>rect('play').bottom,tag+' player clearance');
+            check(rect('seek').height>=44&&rect('prev').height>=44&&rect('next').height>=44,tag+' transport touch targets');
             check(activeTab.backgroundColor!==w.getComputedStyle($('tab-mix')).backgroundColor&&activeTab.boxShadow!=='none',tag+' active paper tab');
             check(w.getComputedStyle($('outTempo')).fontVariantNumeric.includes('tabular-nums'),tag+' stable tempo digits');
             check(cards[0].backgroundColor!==cards[1].backgroundColor&&cards.every(c=>c.backgroundColor!=='rgba(0, 0, 0, 0)'&&parseFloat(c.borderTopWidth)>=2&&parseFloat(c.borderRadius)>=18&&c.boxShadow!=='none'&&c.backgroundImage.includes('linear-gradient')),tag+' tinted glass decks');
@@ -161,10 +166,32 @@ async function checkUI(){
       check(colors.size===2,code+' palettes '+[...colors]);
     }
   }
+  $('seek').max='200';$('seek').value='50';$('seek').dispatchEvent(new w.Event('input'));
+  check($('seek').style.getPropertyValue('--played')==='25.0%','seek pointer feedback');
+  $('seek').value='100';
   select('settingsLanguage','fr-FR');await wait();
   check($('tab-settings').textContent.trim()==='Réglages'&&$('authLogin').textContent==='Se connecter','French restored');
   w.appearance.displayClock({now:4,current:c,next,gm:{audibleStart:7,tG1:22},pos:0,bPos:0,va:1,vb:0,playing:true,format:()=> '0:03'});
+  check($('seek').style.getPropertyValue('--played')==='50.0%','playback updates seek fill');
   check($('skinClock').textContent==='GrandMix dans 0:03'&&!visible('tapeDeck'),'paper playback clock');
+  // Verify that the actual files decode, even when a CSS fallback is visible.
+  const surfaces=['vinyl',...['day','night'].flatMap(tone=>
+    ['glass-a','glass-b','paper','tab','grain'].map(part=>part+'-'+tone))];
+  await Promise.all(surfaces.map(async name=>{
+    const img=new w.Image();img.src='/assets/ondes-'+name+'.webp';
+    await img.decode();check(img.naturalWidth>0,'surface '+name);
+  }));
+  check((await d.fonts.load('700 16px Nunito')).length>0,'local player font');
+  for(const [width,height,top,bottom] of [[320,568,0,0],[393,852,59,34],[568,320,0,0],[844,390,0,21]]){
+    frame.width=width;frame.height=height;
+    root.style.setProperty('--safe-top',top+'px');root.style.setProperty('--safe-bottom',bottom+'px');
+    await wait();
+    const tag=width+'x'+height,nav=rect('ondesNavigation');
+    check(rect('paper4dNight').top>=top-1&&nav.bottom<=height-bottom+1,tag+' safe areas');
+    check(Math.max(rect('deckA').bottom,rect('play').bottom)<=nav.top-8,tag+' controls above navigation');
+    check(root.scrollWidth<=width+1&&rect('deckB').right<=width,tag+' fits screen');
+  }
+  root.style.removeProperty('--safe-top');root.style.removeProperty('--safe-bottom');
   ui.sync({active:false});check(!visible('paper4dNight')&&root.dataset.tone==='day','logout');
   ui.sync({...account,uid:'second'});check(root.dataset.skin==='studio'&&root.dataset.tone==='day','second user');
   prefs.set('skin-'+account.uid,'tape');ui.sync(account);check(root.dataset.skin==='studio'&&root.dataset.tone==='night','legacy skin ignored, night restored');
@@ -189,7 +216,7 @@ async function checkUI(){
   return {failures,sizes};
 }
 const chrome=process.env.ONDES_CHROME||(process.env.GITHUB_ACTIONS==='true'&&process.platform==='linux'?'google-chrome':null);
-test('Chrome · Studio papier × 2 modes × 10 langues, quatre onglets, 320 et 390 px',
+test('Chrome · Papier et verre, jour et nuit, 10 langues, 4 onglets, portrait et paysage',
  {skip:chrome?false:'Définir ONDES_CHROME pour tester les interfaces',timeout:85000},async()=>{
   const profile=await mkdtemp(join(tmpdir(),'ondes-ui-'));
   const html=(await read('index.html')).replace(/<script type="module" src="[^"]+"><\/script>/g,'')
@@ -216,8 +243,8 @@ test('Chrome · Studio papier × 2 modes × 10 langues, quatre onglets, 320 et 3
       res.setHeader('content-type','text/javascript');
       return res.end('export function onAuth(){} export async function loadPublicConfig(){} export async function currentUser(){return null}');
     }
-    if(/^(?:[a-z0-9-]+[.](?:js|css)|assets\/[a-z0-9-]+[.](?:svg|png))$/.test(file)){
-      res.setHeader('content-type',({js:'text/javascript',css:'text/css',svg:'image/svg+xml',png:'image/png'})[file.split('.').pop()]);
+    if(/^(?:[a-z0-9-]+[.](?:js|css)|assets\/[a-z0-9-]+[.](?:svg|png|webp|woff2))$/.test(file)){
+      res.setHeader('content-type',({js:'text/javascript',css:'text/css',svg:'image/svg+xml',png:'image/png',webp:'image/webp',woff2:'font/woff2'})[file.split('.').pop()]);
       try{return res.end(await read(file,null))}catch{}
     }
     res.writeHead(404).end();

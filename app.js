@@ -1,5 +1,5 @@
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
-import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612281742';
+import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612291630';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
@@ -1745,7 +1745,7 @@ function drawWave(cv,tr,pos,accent,from,to,ov=null){
         g.globalAlpha=1;continue}
       const hh=Math.max(1*d,Math.min(1,v)*(h-8*d)*Math.max(0.04,sm.vol));g.fillStyle=tone;g.fillRect(x,(h-hh)/2,bw,hh);continue}
     const hh=Math.max(2*d,Math.min(1,v)*(h-8*d));
-    g.fillStyle=tone;g.globalAlpha=played||pos==null?1:.73;
+    g.fillStyle=tone;g.globalAlpha=played||pos==null?1:.91;
     g.fillRect(x,(h-hh)/2,bw,hh);g.globalAlpha=1;
   }
   if(env.length>1){ // volume de ce titre dans le mélange (fondus et coupes)
@@ -2064,8 +2064,8 @@ function frame(){
   $('gainA').style.width=Math.round(100*clamp(va,0,1))+'%';$('gainB').style.width=Math.round(100*clamp(vb,0,1))+'%';
   $('deckA').style.setProperty('--level',String(clamp(va,0,1)));$('deckB').style.setProperty('--level',String(clamp(vb,0,1)));
   $('deckA').classList.toggle('disc-spinning',S.playing&&!paused);$('deckB').classList.toggle('disc-spinning',S.playing&&!paused&&inside&&vb>0.001);
+  const d=a.duration||1;if(+$('seek').max!==d)$('seek').max=d;if(!S.seeking)$('seek').value=pos;
   displayClock({now:ctx?.currentTime||0,active:mixEnabled(),current:a,next:nxt,pos,bPos,va,vb,gm:GMS.sched,ultra:P.ultra,sc,playing:S.playing&&!paused,format:time});
-  const d=a.duration||1;if(+$('seek').max!==d)$('seek').max=d;if(document.activeElement!==$('seek')&&!S.seeking)$('seek').value=pos;
   $('elapsed').textContent=time(pos);$('duration').textContent=time(d);
   const ovA=pl&&m.i===S.cur?waveOverlay(pl,'A'):null,ovB=pl&&nxt&&m.j===S.nextIdx?waveOverlay(pl,'B'):null;
   drawWave($('wave'),a,pos,'#76ddf8',pl&&m.i===S.cur?pl.exit.time:null,pl&&m.i===S.cur?pl.exit.time+pl.T:null,ovA);drawGmBand($('wave'),a);
