@@ -43,7 +43,7 @@ Basse|Bass|Bajo|Бас|贝斯|ベース|베이스|الباس|बेस
 Voix|Vocals|Voces|Вокал|人声|ボーカル|보컬|الغناء|आवाज़
 Mélodies|Melodies|Melodías|Мелодии|旋律|メロディー|멜로디|الألحان|धुनें
 AutoMix : 19–30 s, calcul local|AutoMix · 19–30 s, processed locally|AutoMix · 19–30 s, cálculo local|AutoMix · 19–30 с, локально|AutoMix · 19–30 秒，本地处理|AutoMix · 19～30秒、端末で処理|AutoMix · 19~30초, 기기에서 처리|AutoMix · 19–30 ثانية، معالجة محلية|AutoMix · 19–30 सेकंड, डिवाइस पर
-UltraMix garde la voix du titre en cours. Prévois 3 titres compatibles, ou 4 pour combiner deux sources. Le suivant reste réservé à AutoMix.|UltraMix keeps the current vocal. Use 3 compatible tracks, or 4 to combine two sources. The next track is reserved for AutoMix.|UltraMix mantiene la voz actual. Usa 3 temas compatibles o 4 para combinar dos fuentes. El siguiente se reserva para AutoMix.|UltraMix сохраняет вокал текущего трека. Нужно 3 совместимых трека или 4 для двух источников. Следующий трек остаётся для AutoMix.|UltraMix 保留当前曲目的人声。需 3 首兼容曲目，混合两个来源需 4 首。下一首留给 AutoMix。|UltraMix は現在の曲のボーカルを維持します。対応する曲が3曲、2つの音源を組み合わせるには4曲必要です。次の曲は AutoMix 用です。|UltraMix는 현재 곡의 보컬을 유지합니다. 호환되는 곡이 3개 필요하며 두 소스를 섞으려면 4개가 필요합니다. 다음 곡은 AutoMix 전용입니다.|يحتفظ UltraMix بغناء المقطع الحالي. تحتاج إلى 3 مقاطع متوافقة أو 4 لدمج مصدرين. المقطع التالي محجوز لـ AutoMix.|UltraMix मौजूदा गाने की आवाज़ बनाए रखता है। 3 संगत गाने रखें या दो स्रोत मिलाने के लिए 4 गाने। अगला गाना AutoMix के लिए है।
+UltraMix V4 suit le rythme du titre en cours. Prévois 3 titres compatibles, ou 4 pour combiner deux sources. Le suivant reste réservé à AutoMix.|UltraMix V4 follows the beat of the current track. Use 3 compatible tracks, or 4 to combine two sources. The next track is reserved for AutoMix.|UltraMix V4 sigue el ritmo del tema actual. Usa 3 temas compatibles o 4 para combinar dos fuentes. El siguiente se reserva para AutoMix.|UltraMix V4 следует ритму текущего трека. Нужно 3 совместимых трека или 4 для двух источников. Следующий трек остаётся для AutoMix.|UltraMix V4 跟随当前曲目的节拍。需 3 首兼容曲目，混合两个来源需 4 首。下一首留给 AutoMix。|UltraMix V4 は現在の曲のリズムに合わせます。対応する曲が3曲、2つの音源を組み合わせるには4曲必要です。次の曲は AutoMix 用です。|UltraMix V4는 현재 곡의 박자를 따릅니다. 호환되는 곡이 3개 필요하며 두 소스를 섞으려면 4개가 필요합니다. 다음 곡은 AutoMix 전용입니다.|يتبع UltraMix V4 إيقاع المقطع الحالي. تحتاج إلى 3 مقاطع متوافقة أو 4 لدمج مصدرين. المقطع التالي محجوز لـ AutoMix.|UltraMix V4 मौजूदा गाने की ताल के साथ चलता है। 3 संगत गाने रखें या दो स्रोत मिलाने के लिए 4 गाने। अगला गाना AutoMix के लिए है।
 Effets à exclure|Effects to exclude|Efectos que evitar|Исключить эффекты|排除效果|除外するエフェクト|제외할 효과|المؤثرات المستبعدة|जिन इफ़ेक्ट को हटाना है
 Coche les gestes à éviter lors des prochaines préparations.|Tick the effects to skip when preparing future mixes.|Marca los efectos que se omitirán al preparar las próximas mezclas.|Отметь эффекты, которые нужно пропускать при подготовке следующих миксов.|勾选下次准备混音时要跳过的效果。|今後のミックスの準備で使わないエフェクトを選んでください。|다음 믹스를 준비할 때 제외할 효과를 선택하세요.|حدّد المؤثرات التي تريد تجنبها عند إعداد المزجات القادمة.|अगले मिक्स तैयार करते समय जिन इफ़ेक्ट को छोड़ना है, उन्हें चुनें।
 Ton avis sur|Rate|Valorar|Что оценить|评价对象|評価する対象|평가 대상|تقييم|किसे रेट करें
@@ -64,6 +64,13 @@ Temps espacés|Sparse beats|Pulsos espaciados|Редкие удары|稀疏鼓�
 Syncope|Syncopation|Síncopa|Синкопа|切分音|シンコペーション|당김음|إيقاع متقطّع|सिंकोपेशन
 Beat juggling|Beat juggling|Beat juggling|Бит-джагглинг|节拍重组|ビートジャグリング|비트 저글링|تبادل الضربات|बीट जगलिंग
 A cappella|A cappella|A capela|А капелла|清唱|アカペラ|아카펠라|صوت منفرد|बिना साज़ के गायन
+Découpe vocale|Vocal chop|Corte vocal|Нарезка вокала|人声切片|ボーカルチョップ|보컬 찹|تقطيع الغناء|वोकल चॉप
+Double drop|Double drop|Doble drop|Двойной дроп|双重 Drop|ダブルドロップ|더블 드롭|دروب مزدوج|डबल ड्रॉप
+Baby scratch|Baby scratch|Baby scratch|Бейби-скретч|基础搓碟|ベイビースクラッチ|베이비 스크래치|سكراتش بيبي|बेबी स्क्रैच
+Chirp scratch|Chirp scratch|Chirp scratch|Чирп-скретч|啁啾搓碟|チャープスクラッチ|처프 스크래치|سكراتش تشِرب|चिर्प स्क्रैच
+Cut transformer|Transformer cut|Corte transformer|Нарезка трансформер|变压器切音|トランスフォーマーカット|트랜스포머 컷|تقطيع ترانسفورمر|ट्रांसफ़ॉर्मर कट
+Écho de sortie|Echo out|Eco de salida|Выход с эхом|回声淡出|エコーアウト|에코 아웃|خروج بالصدى|इको आउट
+Spinback|Spinback|Spinback|Спинбэк|倒转唱盘|スピンバック|스핀백|دوران عكسي|स्पिनबैक
 Scratch|Scratch|Scratch|Скретч|搓碟|スクラッチ|스크래치|سكراتش|स्क्रैच
 Cut|Cut|Corte|Отсечка|切断|カット|컷|قطع|कट
 Roll|Roll|Redoble|Дробь|滚奏|ロール|롤|دحرجة|रोल
@@ -79,7 +86,7 @@ Remix harmonique|Harmonic remix|Remix armónico|Гармонический ре�
 Dernier UltraMix ·|Last UltraMix ·|Último UltraMix ·|Последний UltraMix ·|上次 UltraMix ·|前回の UltraMix ·|지난 UltraMix ·|آخر UltraMix ·|पिछला UltraMix ·
 Plus souvent|More often|Más a menudo|Чаще|增加频率|増やす|더 자주|أكثر تكرارًا|अधिक बार
 Moins souvent|Less often|Menos a menudo|Реже|减少频率|減らす|덜 자주|أقل تكرارًا|कम बार
-Ces avis restent sur cet appareil.|These ratings stay on this device.|Estas valoraciones se guardan en este dispositivo.|Оценки хранятся только на этом устройстве.|评分只保存在此设备上。|評価はこの端末にのみ保存されます。|평가는 이 기기에만 저장됩니다.|تُحفظ هذه التقييمات على هذا الجهاز فقط.|ये रेटिंग इसी डिवाइस पर रहती हैं।
+Ton choix pour un effet vaut pour toutes ses variantes. Tes avis restent sur cet appareil.|Your choice for an effect applies to all its variations. Ratings stay on this device.|Tu elección para un efecto se aplica a todas sus variantes. Tus valoraciones se guardan en este dispositivo.|Твой выбор касается всех вариантов эффекта. Оценки хранятся только на этом устройстве.|对效果的选择适用于该效果的所有变体。评分只保存在此设备上。|選択した設定はそのエフェクトのすべてのバリエーションに適用されます。評価はこの端末にのみ保存されます。|선택한 효과의 모든 변형에 동일하게 적용됩니다. 평가는 이 기기에만 저장됩니다.|ينطبق اختيارك للمؤثر على كل أشكاله. تُحفظ تقييماتك على هذا الجهاز فقط.|किसी इफ़ेक्ट के लिए आपकी पसंद उसके सभी रूपों पर लागू होती है। आपकी रेटिंग इसी डिवाइस पर रहती हैं।
 UltraMix local|Local UltraMix|UltraMix local|Локальный UltraMix|本地 UltraMix|ローカル UltraMix|로컬 UltraMix|UltraMix محلي|स्थानीय UltraMix
 Rythme local|Local rhythm|Ritmo local|Локальный ритм|本地节奏|ローカルリズム|로컬 리듬|إيقاع محلي|स्थानीय ताल
 Introduction|Intro|Introducción|Вступление|前奏|イントロ|인트로|مقدمة|शुरुआत

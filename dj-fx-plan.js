@@ -132,30 +132,32 @@ export function planDjSequence(options={}){
  return [first];
 }
 
-// V3 keeps the measured clock. Only the choice of cell, beat and response varies.
+// UltraMix V4 uses separate windows for the lead-in, landing and response.
 const impacts=['cut','gater','roll','scratch','spinback','brake'];
 const textures=['filter-up','filter-down','echo'];
 export const ultraVariation=key=>hash(key)/4294967296;
-export const ULTRA_MOVES=['juggle','false-drop','half-time','a-cappella','recall'];
-export const ULTRA_FX=[...ULTRA_MOVES,...impacts,...textures];
+export const ULTRA_MOVES=['juggle','false-drop','double-drop','half-time','a-cappella','recall'];
+export const ULTRA_FX=[...ULTRA_MOVES,...impacts,...textures,'vocal-chop'];
 
 export function ultraWindow(block,type,anchor){
  const n=type==='half-time'?8:type==='juggle'?4:['scratch','spinback','brake'].includes(type)?1:2;
  const steps=block.out,first=type==='false-drop'?anchor-1:anchor-n;
- const last=type==='false-drop'?anchor+2:anchor;
+ const last=type==='false-drop'?anchor+2:type==='double-drop'?anchor+1:anchor;
  if(first<0||last>16||!(steps[last]>steps[first]))return null;
  const start=steps[first],end=steps[last],beat=(end-start)/(last-first);
- if(last-first===2&&Math.abs(steps[first+1]-start-beat)>.025)return null;
+ if(last-first===2&&!['cut','vocal-chop','echo'].includes(type)&&Math.abs(steps[first+1]-start-beat)>.025)return null;
  return {anchor,first,last,start,end,duration:end-start,beat};
 }
 export function ultraSignature(g){
  return [g.type,g.scene,g.anchor,g.response].join('|');
 }
-export function ultraAnchors(type){
+export function ultraAnchors(type,block){
  if(type==='half-time')return [12];
  if(type==='juggle')return [8,12];
- if(type==='false-drop')return [4,8,12];
- return [4,8,12,15];
+ if(type==='false-drop'||type==='double-drop')return [4,8,12];
+ // A clip boundary stays native. Only use it when the measured downbeat
+ // really lands on that boundary, and another verified cell follows.
+ return block?.allowExit?[4,8,12,16]:[4,8,12];
 }
 export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,excluded=[],target=2,style='',expressive=false,moveRatings={},memory=[]}={}){
  const forbidden=new Set(excluded),last=history.at(-1),selected=[];
@@ -167,6 +169,9 @@ export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,e
  // One highlight on a short passage, at most two on a full arrangement.
  // Reserve the first/last cells for entry and return when space permits.
  const peaks=expressive&&!safeOnly&&n>=3?Math.min(total,n>=6?2:1):0;
+ // Choose which families to spotlight per performance, while still
+ // allowing any remaining type when the listener excludes the others.
+ const spotlight=type=>.78*(rand('family:'+type+'|v4')-.5);
  const candidates=(i,types)=>{
   const b=blocks[i],g=b.out;if(!g||g.length<17)return [];
   const energy=b.metrics?.intensity??b.metrics?.energy??.5;
@@ -177,22 +182,36 @@ export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,e
    if(['scratch','spinback','brake','false-drop','juggle'].includes(type)&&energy<.55)continue;
    if(type==='juggle'&&(!b.layer||b.roles.length<2))continue;
    if(type==='recall'&&i<2)continue;
-   if(['a-cappella','false-drop'].includes(type)&&!b.roles?.includes('bass'))continue;
+   if(['a-cappella','false-drop','double-drop'].includes(type)&&!b.roles?.includes('bass'))continue;
    if(style==='drop'&&b.scene==='respiration'&&ULTRA_MOVES.includes(type))continue;
-   for(const anchor of ultraAnchors(type)){
+   if(type==='vocal-chop'&&(!expressive||i===0||b.scene==='retour'))continue;
+   if(['double-drop','false-drop'].includes(type)&&selected.some(s=>['double-drop','false-drop'].includes(s.type)))continue;
+   if(type==='double-drop'&&b.scene==='respiration')continue;
+   for(const anchor of ultraAnchors(type,{allowExit:i<n-1&&blocks[i+1]?.out[0]===g[16]})){
     const pos=ultraWindow(b,type,anchor);if(!pos)continue;
-    const variant=hash(seed+':gesture:'+i+':'+type+':'+anchor)%3;
+    const variant=hash(prefix+':gesture:'+i+':'+type+':'+anchor)%3;
     const division=type==='cut'?2:type==='roll'?(variant===0?.25:.5):type==='gater'?(variant===0?.5:.25):.5;
     const duty=type==='cut'?[.42,.5,.58][variant]:[.48,.58,.68][variant];
     const depth=energy<.5?.58:impacts.includes(type)?.86:.78;
-    const cue={type,...pos,scene:b.scene,response,division,depth,duty,fadeSec:.025,edgeSec:.008,side:'instrumental'};
+    const cue={type,...pos,variant,scene:b.scene,response,division,depth,duty,fadeSec:.025,edgeSec:.008,side:'instrumental'};
     const signature=ultraSignature(cue);
     if(recent.includes(signature))continue;
     const repeated=history.filter(t=>t===type).length+recent.filter(s=>s.startsWith(type+'|')).length;
     const familiar=selected.filter(g=>g.anchor===anchor).length;
     const vote=Math.tanh((Number(moveRatings[type])||0)/2);
     const contrast=type==='a-cappella'?1-energy:energy;
-    const lift=(type==='false-drop'&&response==='relance'||type==='half-time'&&b.scene==='temps-fort')?.32:0;
+    // Make the cut set up the next phrase. Prefer a short fill and
+    // release in the peak, a reply in the gaps and a clean return.
+    const transition=anchor===16&&['relance','temps-fort','retour'].includes(response);
+    const landing=b.landings?.[anchor/4];
+    const boundary=(landing?.strength||0)*.62+Math.max(0,landing?.lift||0)*.45;
+    const lift=!expressive?0:boundary+spotlight(type)+
+     (type==='double-drop'&&['relance','temps-fort'].includes(b.scene)?.94:0)+
+     (type==='false-drop'&&response==='relance'?.54:0)+
+     (type==='juggle'?(style==='performance'?.96:.44):0)+
+     (type==='vocal-chop'?(b.scene==='respiration'?.1:-.32):0)+
+     (['cut','scratch'].includes(type)?.33:0)+
+     (transition?.42:0)+(b.scene==='retour'?(type==='echo'?.16:-.32):0);
     options.push({i,cue,merit:rand(i+':'+signature)+vote*1.6-repeated*.85-familiar*1.2+contrast*.45+lift});
    }
   }
@@ -207,7 +226,7 @@ export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,e
   const options=[];
   for(let i=1;i<n-1;i++){
    if(chosen.has(i)||[...chosen].some(j=>Math.abs(j-i)<2))continue;
-   options.push(...candidates(i,ULTRA_MOVES));
+   options.push(...candidates(i,[...ULTRA_MOVES,'vocal-chop']));
   }
   choose(options);
  }
@@ -219,8 +238,9 @@ export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,e
   const options=[];
   for(let i=0;i<n;i++){
    if(chosen.has(i))continue;
-   for(const o of candidates(i,safeOnly?textures:[...impacts,...textures])){
-    o.merit-=Math.abs(center-i)*.54+(group.includes(o.cue.type)?0:3);
+   for(const o of candidates(i,safeOnly?textures:[...impacts,'vocal-chop',...textures])){
+    const distance=selected.reduce((v,s)=>Math.min(v,Math.max(s.start-o.cue.end,o.cue.start-s.end)/o.cue.beat),Infinity);
+    o.merit-=Math.abs(center-i)*.54+(group.includes(o.cue.type)?0:3)+Math.max(0,5-distance)*.6;
     options.push(o);
    }
   }

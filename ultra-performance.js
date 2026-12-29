@@ -1,6 +1,6 @@
 // Worker-only performance. No file access, donor vocals, global clock changes
 // or extra separations. All edits stay inside a phase-verified four-bar cell.
-import {ULTRA_MOVES,ultraAnchors,ultraWindow,ultraSignature} from './dj-fx-plan.js?v=2612291800';
+import {ULTRA_MOVES,ultraAnchors,ultraWindow,ultraSignature} from './dj-fx-plan.js?v=2612291900';
 
 const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(x,hi));
 const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
@@ -41,27 +41,40 @@ export function melodicReplies({b,voice,native,other,offset,sr}){
 
 // Prefer a real vocal rest for deck tricks. A cappella needs the inverse:
 // a voice strong enough in every quarter of the intended exposure.
-export function placeUltraCue({cue,b,sr,voice,native,offset,drums,second,motif,policy={},used=[],reserved=[]}){
+export function placeUltraCue({cue,b,sr,voice,native,offset,drums,bass,hits,second,motif,policy={},used=[],reserved=[]}){
  if(!cue)return null;
  const blocked=new Set([...(policy.excluded||[]),...used]),recent=(policy.memory||[]).flat();
  const at=t=>Math.round((t-b.out[0])*sr);
  const base=power(voice,offset,offset+at(b.out[16]));
  const search=type=>{
   if(blocked.has(type)||type==='juggle'&&!second||type==='recall'&&!motif)return null;
-  if(['a-cappella','false-drop'].includes(type)&&!b.roles.includes('bass'))return null;
+  if(['a-cappella','false-drop','double-drop'].includes(type)&&!b.roles.includes('bass'))return null;
   let best=null,score=-Infinity;
-  for(const anchor of ultraAnchors(type)){
-   const span=ultraWindow(b,type,anchor);if(!span)continue;
+  const spans=ultraAnchors(type,b).flatMap(anchor=>{
+   const full=ultraWindow(b,type,anchor);
+   if(!full)return [];
+   if(type!=='vocal-chop')return [full];
+   // A rap pickup may leave just one beat. Never carry the quote
+   // through the next lyric to fill a two-beat template.
+   const first=anchor-1,start=b.out[first],beat=full.end-start;
+   return [full,{...full,first,start,beat,duration:beat}];
+  });
+  for(const span of spans){
+   const {anchor}=span;
    const candidate={...cue,...span,type};
    if(recent.includes(ultraSignature(candidate)))continue;
    const lo=at(span.start),hi=at(span.end);
    const v=power(voice,offset+lo,offset+hi),d=power(drums,lo,hi);
    if(d<.0025)continue;
    const presence=v/Math.max(.004,base);
-   if(type==='scratch'){
+   if(['scratch','spinback','brake','vocal-chop'].includes(type)){
+    if(type==='vocal-chop'){
+     if(b.replies?.some(r=>r.start<span.end&&r.end>span.start))continue;
+     if(power(voice,offset+at(b.out[span.first-2]),offset+lo)<.004)continue;
+    }
     // A short syllable must not vanish in a whole-beat average.
-    const threshold=Math.max(.003,Math.min(.012,base*.38));
-    const hop=Math.max(1,Math.round(sr*.04));
+    const threshold=type==='vocal-chop'?.004/1.35:Math.max(.003,Math.min(.012,base*.38));
+    const hop=Math.max(1,Math.round(sr*(type==='vocal-chop'?.012:.04)));
     let clear=v<=threshold;
     for(let i=lo;clear&&i<hi;i+=hop)
      if(power(voice,offset+i,offset+Math.min(hi,i+hop))>threshold*1.35)clear=false;
@@ -76,13 +89,34 @@ export function placeUltraCue({cue,b,sr,voice,native,offset,drums,second,motif,p
     if(!clear)continue;
    }
    const onset=power(drums,at(b.out[anchor]),at(b.out[anchor])+Math.round(.09*sr));
+   if(type==='double-drop'||type==='false-drop'){
+    // Validate the actual landing, including bass. A nominal downbeat
+    // with an empty kick or bass cannot carry a drop.
+    const start=at(b.out[anchor]),post=start+Math.round(.11*sr);
+    const attack=hits?hits.some(x=>Math.abs(x-start)<=sr*.022):
+     power(drums,start,start+Math.round(sr*.05))>1.45*power(drums,start-Math.round(sr*.05),start);
+    if(!attack||!bass||onset<Math.max(.003,d*.7)||power(bass,start,post)<.003)continue;
+    if(type==='false-drop'&&power(bass,at(b.out[anchor+1]),at(b.out[anchor+1])+Math.round(.14*sr))<.003)continue;
+   }
    const vocalFit=type==='a-cappella'?Math.min(presence,1.5):-Math.min(presence,2);
-   const merit=(anchor===cue.anchor?.24:0)+vocalFit+.16*clamp(onset/d,0,2);
+   const landing=b.landings?.[anchor/4];
+   const structure=(landing?.strength||0)*.62+Math.max(0,landing?.lift||0)*.45;
+   const fullReply=type==='vocal-chop'&&span.last-span.first===2;
+   const merit=(anchor===cue.anchor?.5:0)+structure+vocalFit+.16*clamp(onset/d,0,2)+(fullReply?.38:0);
    if(merit>score){best=candidate;score=merit}
   }
   return best;
  };
- return search(cue.type)||safeTypes.filter(t=>!reserved.includes(t)).map(search).find(Boolean)||null;
+ const desired=search(cue.type);
+ if(desired)return desired;
+ // A busy vocal can still support a syncopated drum answer. Never force
+ // a scratch, spin or a copied syllable over it.
+ const substitutes=['vocal-chop','scratch','spinback','brake'].includes(cue.type)?
+  ['cut','roll',...safeTypes]:safeTypes;
+ for(const type of substitutes)if(!reserved.includes(type)){
+  const next=search(type);if(next)return next;
+ }
+ return null;
 }
 
 // A compact one-beat quotation from the first accepted cell. The reference
@@ -132,13 +166,17 @@ export function playDrumMove({cue:g,b,drums,second,motif,sr}){
  };
  const k=g.first;
  if(g.type==='juggle'){
-  // C / D / C on the 3+3+2 eighth-note accents. Both drum clocks passed.
+  // Two phase-checked decks answer each other. Each cue contains
+  // source beat, position, length and deck. No donor vocal enters.
   if(!second)return false;
-  const offsets=[0,1.5,3],sources=[drums,second,drums];
+  const pattern=[
+   [[0,0,1,0],[1,1.5,1,1],[2,3,1,0]],
+   [[0,0,1,0],[1,1,.5,1],[1,1.5,.5,0],[2,2,1,1],[1,3,.5,0],[1,3.5,.5,1]],
+   [[0,0,.5,0],[0,.5,.5,1],[1,1,1,0],[2,2,.5,1],[1,2.75,.5,0],[1,3.5,.5,1]]
+  ][g.variant??0];
   attenuate(k,k+4,.22);
-  for(const [i,t] of offsets.entries()){
-   const pos=[k,k+1,k+2][i];
-   if(!paint(k+t,k+t+1,sources[i],at(pos),at(pos+1)))return false;
+  for(const [pos,t,len,deck] of pattern){
+   if(!paint(k+t,k+t+len,deck?second:drums,at(k+pos),at(k+pos+len)))return false;
   }
   g.partner=b.layer.donor;
  }else if(g.type==='half-time'){
@@ -147,9 +185,19 @@ export function playDrumMove({cue:g,b,drums,second,motif,sr}){
    attenuate(bar+1,bar+4,.18);
    if(!paint(bar+2,bar+3,drums,at(bar+1),at(bar+2)))return false;
   }
+ }else if(g.type==='double-drop'){
+  // Two eighths then four sixteenths. Close the fader before the
+  // downbeat. Its kick and bass stay in place, at their original level.
+  const source=at(k+1),mid=at(k+1.5),short=at(k+1.25);
+  for(const [i,t] of [0,.5,1,1.25,1.5,1.75].entries()){
+   const eighth=i<2;
+   if(!paint(k+t,k+t+(eighth?.5:.25),drums,source,eighth?mid:short,.86-i*.063))return false;
+  }
+  attenuate(k+1.875,k+2,.04);
+  g.release=b.out[g.anchor];g.technique='double-drop';
  }else if(g.type==='false-drop'){
   // Leave the expected downbeat as a ghost and answer one beat late.
-  attenuate(k,k+2,.095);
+  attenuate(k+.75,k+2,.095);
   if(!paint(k+2,k+3,drums,at(k+1),at(k+2)))return false;
   g.release=b.out[k+2];
  }else if(g.type==='recall'){
@@ -170,8 +218,14 @@ export function playDrumMove({cue:g,b,drums,second,motif,sr}){
 
 export function ultraDuck(g,t){
  if(!g||t<=g.start||t>=g.end)return 0;
- const stop=g.type==='false-drop'?g.release:g.end;
- if(!stop)return 0;
- const edge=Math.min(.045,(stop-g.start)*.125);
- return smooth(Math.min(t-g.start,stop-t)/edge);
+ const stop=g.type==='a-cappella'?g.end:g.release;
+ if(!stop||t>=stop)return 0;
+ if(g.type==='double-drop'){
+  const beat=(stop-g.start)/2;
+  return smooth((t-g.start)/beat)*smooth((stop-t)/.012);
+ }
+ // Retain the pickup until the final sixteenth, then open fully for the delayed kick.
+ const start=g.type==='false-drop'?g.start+.75*(stop-g.start)/2:g.start;
+ const edge=Math.min(.024,(stop-start)*.125);
+ return smooth(Math.min(t-start,stop-t)/edge);
 }

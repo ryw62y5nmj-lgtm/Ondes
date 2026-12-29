@@ -1,6 +1,6 @@
 // One complete four-bar cell per step. A always supplies the lead voice.
 // A missing role means "retain A", never a gap in the arrangement.
-import {planUltraGestures,ultraVariation} from './dj-fx-plan.js?v=2612291800';
+import {planUltraGestures,ultraVariation} from './dj-fx-plan.js?v=2612291900';
 
 export const ULTRA_STYLES=Object.freeze({
  rhythm:'Reconstruction rythmique',bass:'Fusion des basses',mashup:'Mashup instrumental',
@@ -79,7 +79,7 @@ export function scoreArrangement(blocks,banks,prefs){
   if(b.rhythmOnly)continue;
   if(mask.includes('b'))b.roles.push('bass');
   if(mask.includes('m'))b.roles.push('other');
-  const alt=banks.find(d=>d.key!==b.donor&&!d.rhythmOnly&&d.blocks[i]);
+  const alt=banks.find(d=>d.key!==b.donor&&!d.rhythmOnly&&d.blocks[i]&&!d.blocks[i].rhythmOnly);
   if(!alt||b.roles.length===1)continue;
   const c=alt.blocks[i];
   // bankOptions checked the alternate against this exact interval in A.
@@ -93,7 +93,7 @@ export function ultraCues(plan,history=[]){
  const blocks=plan.blocks.filter(b=>b.roles.length);
  if(!blocks.length)return [];
  const safeOnly=plan.provisionalMeter;
- const target=safeOnly?2:Math.min(8,Math.max(1,Math.round(plan.T/(plan.style==='performance'?9:plan.style==='rhythm'?12:15))));
- return planUltraGestures({blocks,history,seed:plan.donors.map(d=>d.key).join('|')+'|'+plan.style,
+ const target=safeOnly?2:Math.min(6,Math.max(1,Math.round(plan.T/(plan.style==='performance'?12:16))));
+ return planUltraGestures({blocks,history,seed:[plan.performance?.trackKey,...plan.donors.map(d=>d.key),plan.style].join('|'),
   ...plan.performance,safeOnly,target,expressive:true,style:plan.style});
 }

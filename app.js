@@ -1,5 +1,5 @@
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
-import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612291800';
+import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612291900';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
@@ -10,8 +10,8 @@ import {STEM_MODEL_REV,MAX_ENTRY_BYTES,stemBytes,readStems,writeStems,clearStems
 import {SITE} from './config.js?v=2612201806';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612270600';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612291810';
-import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612291800';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612291900';
+import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612291900';
 import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,chooseLocalGmPattern,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612290200';
 import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612290200';
 
@@ -53,7 +53,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612291810');
+  const worker=createEngine('engine-worker.js?v=2612291900');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -98,7 +98,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612291810'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612291900'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -235,7 +235,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612291810');
+  const meter=createEngine('engine-worker.js?v=2612291900');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -1107,11 +1107,25 @@ let ultraNote='',ultraGeneration=0;
 let ultraReview=null;
 const ultraNames=Object.freeze({
  juggle:'Beat juggling','false-drop':'Faux départ','half-time':'Demi-tempo','a-cappella':'A cappella',recall:'Rappel rythmique',
+ 'vocal-chop':'Découpe vocale','double-drop':'Double drop',
  scratch:'Scratch',spinback:'Retour disque',brake:'Frein',cut:'Cut',gater:'Cut rythmique',roll:'Roll',
  'filter-up':'Filtre montant','filter-down':'Filtre descendant',echo:'Écho'
 });
-const ultraFxLabel=t=>ultraNames[t]||t;
+const ultraTechniques=Object.freeze({
+ scratch:{baby:'Baby scratch',chirp:'Chirp scratch'},cut:{transformer:'Cut transformer'},
+ echo:{'echo-out':'Écho de sortie'},spinback:{spinback:'Spinback'}
+});
 const isUltraMove=t=>Object.hasOwn(ultraNames,t);
+// A fallback can change the effect. Only name a technique belonging to the rendered family.
+function ultraFxLabel(g){
+  if(!g||g.applied===false||!isUltraMove(g.type))return '';
+  const variants=ultraTechniques[g.type];
+  return variants&&Object.hasOwn(variants,g.technique)?variants[g.technique]:ultraNames[g.type];
+}
+function ultraFxAt(plan,elapsed){
+  if(plan.local)return '';
+  return ultraFxLabel(plan.gestures?.find(g=>g.applied!==false&&elapsed>=g.start&&elapsed<g.end));
+}
 const ultraPatternName=id=>({contretemps:'Contretemps',reponse:'Réponse',roulement:'Roulement',
  espace:'Temps espacés',syncope:'Syncope',relance:'Relance'}[id]||id);
 function ultraResultLabel(p){
@@ -1184,10 +1198,10 @@ function syncUltraPanel(){
   $('ultraVoteLabel').textContent=ultraReview?.label||'';
   if(target.replaceChildren){
     const choices=ultraReview?.moves||[];
-    const key=choices.join(',');
+    const key=JSON.stringify(choices.map(id=>[id,ultraReview.labels[id]]));
     if(!target.length||target.dataset.moves!==key){
       target.replaceChildren(new Option('Ensemble du passage',''));
-      for(const type of choices)target.add(new Option(ultraFxLabel(type),type));
+      for(const type of choices)target.add(new Option(ultraReview.labels[type],type));
       target.dataset.moves=key;
     }
   }
@@ -1198,8 +1212,14 @@ function finishUltra(slot){
   const p=slot.plan,prefs=ultraPrefs();
   if(p.local)writeUltraPrefs({patterns:[...prefs.patterns,p.pattern].slice(-3)});
   else writeUltraPrefs({recent:[...prefs.recent,p.style].slice(-4),memory:[...prefs.memory,p.signatures||[]].slice(-3)});
-  const moves=[...new Set(p.gestures.map(g=>g.type).filter(isUltraMove))];
-  ultraReview=learn.enabled?{owner:slot.owner,label:ultraResultLabel(p),style:p.local?p.pattern:p.percussionOnly?'rhythm':p.style,donors:p.donors.map(d=>d.key),moves}:null;
+  // Keep the existing family IDs for votes and exclusions, even for named variants.
+  const labels=Object.create(null);
+  if(!p.local)for(const g of p.gestures||[]){
+    const title=ultraFxLabel(g);
+    if(title)labels[g.type]=title;
+  }
+  const moves=Object.keys(labels);
+  ultraReview=learn.enabled?{owner:slot.owner,label:ultraResultLabel(p),style:p.local?p.pattern:p.percussionOnly?'rhythm':p.style,donors:p.donors.map(d=>d.key),moves,labels}:null;
   syncUltraPanel();
   $('ultraTarget').value='';
   $('ultraNever').hidden=true;
@@ -1261,11 +1281,12 @@ function scheduleUltra(r,sc){
     gate.gain.cancelScheduledValues(now);gate.gain.setValueAtTime(1,now);gate.gain.setValueAtTime(1,t0);
     gate.gain.linearRampToValueAtTime(0,t0+fade);gate.gain.setValueAtTime(0,t1-fade);gate.gain.linearRampToValueAtTime(1,t1);
   }catch(e){try{src?.stop();src?.disconnect();g?.disconnect()}catch{}try{gate.gain.cancelScheduledValues(now);gate.gain.setValueAtTime(1,now)}catch{}return false}
-  const slot={src,g,gate,t0,t1,owner:cacheUid(),plan:p,metrics:r.metrics,gestureLabel:ultraFxLabel};
+  const slot={src,g,gate,t0,t1,owner:cacheUid(),plan:p,metrics:r.metrics,gestureLabelAt:elapsed=>ultraFxAt(p,elapsed)};
   P.ultra=slot;
   src.onended=()=>{try{src.disconnect();g.disconnect()}catch{}if(P.ultra!==slot)return;P.ultra=null;
     if(p.local)GMS.recentUltraProfiles.push(p.pattern);
-    GMS.recentUltraProfiles.push(...p.gestures.map(g=>g.type));GMS.recentUltraProfiles=GMS.recentUltraProfiles.slice(-6);
+    else GMS.recentUltraProfiles.push(...p.gestures.filter(g=>ultraFxLabel(g)).map(g=>g.type));
+    GMS.recentUltraProfiles=GMS.recentUltraProfiles.slice(-6);
     GMS.recentUltraDonors.push(...p.donors.map(d=>d.key));GMS.recentUltraDonors=GMS.recentUltraDonors.slice(-6);saveDiversity();
     finishUltra(slot);
     ultraInfo('UltraMix terminé · retour à A · AutoMix conservé')};
@@ -1705,7 +1726,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612291810')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612291900')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})
@@ -2129,10 +2150,10 @@ function frame(){
     if(ultraInside()){
       const u=P.ultra,elapsed=ctx.currentTime-u.t0,block=u.plan.blocks.find(b=>elapsed>=b.out[0]&&elapsed<b.out.at(-1));
       const scene={intro:'Introduction',montee:'Montée','temps-fort':'Temps fort',respiration:'Respiration',relance:'Relance',retour:'Retour à A'}[block?.scene]||'Retour à A';
-      const fx=u.plan.gestures.find(g=>elapsed>=g.start&&elapsed<g.end);
+      const fx=u.gestureLabelAt(elapsed);
       const note=(u.plan.local?'UltraMix local · '+ultraPatternName(u.plan.pattern)+' · '+u.plan.donors[0].name:
         'UltraMix · '+(u.plan.adaptive?'':ultraResultLabel(u.plan)+' · ')+scene+' · '+ultraParts(u.plan,block,elapsed))+
-        ' · '+time(elapsed)+' / '+time(u.plan.T)+(fx?' · '+ultraFxLabel(fx.type):'')+' · AutoMix prêt';
+        ' · '+time(elapsed)+' / '+time(u.plan.T)+(fx?' · '+fx:'')+' · AutoMix prêt';
       if(ultraNote!==note)ultraInfo(note);
       label='UltraMix · '+bpmTxt(a)+' · '+(u.plan.local?'Rythme local':scene);
     }else if(inside&&sc.plan){

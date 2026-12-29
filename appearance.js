@@ -67,8 +67,8 @@ export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc
     const plan=ultra&&now<ultra.t1?['UltraMix',ultra.t0]:gm&&now<gm.tG1?['GrandMix',gm.audibleStart]:sc?.kind==='mix'?['AutoMix',sc.tClip]:null;
     if(plan&&Number.isFinite(plan[1])){
       const dt=plan[1]-now;
-      const gesture=plan[0]==='UltraMix'&&dt<=0&&ultra.plan?.gestures?.find(g=>-dt>=g.start&&-dt<g.end);
-      caption=gesture&&ultra.gestureLabel?'UltraMix · '+t(ultra.gestureLabel(gesture.type)):dt>0?t('{mode} dans {time}',{mode:plan[0],time:format(Math.ceil(dt))}):t('{mode} en cours',{mode:plan[0]});
+      const gesture=plan[0]==='UltraMix'&&dt<=0&&ultra.gestureLabelAt?.(-dt);
+      caption=gesture?'UltraMix · '+t(gesture):dt>0?t('{mode} dans {time}',{mode:plan[0],time:format(Math.ceil(dt))}):t('{mode} en cours',{mode:plan[0]});
     }else caption=t(!next?'Fin de file':!active?'Lecture originale':playing?'Préparation…':'Prêt à mixer');
   }else caption=t('Bibliothèque vide');
   label('skinClock',caption);
