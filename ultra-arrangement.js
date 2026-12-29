@@ -1,6 +1,6 @@
 // One complete four-bar cell per step. A always supplies the lead voice.
 // A missing role means "retain A", never a gap in the arrangement.
-import {planUltraGestures} from './dj-fx-plan.js?v=2612291100';
+import {planUltraGestures,ultraVariation} from './dj-fx-plan.js?v=2612291800';
 
 export const ULTRA_STYLES=Object.freeze({
  rhythm:'Reconstruction rythmique',bass:'Fusion des basses',mashup:'Mashup instrumental',
@@ -11,26 +11,36 @@ const mean=(rows,f,def=.5)=>{
  const values=rows.map(f).filter(Number.isFinite);
  return values.length?values.reduce((a,b)=>a+b)/values.length:def;
 };
-export function chooseUltraStyle(blocks,banks,{style,recent=[],ratings={}}={}){
+export function chooseUltraStyle(blocks,banks,{style,recent=[],ratings={},trackKey=''}={}){
  const harmonic=banks.some(b=>!b.rhythmOnly),duo=banks.length>1;
  const possible=styles.filter(s=> (harmonic||['rhythm','performance','drop'].includes(s)) &&
   (s!=='mashup'||duo) && (s!=='drop'||blocks.length>=4));
  if(possible.includes(style))return style;
- const harmony=mean(blocks,b=>b.metrics?.harmony),energy=mean(blocks,b=>b.metrics?.energy);
+ const harmony=mean(blocks,b=>b.metrics?.harmony),energy=mean(blocks,b=>b.metrics?.intensity??b.metrics?.energy);
  const score={rhythm:harmonic?.35:1.2,bass:.58+energy*.32,mashup:1+harmony*.25,
   performance:.26+energy*.52,drop:.44+Math.min(.4,blocks.length*.04),harmony:.46+harmony*.48};
+ // Spread equally suitable first choices across records, even with no
+ // history yet. The same record and preferences always yield the same pick.
+ const seed=[trackKey,blocks[0]?.out[16],...banks.map(b=>b.key)].join('|');
+ if(style==='auto'&&harmonic){
+  score.mashup=.72+harmony*.28;
+  score.rhythm=.45+(1-energy)*.42;
+  score.performance=.39+energy*.69;
+  score.drop=.46+energy*.32+Math.min(.2,blocks.length*.02);
+ }
  const weight=s=>{
   const votes=Number.isFinite(ratings[s])?Math.tanh(ratings[s]/3):0;
   const age=recent.slice(-4).reverse().indexOf(s);
-  return score[s]+.42*votes-(age===-1?0:[2,1.05,.65,.3][age]);
+  const variation=style==='auto'?.58*(ultraVariation(s+'|'+seed)-.5):0;
+  return score[s]+variation+.42*votes-(age===-1?0:[2,1.05,.65,.3][age]);
  };
  return possible.sort((a,b)=>weight(b)-weight(a))[0];
 }
 
-function sceneAt(i,n,style){
+function sceneAt(i,n,style,pause){
  if(i===0)return 'intro';
  if(i===n-1)return 'retour';
- const pause=style==='drop'?Math.min(n-3,Math.max(1,Math.floor(n*.55))):n-3;
+
  if(n>=4&&i===pause)return 'respiration';
  if(i===pause+1&&n>=4)return 'relance';
  return i<n*.42?'montee':'temps-fort';
@@ -50,8 +60,20 @@ const parts={
 const stages=['intro','montee','temps-fort','respiration','relance','retour'];
 export function scoreArrangement(blocks,banks,prefs){
  const style=chooseUltraStyle(blocks,banks,prefs);
+ // Prefer a natural trough before a rebound. On a flat energy curve,
+ // rotate the breath instead of repeating the same final three cells.
+ const n=blocks.length,history=prefs?.memory||[];
+ const age=history.length?1+Math.floor(ultraVariation(history.flat().join(','))*Math.max(1,n-4)):0;
+ let pause=style==='drop'?Math.min(n-3,Math.max(1,Math.floor(n*.55))):n-3;
+ if(n>=6){
+  const first=Math.max(1,Math.floor(n*.36));
+  const candidates=blocks.map((b,i)=>({i,level:b.metrics?.intensity??.5}));
+  const value=({i,level})=>candidates[i+1].level-level+(i===pause?.08:0)
+   -(age&&i===pause?.09:0)-Math.abs(i-(n-3-age%Math.max(1,n-2-first)))*.002;
+  pause=candidates.slice(first,n-2).sort((a,b)=>value(b)-value(a))[0].i;
+ }
  for(const [i,b] of blocks.entries()){
-  b.scene=sceneAt(i,blocks.length,style);
+  b.scene=sceneAt(i,n,style,pause);
   const mask=parts[style][stages.indexOf(b.scene)];
   b.roles=['drums'];
   if(b.rhythmOnly)continue;
@@ -73,5 +95,5 @@ export function ultraCues(plan,history=[]){
  const safeOnly=plan.provisionalMeter;
  const target=safeOnly?2:Math.min(8,Math.max(1,Math.round(plan.T/(plan.style==='performance'?9:plan.style==='rhythm'?12:15))));
  return planUltraGestures({blocks,history,seed:plan.donors.map(d=>d.key).join('|')+'|'+plan.style,
-  safeOnly,target,style:plan.style});
+  ...plan.performance,safeOnly,target,expressive:true,style:plan.style});
 }

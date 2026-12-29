@@ -27,7 +27,7 @@ input[type="range"]{touch-action:pan-y}
 </script>
 <meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
 <title>Ondes</title>
-<meta name="ondes-build" content="2612291630">
+<meta name="ondes-build" content="2612291800">
 <meta name="theme-color" content="#f8f6ec">
 <link rel="manifest" href="manifest.json?v=2612262200">
 <link rel="apple-touch-icon" href="assets/ondes-papier-180.png" sizes="180x180">
@@ -78,7 +78,7 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <link rel="stylesheet" href="paper4d.css?v=2612272310">
 <link rel="stylesheet" href="paper-night.css?v=2612272350">
 <link rel="preload" href="assets/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="appearance.css?v=2612291630">
+<link rel="stylesheet" href="appearance.css?v=2612291800">
 </head>
 <body class="vue-client ondes-v2">
 <main inert>
@@ -194,9 +194,11 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <p class="muted mix-mode-help">AutoMix : 19–30 s, calcul local</p>
 <p id="ultraHelp" class="muted mix-mode-help" hidden>UltraMix garde la voix du titre en cours. Prévois 3 titres compatibles, ou 4 pour combiner deux sources. Le suivant reste réservé à AutoMix.</p>
 <div id="ultraPanel" hidden>
+<details id="ultraExpert">
+<summary><strong>UltraMix V3</strong> · <span id="ultraChoice">Surprise automatique</span></summary>
 <label for="ultraStyle">Style du prochain UltraMix</label>
 <select id="ultraStyle" aria-describedby="ultraHelp" style="width:100%;min-height:44px">
-<option value="auto">Choix automatique</option>
+<option value="auto">Surprise automatique</option>
 <option value="rhythm">Reconstruction rythmique</option>
 <option value="bass">Fusion des basses</option>
 <option value="mashup">Mashup instrumental</option>
@@ -204,10 +206,21 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <option value="drop">Break &amp; Drop</option>
 <option value="harmony">Remix harmonique</option>
 </select>
+<fieldset id="ultraExclude">
+<legend>Effets à exclure</legend>
+<p class="muted">Coche les gestes à éviter lors des prochaines préparations.</p>
+<div id="ultraEffects"></div>
+</fieldset>
+</details>
 <div id="ultraVote" hidden>
 <p class="muted">Dernier UltraMix · <strong id="ultraVoteLabel"></strong></p>
+<label for="ultraTarget">Ton avis sur</label>
+<select id="ultraTarget"><option value="">Ensemble du passage</option></select>
+<div class="ultra-actions">
 <button type="button" id="ultraUp">Plus souvent</button>
 <button type="button" id="ultraDown">Moins souvent</button>
+<button type="button" id="ultraNever" hidden>Jamais</button>
+</div>
 <p class="muted">Ces avis restent sur cet appareil.</p>
 </div>
 </div>
@@ -373,12 +386,12 @@ window.addEventListener('error',function(e){
  if(!window.ondesAuthReady && (e.message || e.target?.tagName==='SCRIPT')) document.getElementById('gateMsg').textContent='Erreur de chargement Ondes. Vérifie la connexion réseau et recharge.';
 },true);
 </script>
-<script defer src="locales.js?v=2612291630"></script>
+<script defer src="locales.js?v=2612291800"></script>
 <script defer src="language.js?v=2612280945"></script>
 <script defer src="sketch-ui.js?v=2612280945"></script>
 <script defer src="v2-ui.js?v=2612272350"></script>
 <script type="module" src="ondes-tune.js?v=2612270500"></script>
-<script type="module" src="app.js?v=2612291630"></script>
+<script type="module" src="app.js?v=2612291800"></script>
 
 </body>
 </html>

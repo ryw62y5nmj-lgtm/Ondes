@@ -44,7 +44,31 @@ Voix|Vocals|Voces|Вокал|人声|ボーカル|보컬|الغناء|आवा�
 Mélodies|Melodies|Melodías|Мелодии|旋律|メロディー|멜로디|الألحان|धुनें
 AutoMix : 19–30 s, calcul local|AutoMix · 19–30 s, processed locally|AutoMix · 19–30 s, cálculo local|AutoMix · 19–30 с, локально|AutoMix · 19–30 秒，本地处理|AutoMix · 19～30秒、端末で処理|AutoMix · 19~30초, 기기에서 처리|AutoMix · 19–30 ثانية، معالجة محلية|AutoMix · 19–30 सेकंड, डिवाइस पर
 UltraMix garde la voix du titre en cours. Prévois 3 titres compatibles, ou 4 pour combiner deux sources. Le suivant reste réservé à AutoMix.|UltraMix keeps the current vocal. Use 3 compatible tracks, or 4 to combine two sources. The next track is reserved for AutoMix.|UltraMix mantiene la voz actual. Usa 3 temas compatibles o 4 para combinar dos fuentes. El siguiente se reserva para AutoMix.|UltraMix сохраняет вокал текущего трека. Нужно 3 совместимых трека или 4 для двух источников. Следующий трек остаётся для AutoMix.|UltraMix 保留当前曲目的人声。需 3 首兼容曲目，混合两个来源需 4 首。下一首留给 AutoMix。|UltraMix は現在の曲のボーカルを維持します。対応する曲が3曲、2つの音源を組み合わせるには4曲必要です。次の曲は AutoMix 用です。|UltraMix는 현재 곡의 보컬을 유지합니다. 호환되는 곡이 3개 필요하며 두 소스를 섞으려면 4개가 필요합니다. 다음 곡은 AutoMix 전용입니다.|يحتفظ UltraMix بغناء المقطع الحالي. تحتاج إلى 3 مقاطع متوافقة أو 4 لدمج مصدرين. المقطع التالي محجوز لـ AutoMix.|UltraMix मौजूदा गाने की आवाज़ बनाए रखता है। 3 संगत गाने रखें या दो स्रोत मिलाने के लिए 4 गाने। अगला गाना AutoMix के लिए है।
+Effets à exclure|Effects to exclude|Efectos que evitar|Исключить эффекты|排除效果|除外するエフェクト|제외할 효과|المؤثرات المستبعدة|जिन इफ़ेक्ट को हटाना है
+Coche les gestes à éviter lors des prochaines préparations.|Tick the effects to skip when preparing future mixes.|Marca los efectos que se omitirán al preparar las próximas mezclas.|Отметь эффекты, которые нужно пропускать при подготовке следующих миксов.|勾选下次准备混音时要跳过的效果。|今後のミックスの準備で使わないエフェクトを選んでください。|다음 믹스를 준비할 때 제외할 효과를 선택하세요.|حدّد المؤثرات التي تريد تجنبها عند إعداد المزجات القادمة.|अगले मिक्स तैयार करते समय जिन इफ़ेक्ट को छोड़ना है, उन्हें चुनें।
+Ton avis sur|Rate|Valorar|Что оценить|评价对象|評価する対象|평가 대상|تقييم|किसे रेट करें
+Ensemble du passage|Whole passage|Pasaje completo|Весь фрагмент|整个片段|セクション全体|구간 전체|المقطع كاملًا|पूरा अंश
+Jamais|Never|Nunca|Никогда|永不使用|今後使わない|사용 안 함|أبدًا|कभी नहीं
+Faux départ|Fake drop|Falso drop|Ложный дроп|假落点|フェイクドロップ|페이크 드롭|دروب وهمي|फ़ेक ड्रॉप
+Demi-tempo|Half-time|Medio tiempo|Половинный темп|半拍律动|ハーフタイム|하프타임|إيقاع بنصف السرعة|हाफ़ टाइम
+Rappel rythmique|Rhythm reprise|Repetición rítmica|Возврат ритма|节奏再现|リズムの再現|리듬 재현|استعادة الإيقاع|ताल की वापसी
+Retour disque|Spinback|Giro inverso|Обратная прокрутка|倒转唱盘|スピンバック|스핀백|دوران عكسي|स्पिनबैक
+Frein|Brake|Frenado|Торможение|制动|ブレーキ|브레이크|تباطؤ|ब्रेक
+Cut rythmique|Rhythmic cut|Corte rítmico|Ритмическая отсечка|节奏切分|リズミックカット|리듬 컷|تقطيع إيقاعي|ताल के साथ कट
+Filtre montant|Rising filter|Filtro ascendente|Восходящий фильтр|上扫滤波|上昇フィルター|상승 필터|مرشّح صاعد|बढ़ता फ़िल्टर
+Filtre descendant|Falling filter|Filtro descendente|Нисходящий фильтр|下扫滤波|下降フィルター|하강 필터|مرشّح هابط|घटता फ़िल्टर
+Écho|Echo|Eco|Эхо|回声|エコー|에코|صدى|गूँज
+Batterie seule|Drums only|Solo batería|Только ударные|仅鼓组|ドラムのみ|드럼만|الطبول فقط|सिर्फ़ ड्रम
+Percussions locales|Local percussion|Percusión local|Локальная перкуссия|本地打击乐|端末内のパーカッション|로컬 타악기|إيقاعات محلية|स्थानीय ताल
+Temps espacés|Sparse beats|Pulsos espaciados|Редкие удары|稀疏鼓点|間隔の広いビート|성긴 비트|ضربات متباعدة|दूर-दूर बीट
+Syncope|Syncopation|Síncopa|Синкопа|切分音|シンコペーション|당김음|إيقاع متقطّع|सिंकोपेशन
+Beat juggling|Beat juggling|Beat juggling|Бит-джагглинг|节拍重组|ビートジャグリング|비트 저글링|تبادل الضربات|बीट जगलिंग
+A cappella|A cappella|A capela|А капелла|清唱|アカペラ|아카펠라|صوت منفرد|बिना साज़ के गायन
+Scratch|Scratch|Scratch|Скретч|搓碟|スクラッチ|스크래치|سكراتش|स्क्रैच
+Cut|Cut|Corte|Отсечка|切断|カット|컷|قطع|कट
+Roll|Roll|Redoble|Дробь|滚奏|ロール|롤|دحرجة|रोल
 Style du prochain UltraMix|Style for the next UltraMix|Estilo del próximo UltraMix|Стиль следующего UltraMix|下次 UltraMix 的风格|次の UltraMix のスタイル|다음 UltraMix 스타일|نمط UltraMix التالي|अगले UltraMix की शैली
+Surprise automatique|Automatic surprise|Sorpresa automática|Автосюрприз|自动惊喜|おまかせサプライズ|자동 서프라이즈|مفاجأة تلقائية|अपने आप सरप्राइज़
 Choix automatique|Automatic selection|Selección automática|Автовыбор|自动选择|自動選択|자동 선택|اختيار تلقائي|स्वचालित चयन
 Reconstruction rythmique|Rhythm rebuild|Reconstrucción rítmica|Новый ритм|节奏重构|リズム再構成|리듬 재구성|إعادة بناء الإيقاع|ताल का पुनर्निर्माण
 Fusion des basses|Bass fusion|Fusión de bajos|Слияние басов|低音融合|ベース融合|베이스 퓨전|دمج الباس|बेस फ़्यूज़न

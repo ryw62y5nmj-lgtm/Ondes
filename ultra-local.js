@@ -5,11 +5,21 @@ import {strongOnsets,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=
 const signatures={
   contretemps:[[.5,2.5],[.5,1.5,2.5,3.5],[1.5,3.5],[.5,1.5,2.5,3,3.5]],
   reponse:[[1,3],[.75,1,2.75,3],[1.5,3],[1,1.75,2.5,3,3.5]],
-  roulement:[[1,2.5],[.5,1,2.5,3],[1,3.5],[.5,1,2.5,3,3.25,3.5,3.75]]
+  roulement:[[1,2.5],[.5,1,2.5,3],[1,3.5],[.5,1,2.5,3,3.25,3.5,3.75]],
+  espace:[[2],[.5,2,3.75],[2],[1.75,2,3.5]],
+  relance:[[.75,2.5],[.5,1.5,2.75,3.5],[3.75],[0,1.5,2,3.5]],
+  syncope:[[0,1.5,3],[0,1.5,3,3.75],[1.5,3],[0,.75,1.5,3,3.5]]
 };
-export function localPattern(recent=[],ratings={}){
+// With no isolated A stems the original mix always stays at unity. Translate
+// the selected style into a percussion shape, never claim a bass/voice edit.
+export function localPattern(recent=[],ratings={},style='auto',excluded=[]){
+ const preferred={rhythm:'contretemps',bass:'espace',mashup:'syncope',performance:'roulement',drop:'relance',harmony:'reponse'};
+ const blocked={roulement:'roll',espace:'half-time',relance:'false-drop',syncope:'juggle'};
+ const allowed=Object.keys(signatures).filter(id=>!excluded.includes(blocked[id]));
+ if(allowed.includes(preferred[style]))return preferred[style];
  const rank=id=>(recent.at(-1)===id?10:recent.includes(id)?2:0)-1.4*Math.tanh((Number(ratings[id])||0)/3);
- return Object.keys(signatures).sort((a,b)=>rank(a)-rank(b))[0];
+ const pivot=allowed.indexOf(recent.at(-1))+1;
+ return [...allowed.slice(pivot),...allowed.slice(0,pivot)].sort((a,b)=>rank(a)-rank(b))[0];
 }
 function kitFromHits(x,hits,sr){
  const size=Math.round(sr*.08),hop=Math.max(2,Math.round(sr*.004));

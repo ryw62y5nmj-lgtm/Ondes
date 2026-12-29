@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {ULTRA_STYLES} from '../ultra-arrangement.js';
 import {buildLocalUltra,planUltraMix,rankUltraDonors,ultraMetrics,ultraGains,ultraSourceAt,buildUltraMix,ultraOps,ultraPhaseEvidence,recoveryUltraPlans,ULTRA} from '../ultramix.js';
 import {mathematicalScore} from '../mathematical-intelligence.js';
-import {planUltraGestures} from '../dj-fx-plan.js';
+import {planUltraGestures,ULTRA_FX,ULTRA_MOVES,ultraSignature} from '../dj-fx-plan.js';
+import {placeUltraCue} from '../ultra-performance.js';
+import {localPattern} from '../ultra-local.js';
 import {PEAK_CEILING} from '../dsp.js';
 const analysis=(bpm=120,seconds=180,note='6A')=>{
  const beats=Array.from({length:Math.floor(seconds*bpm/60)},(_,i)=>i*60/bpm),bars=beats.filter((_,i)=>i%4===0),n=bars.length;
@@ -50,12 +52,13 @@ test('octaves, partial windows, strict measured harmony and no B in planner',()=
  assert.equal(plan(1,A,[C],{chromas:new Map([['C',chroma(6)]])}).ok,false);
  assert.ok(plan(1,A,[C],{exitLimit:85}).T<60);
 });
-test('gestures are on a downbeat, bounded and non-repeating, with energy changing choices',()=>{
+test('gestures follow multiple measured beat positions, bounded and non-repeating, with intensity changing choices',()=>{
  const p=plan();assert.ok(p.ok);assert.ok(p.gestures.length>=4&&p.gestures.length<=8);
- for(const g of p.gestures){assert.equal(g.side,'instrumental');assert.ok(p.blocks.some(b=>b.out[12]===g.end&&b.out.includes(g.start)));assert.ok(Math.abs(g.start+g.duration-g.end)<1e-8)}
+ for(const g of p.gestures){assert.equal(g.side,'instrumental');assert.ok(p.blocks.some(b=>b.out[g.last]===g.end&&b.out[g.first]===g.start));assert.ok(Math.abs(g.start+g.duration-g.end)<1e-8)}
+ assert.ok(new Set(p.gestures.map(g=>g.last)).size>=3);
  const history=p.gestures.map(g=>g.type),next=planUltraGestures({blocks:p.blocks,history,seed:'C|D'});
  assert.ok(next.every(g=>g.type!==history.at(-1)));assert.equal(new Set(next.map(g=>g.type)).size,next.length);
- const quiet=planUltraGestures({blocks:p.blocks.map(b=>({...b,metrics:{energy:.1}})),seed:'C|D'});
+ const quiet=planUltraGestures({blocks:p.blocks.map(b=>({...b,metrics:{intensity:.1,energy:1}})),seed:'C|D'});
  assert.ok(quiet.every(g=>g.depth===.58&&!['scratch','spinback','brake'].includes(g.type)));
 });
 test('one distinct motif does not imply drift, repeated displaced windows do',()=>{
@@ -543,4 +546,128 @@ test('A requested mashup keeps both donors in the 98 BPM window. Auto retains it
  assert.ok(manual.T>=40&&manual.T<60&&manual.blocks.some(b=>b.layer));
  assert.ok(manual.cloudCalls<=5&&manual.requestSec<=120);
  assert.ok(auto.T>=60);
+});
+
+test('V3 · each highlight changes the rendered signal at its reported time, with the same separation budget',async()=>{
+ const h=fixture(),sr=4000;
+ const run=type=>buildUltraMix({...h.build,prefs:{style:'mashup',excluded:ULTRA_FX.filter(f=>f!==type)}});
+ const dry=await run(null);
+ assert.ok(dry.ok,dry.why);assert.deepEqual(dry.plan.gestures,[]);
+ for(const type of ULTRA_MOVES){
+  const r=await run(type);assert.ok(r.ok,type+' '+r.why);
+  const {plan:p,metrics:m}=r;
+  assert.deepEqual(p.gestures.map(g=>g.type),[type]);
+  const g=p.gestures[0],b=p.blocks.find(b=>b.out[0]<=g.start&&b.out[16]>=g.end);
+  assert.deepEqual(p.signatures,[ultraSignature(g)]);
+  assert.equal(g.start,b.out[g.first]);assert.equal(g.end,b.out[g.last]);
+  assert.equal(p.start,dry.plan.start);assert.equal(p.resume,dry.plan.resume);
+  assert.ok(p.resume<=h.build.exitLimit-ULTRA.margin);
+  assert.equal(m.cloudCalls,dry.metrics.cloudCalls);assert.equal(m.requestSec,dry.metrics.requestSec);
+  assert.ok(m.cloudCalls<=5&&m.requestSec<=120&&h.calls.every(t=>t<=30));
+  assert.ok(m.peak<=PEAK_CEILING*1.006);assert.equal(m.clicks,0);
+  assert.ok(p.donors.every(d=>['C','D'].includes(d.key)));
+  const lo=Math.round(g.start*sr),hi=Math.round(g.end*sr);
+  let energy=0,delta=0;
+  for(let i=lo;i<hi;i++){energy+=dry.L[i]**2;delta+=(r.L[i]-dry.L[i])**2}
+  assert.ok(delta>energy*.0001,type+' inaudible');
+  assert.deepEqual(r.L.slice(0,lo),dry.L.slice(0,lo));
+  assert.deepEqual(r.R.slice(hi),dry.R.slice(hi));
+  if(type==='juggle'){
+   assert.notEqual(g.partner,b.donor);
+   assert.equal(g.partner,m.phase.find(row=>row.start===b.out[0]).layer.donor);
+  }
+  if(type==='recall')assert.ok(g.sourceTime<=b.out[0]-8&&['C','D'].includes(g.sourceDonor));
+  if(type==='half-time')assert.equal(g.last-g.first,8);
+  if(type==='false-drop'){
+   assert.equal(g.release,b.out[g.anchor+1]);
+   const gains=ultraGains(p,b.out[g.anchor]);
+   assert.equal(gains.a.bass+gains.d.bass,0);assert.equal(gains.a.vocals,1);
+  }
+  if(type==='a-cappella'){
+   const base=Math.round(p.start*sr);
+   for(let i=lo+200;i<hi-200;i++)assert.ok(Math.abs(r.L[i]-h.a.x[base+i]*.35)<1e-6);
+  }
+ }
+});
+test('V3 · scratch avoids syllables, a cappella avoids gaps, all vetoes survive the worker',async()=>{
+ const h=fixture(),prefs={style:'mashup',excluded:ULTRA_FX.filter(t=>t!=='scratch')};
+ const a=await buildUltraMix({...h.build,prefs});assert.ok(a.ok,a.why);assert.deepEqual(a.plan.gestures,[]);
+ let n=0;
+ const r=await buildUltraMix({...h.build,prefs,separate:async(...args)=>{
+  const stems=await h.build.separate(...args);
+  if(++n>2){stems.vocals.L.fill(0);stems.vocals.R.fill(0)}
+  return stems;
+ }});
+ assert.ok(r.ok,r.why);assert.deepEqual(r.plan.gestures.map(g=>g.type),['scratch']);
+ const b={out:Array.from({length:17},(_,i)=>i/2),roles:['drums','bass']},sr=4000;
+ const channels=x=>({L:new Float32Array(8*sr).fill(x),R:new Float32Array(8*sr).fill(x)});
+ const voice=channels(0),native=channels(.05),drums=channels(.04);
+ const choose=type=>placeUltraCue({cue:{type,anchor:4},b,sr,voice,native,drums,offset:0,policy:{excluded:ULTRA_FX.filter(f=>f!==type)}});
+ assert.equal(choose('a-cappella'),null);
+ for(const beat of [4,8,12,15])voice.L.fill(.021,beat*2000-880,beat*2000-820);
+ assert.equal(choose('scratch'),null);
+ voice.L.fill(0,12*2000-880,12*2000-820);
+ assert.equal(choose('scratch').anchor,12);
+});
+test('V3 · three performances cannot repeat a gesture with the same placement and response',()=>{
+ let memory=[];
+ for(let i=0;i<8;i++){
+  const p=plan(2,A,[C,D],{prefs:{style:'performance',memory}});
+  assert.ok(p.gestures.length>=4);
+  const sig=p.gestures.map(ultraSignature);
+  assert.ok(sig.every(s=>!memory.flat().includes(s)));
+  memory=[...memory,sig].slice(-3);
+ }
+ const blocks=plan().blocks;
+ const pick=v=>planUltraGestures({blocks,moveRatings:{echo:v},safeOnly:true,target:1,seed:'vote'});
+ assert.equal(pick(12)[0].type,'echo');assert.notEqual(pick(-12)[0].type,'echo');
+ const auto=key=>plan(2,{...A,key},[C,D],{prefs:{style:'auto'}}).style;
+ const styles=Array.from({length:15},(_,i)=>auto('track'+i));
+ assert.ok(new Set(styles).size>=3);assert.equal(styles[0],auto('track0'));
+});
+test('V3 · six local percussion sequences, no new requests, no synthetic claim of isolated stems',async()=>{
+ const h=fixture(),outputs=[],patterns=[];
+ for(const style of Object.keys(ULTRA_STYLES)){
+  const r=await buildLocalUltra({...h.build,prefs:{style}});
+  assert.ok(r.ok,r.why);assert.equal(r.metrics.cloudCalls,0);assert.equal(r.plan.local,true);
+  assert.ok(outputs.every(x=>x.some((v,i)=>Math.abs(v-r.L[i])>1e-5)));
+  outputs.push(r.L);patterns.push(r.plan.pattern);
+ }
+ assert.equal(new Set(patterns).size,6);
+ const recent=[];for(let i=0;i<6;i++)recent.push(localPattern(recent.slice(-3)));
+ assert.equal(new Set(recent).size,6);assert.equal(h.calls.length,0);
+ assert.notEqual(localPattern([],{},'performance',['roll']),'roulement');
+});
+test('V3 · automatic melodic replies require a sustained vocal rest and return to A before the next word',async()=>{
+ const prefs={style:'auto',ratings:{mashup:40},recent:['bass','drop','performance','harmony'],excluded:ULTRA_FX};
+ const h=fixture(),continuous=await buildUltraMix({...h.build,prefs});
+ assert.ok(continuous.ok,continuous.why);assert.equal(continuous.plan.style,'mashup');
+ assert.deepEqual(continuous.plan.instruments,['drums','bass']);
+ assert.ok(continuous.plan.blocks.some(b=>b.replies?.length===0));
+ const sr=4000;let calls=0;
+ const r=await buildUltraMix({...h.build,prefs,separate:async(...a)=>{
+  const stems=await h.build.separate(...a);
+  if(++calls>2)for(let i=0;i<stems.vocals.L.length;i++){
+   // Keep the sum of A's stems unchanged while leaving gaps in the voice.
+   const q=i%16000,g=Math.min(1,Math.max(0,Math.abs(q-5000)-3300)/400);
+   for(const side of ['L','R']){stems.other[side][i]+=stems.vocals[side][i]*(1-g);stems.vocals[side][i]*=g}
+  }
+  return stems;
+ }});
+ assert.ok(r.ok,r.why);assert.equal(r.metrics.clicks,0);
+ assert.equal(r.metrics.cloudCalls,continuous.metrics.cloudCalls);
+ assert.deepEqual(r.plan.instruments,['drums','bass','other']);
+ const replies=r.plan.blocks.flatMap(b=>b.replies||[]);
+ assert.ok(replies.length>0);
+ for(const {start,end} of replies){
+  assert.ok(end-start>=.5);
+  assert.equal(ultraGains(r.plan,start).d.other,0);
+  assert.equal(ultraGains(r.plan,(start+end)/2).d.other,1);
+  assert.equal(ultraGains(r.plan,end).a.other,1);
+  const c=r.plan.chunks.find(x=>x.from<=start&&x.to>=end);
+  for(let t=start;t<end;t+=.04){
+   const q=Math.round((t-c.from+c.pad)*sr)%16000;
+   assert.ok(q>=1700&&q<=8300,'a vocal syllable was covered');
+  }
+ }
 });

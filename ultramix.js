@@ -1,12 +1,13 @@
-import {localAccents,localPattern} from './ultra-local.js?v=2612291100';
+import {melodicReplies,placeUltraCue,rememberDrum,playDrumMove,ultraDuck} from './ultra-performance.js?v=2612291800';
+import {localAccents,localPattern} from './ultra-local.js?v=2612291800';
 import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
 import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612270600';
 import {barChroma,harmScore,grandMixHarmonyOk,precomputeGrandMixChroma} from './grandmix.js?v=2612290200';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
-import {planUltraGestures} from './dj-fx-plan.js?v=2612291100';
-import {scoreArrangement,ultraCues} from './ultra-arrangement.js?v=2612291100';
+import {planUltraGestures,ULTRA_MOVES,ULTRA_FX,ultraSignature} from './dj-fx-plan.js?v=2612291800';
+import {scoreArrangement,ultraCues} from './ultra-arrangement.js?v=2612291800';
 import {applyDjEffect} from './effects.js?v=2612270400';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
@@ -150,6 +151,8 @@ export function ultraMetrics(a,b,{factor,history=[],key,fromA=0,toA=Infinity,fro
   // Activity/low activity are proxies, not vocal separation evidence. Rendering
   // never enables donor vocals and uses an exclusive bass envelope.
   collision:Number.isFinite(x.activity*y.activity*x.low*y.low)?1-(x.activity*y.activity+x.low*y.low)/2:undefined,
+  // Compatibility is not loudness. Use the actual section of A for gestures.
+  intensity:Number.isFinite(x.lufs)?clamp((x.lufs+34)/26,0,1):x.activity,
   energy:metric(x.lufs,y.lufs,20)??metric(x.activity,y.activity,1),
   spectrum:spec===null?undefined:1-spec,diversity:1-history.filter(v=>v===key).length/Math.max(1,history.length)};
 }
@@ -273,8 +276,10 @@ export function arrange(w,banks,recent,prefs={}){
   phrases.push({scene:blocks[i].scene,barCount:4*count,start:blocks[i].out[0],end:blocks[i+count-1].out.at(-1)});
   i+=count;
  }
- const p={...w,ok:true,mode:'recomposition',style,donors:banks.map(({blocks,...b})=>b),blocks,phrases};
+ const p={...w,ok:true,mode:'recomposition',style,adaptive:prefs.style==='auto',donors:banks.map(({blocks,...b})=>b),blocks,phrases};
  p.cloudCalls+=banks.length;p.requestSec+=banks.reduce((s,b)=>s+b.cost,0);
+ p.performance={excluded:(prefs.excluded||[]).filter(t=>ULTRA_FX.includes(t)),
+  memory:(prefs.memory||[]).slice(-3),moveRatings:prefs.moveRatings||{}};
  p.gestures=ultraCues(p,recent);
  return p;
 }
@@ -302,7 +307,7 @@ export function planUltraMix(A,B,ranked,{earliest=0,exitLimit,sr=48000,aChroma,c
    const choices=count===1?[[c]]:rows.slice(i+1).flatMap(row=>row.map(d=>[c,d]));
    for(const banks of choices){
     if(w.requestSec+banks.reduce((s,b)=>s+b.cost,0)>budget.sec)continue;
-    const p=arrange(w,banks,recent,prefs);if(p)return p;
+    const p=arrange(w,banks,recent,{...prefs,trackKey:A.key});if(p)return p;
    }
   }
  }
@@ -324,7 +329,7 @@ export function recoveryUltraPlans(A,ranked,retained,original,{earliest,exitLimi
  for(const w of affordable){
   const cells=w.times.length;if(lengths.has(cells))continue;
   const fixed=bankOptions(A,w,row,aChroma,chromas.get(row.track.key),retained)[0];
-  const p=fixed&&arrange(w,[fixed],recent,prefs);
+  const p=fixed&&arrange(w,[fixed],recent,{...prefs,trackKey:A.key});
   if(!p)continue;
   // arrange includes a new donor call, but this bank is already in RAM.
   p.cloudCalls=w.cloudCalls;p.requestSec=w.requestSec;
@@ -336,6 +341,17 @@ export function recoveryUltraPlans(A,ranked,retained,original,{earliest,exitLimi
 // The arrangement can change donor/phrase without returning to native A.
 function roleCurve(p,b,role){
  if(!b?.roles.includes(role))return ()=>0;
+ if(role==='other'&&b.replies){
+  // Start and end inside the rest, also keeping overlap samples native.
+  const ranges=b.replies;let index=0;
+  return t=>{
+   while(index<ranges.length&&ranges[index].end<=t)index++;
+   const r=ranges[index];
+   if(!r||t<=r.start)return 0;
+   const edge=Math.min(.18,(r.end-r.start)*.25);
+   return smooth((Math.min(t-r.start,r.end-t)-.05)/edge);
+  };
+ }
  const i=p.blocks.indexOf(b);let first=i,last=i;
  while(first>0&&p.blocks[first-1].roles.includes(role))first--;
  while(last+1<p.blocks.length&&p.blocks[last+1].roles.includes(role))last++;
@@ -359,7 +375,13 @@ function breakCurve(p,b){
 export function ultraGains(p,t){
  const b=p.blocks.find(b=>t>=b.out[0]&&t<b.out.at(-1)),a={vocals:1,drums:1,bass:1,other:1},d={vocals:0,drums:0,bass:0,other:0};
  if(b)for(const role of b.roles){const g=roleGains(p,b,role,t);a[role]=g.a;d[role]=g.d}
- const depth=breakCurve(p,b)?.(t)||0;
+ const active=p.gestures?.find(g=>t>=g.start&&t<g.end&&(g.type==='a-cappella'||g.type==='false-drop'));
+ const duck=ultraDuck(active,t),depth=breakCurve(p,b)?.(t)||0;
+ if(duck)for(const mix of [a,d]){
+  mix.bass*=1-duck;
+  if(active.type==='a-cappella'){mix.drums*=1-duck;mix.other*=1-duck}
+  else {mix.drums*=1-.905*duck;mix.other*=1-.52*duck}
+ }
  for(const mix of [a,d]){mix.drums*=1-.76*depth;mix.bass*=1-.65*depth}
  return {a,d};
 }
@@ -533,6 +555,9 @@ function renderChunk(m,banks){
   const lo=base+bs-clip0,hi=lo+be-bs;
   b.roles=b.roles.filter(role=>role==='drums'||!Number.isFinite(b.roleRms?.[role])||b.roleRms[role]*10**.2>=rms(A[role].L,A[role].R,lo,hi)*gainA*.25);
  }
+ const used=new Set(m.usedGestures||[]),history=m.gestureHistory||[],appliedGestures=[],ordinary=[],limit=m.gestureLimit??2;
+ const policy=p.performance||{},reserved=p.gestures.map(g=>g.type);
+ const memory=banks.get(p.donors[0]?.key);
  const aOns=strongOnsets(A.drums.L,A.drums.R,sr),phase=[],resolved=[],nativeClocks=new Map();let originalOns;
  // Detect unreliable native phrases before changing any adjacent envelopes.
  for(const b of p.blocks){
@@ -581,6 +606,7 @@ function renderChunk(m,banks){
    }
    return {audio,valid,proof};
   };
+  let secondDrums;
   const split=b.layer&&b.roles.length>1;
   const {audio:warped,valid:roles,proof}=prepare(b,bank,split?['drums']:b.roles);
   const gains={drums:bank.gain,bass:bank.gain,other:bank.gain};
@@ -592,7 +618,7 @@ function renderChunk(m,banks){
     for(const role of tonal.valid)if(role!=='drums'){
      warped[role]=tonal.audio[role];gains[role]=secondary.gain;roles.push(role);
     }
-    if(owns&&roles.length>1)proof.layer=tonal.proof;
+    if(owns&&roles.length>1){proof.layer=tonal.proof;secondDrums=tonal.audio.drums}
    }catch(e){
     if(!musicalFailure(e))throw e;
     if(owns)proof.heldReason=e.message;
@@ -600,13 +626,17 @@ function renderChunk(m,banks){
   }
   if(owns)phase.push(proof);
   const lo=clamp(base+bs-clip0,0,A.drums.L.length),hi=clamp(lo+be-bs,lo,A.drums.L.length);
+  if(p.adaptive&&roles.includes('other')){
+   b.replies=owns?melodicReplies({b,voice:A.vocals,native:original,other:warped.other,offset:lo,sr}):[];
+   if(!b.replies.length)roles.splice(roles.indexOf('other'),1);
+  }
   const levels={};
   for(const role of roles){
    const a=rms(A[role].L,A[role].R,lo,hi)*gainA,d=rms(warped[role].L,warped[role].R)*gains[role];
    levels[role]=gains[role]*10**(clamp(20*Math.log10(Math.max(.003,a)/d),-4,4)/20);
   }
   b.roles=roles;
-  if(owns)resolved.push({start:b.out[0],donor:b.donor,roles});
+  if(owns)resolved.push({start:b.out[0],donor:b.donor,roles,replies:b.replies});
   // Follow each actual source across a change in instrumentation.
   const idx=p.blocks.indexOf(b),prev=p.blocks[idx-1],next=p.blocks[idx+1];
   const source=(cell,role)=>role!=='drums'&&cell.layer?cell.layer:cell;
@@ -620,7 +650,24 @@ function renderChunk(m,banks){
    const seam=seams[role];
    return Math.min(seam?.left?smooth((t-b.out[0])/.009):1,seam?.right?smooth((b.out.at(-1)-t)/.009):1);
   };
+  // Only a cell owned by this chunk can play a gesture. Its overlap
+  // neighbours must stay dry. Keep just one beat across chunk boundaries.
+  let action=null;
+  if(owns&&limit>appliedGestures.length){
+   const motif=memory?.motif&&idx-memory.motif.index>=2?memory.motif:null;
+   if(memory&&!memory.motif)memory.motif=rememberDrum(b,warped.drums,sr,idx);
+   const cue=p.gestures.find(g=>g.start>=b.out[0]&&g.end<=b.out.at(-1));
+   action=placeUltraCue({cue,b,sr,voice:A.vocals,native:original,offset:lo,
+    drums:warped.drums,second:secondDrums,motif,policy,used:[...used,history.at(-1)],reserved});
+   if(action&&ULTRA_MOVES.includes(action.type)){
+    if(action.type==='a-cappella'||playDrumMove({cue:action,b,drums:warped.drums,second:secondDrums,motif,sr})){
+     appliedGestures.push(action);used.add(action.type);
+    }else action=null;
+   }
+   if(action&&!ULTRA_MOVES.includes(action.type))ordinary.push(action);
+  }
   const thin=breakCurve(p,b);
+  const exposed=action?.type==='a-cappella',delayed=action?.type==='false-drop';
   const curves=Object.fromEntries(ROLES.map(role=>[role,roles.includes(role)?roleCurve(p,b,role):()=>0]));
   for(let i=Math.max(0,bs-clip0);i<Math.min(n,be-clip0);i++){
    const k=base+i,t=(clip0+i)/sr,j=clip0+i-bs;
@@ -633,27 +680,34 @@ function renderChunk(m,banks){
    R[i]=(residualR*(1-wet)+beatLevel*ad*d.R[k]+ao*o.R[k])*gainA;
    BL[i]=lowLevel*ab*bassA.L[k]*gainA;BR[i]=lowLevel*ab*bassA.R[k]*gainA;
    for(const role of roles){const g=(role==='bass'?lowLevel*db:role==='drums'?beatLevel*vd:vo)*levels[role];if(role==='bass'){BL[i]+=g*(warped[role].L[j]||0);BR[i]+=g*(warped[role].R[j]||0)}else{L[i]+=g*(warped[role].L[j]||0);R[i]+=g*(warped[role].R[j]||0)}}
+   if(exposed||delayed){
+    const duck=ultraDuck(action,t);
+    const bed=1-duck*(exposed?1:.52);
+    L[i]*=bed;R[i]*=bed;BL[i]*=1-duck;BR[i]*=1-duck;
+   }
   }
   }catch(e){if(!musicalFailure(e))throw e;const i=phase.findIndex(x=>x.start===b.out[0]);if(i>=0)phase.splice(i,1);keepNative(e.message)}
  }
- const bus={L,R};const used=new Set(m.usedGestures||[]),history=m.gestureHistory||[],appliedGestures=[],limit=m.gestureLimit??2;
+ const bus={L,R};
  const validBlocks=p.blocks.filter(b=>b.roles.length&&phase.some(x=>x.start===b.out[0]));
  const fits=g=>validBlocks.some(b=>g.start>=b.out[0]&&g.end<=b.out.at(-1));
- const selected=p.gestures.filter(g=>fits(g)&&!used.has(g.type)&&g.type!==history.at(-1));
+ const selected=ordinary.filter(g=>fits(g)&&!used.has(g.type)&&g.type!==history.at(-1));
  // Late phrase rejection must not silently erase the whole DJ performance.
  // One replacement on a verified cell is allowed, under the same global cap.
- if(limit>0&&!selected.length&&validBlocks.length&&(!used.size||p.gestures.some(g=>g.start>=from&&g.end<=to))){
-  const backup=planUltraGestures({blocks:validBlocks,history,seed:p.donors?.map(d=>d.key).join('|')||'ultra',safeOnly:p.provisionalMeter,excluded:[...used]});
+ if(limit>0&&!selected.length&&!appliedGestures.length&&validBlocks.length&&p.gestures.some(g=>g.start>=from&&g.end<=to)){
+  const backup=planUltraGestures({blocks:validBlocks,history,seed:p.donors?.map(d=>d.key).join('|')||'ultra',...policy,safeOnly:true,excluded:[...used,...(policy.excluded||[]),...reserved]});
   if(backup.length)selected.push(backup[0]);
  }
- for(const g of selected.slice(0,limit)){
+ for(const g of selected.slice(0,Math.max(0,limit-appliedGestures.length))){
   if(used.has(g.type)||g.type===(appliedGestures.at(-1)?.type||history.at(-1)))continue;
   // Process only the gesture and its source beat, not a whole 30 s chunk.
   const lo=Math.max(0,Math.floor((g.start-from-g.beat*1.1)*sr)),hi=Math.min(n,Math.ceil((g.end-from)*sr)+1);
   const fx=gestureBus(bus.L.subarray(lo,hi),bus.R.subarray(lo,hi),sr,{...g,start:g.start-from-lo/sr});
+  if(!fx.L.some((x,i)=>Math.abs(x-bus.L[lo+i])>1e-6||Math.abs(fx.R[i]-bus.R[lo+i])>1e-6))continue;
   bus.L.set(fx.L,lo);bus.R.set(fx.R,lo);appliedGestures.push(g);used.add(g.type);
  }
  for(let i=0;i<n;i++){bus.L[i]+=A.vocals.L[base+i]*gainA+BL[i];bus.R[i]+=A.vocals.R[base+i]*gainA+BR[i]}
+ appliedGestures.sort((a,b)=>a.start-b.start);
  return {...bus,phase,resolved,appliedGestures,nativeClicks:clickRate(original.L,original.R,sr),transfer:[bus.L.buffer,bus.R.buffer]};
 }
 const activeBanks=new Map();
@@ -725,7 +779,7 @@ export const ultraOps={
 export async function buildLocalUltra({A,B,candidates,earliest,exitLimit,position=()=>0,engine,cancelled=()=>false,gainA=1,prefs={},copyTransport=safariTransport()}){
  const base=grid(A.analysis,true),sr=A.buffer?.sampleRate,end=exitLimit-ULTRA.margin;
  if(!base||!sr||A.noMix||B.noMix||!B.key||!A.key||A.key===B.key)return bad('grille locale absente');
- const pattern=localPattern(prefs.patterns,prefs.ratings);
+ const pattern=localPattern(prefs.patterns,prefs.ratings,prefs.style,prefs.excluded);
  const seen=new Set([A.key,B.key]);
  for(const t of candidates.slice(0,ULTRA.maxCandidates)){
   if(cancelled())return bad('préparation annulée');
@@ -826,7 +880,7 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    const rows=ranked.filter(r=>!onlyKeys||onlyKeys.includes(r.track.key)).map(({track,factor,rhythmOnly})=>({track:describe(track),factor,rhythmOnly}));
    if(!rows.length)return bad('aucun donneur compatible');
    const harmonic=rows.some(r=>!r.rhythmOnly);
-   const options={earliest:Math.max(earliest,position()+3),exitLimit,sr,recent,prefs:{style:prefs.style,recent:prefs.recent,ratings:prefs.ratings},budget:b,short,maxEndGap:ULTRA.maxEndGap,
+   const options={earliest:Math.max(earliest,position()+3),exitLimit,sr,recent,prefs:{style:prefs.style,recent:prefs.recent,ratings:prefs.ratings,excluded:prefs.excluded,memory:prefs.memory,moveRatings:prefs.moveRatings},budget:b,short,maxEndGap:ULTRA.maxEndGap,
     aChroma:harmonic?aChroma:null,chromas:harmonic?new Map(rows.map(r=>[r.track.key,chromas.get(r.track.key)])):new Map()};
    const {result}=await engine.call({op:'ultraPlan',A:describe(A),B:{key:B.key},ranked:rows,options,count});
    check();return result;
@@ -854,12 +908,13 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    for(const entry of entries||[]){
     const b=blocks.find(b=>b.out[0]===entry.start);
     if(!b)continue;
+    if(entry.replies)b.replies=entry.replies;
     if(entry.roleRms)b.roleRms={...b.roleRms,...entry.roleRms};
     if(entry.reason){b.reason=entry.reason;log('UltraMix · piste conservée sur A · '+entry.reason)}
     const omitted=b.roles.filter(k=>!entry.roles.includes(k));
     if(omitted.length){
      b.roles=entry.roles.slice();b.heldRoles=[...new Set([...(b.heldRoles||[]),...omitted])];
-     if(!entry.reason)log('UltraMix · piste faible, original conservé · '+omitted.join(' + '));
+     if(!entry.reason)log(entry.replies?.length===0?'UltraMix · voix prioritaire, accompagnement de A conservé':'UltraMix · piste faible, original conservé · '+omitted.join(' + '));
     }
    }
   };
@@ -970,8 +1025,11 @@ export async function buildUltraMix({engine,A,B,candidates=[],separate,earliest=
    }
   }
   p.gestures=appliedGestures.filter(g=>active.some(b=>g.start>=b.out[0]&&g.end<=b.out.at(-1)));
-  p.donors=p.donors.filter(d=>active.some(b=>b.donor===d.key||b.roles.length>1&&b.layer?.donor===d.key));
+  p.donors=p.donors.filter(d=>p.gestures.some(g=>g.partner===d.key)||active.some(b=>b.donor===d.key||b.roles.length>1&&b.layer?.donor===d.key));
   p.combinedSec=active.reduce((sum,b)=>sum+(b.roles.length>1&&b.layer?b.out.at(-1)-b.out[0]:0),0);
+  p.signatures=p.gestures.map(ultraSignature);
+  p.instruments=ROLES.filter(role=>active.some(b=>b.roles.includes(role)));
+  p.percussionOnly=p.instruments.length===1&&p.instruments[0]==='drums';
   p.verifiedSec=active.reduce((sum,b)=>sum+b.out.at(-1)-b.out[0],0);
   const head=nativeRange(A.buffer,p.start,p.start+.12),last=nativeRange(A.buffer,p.resume-.12,p.resume);
   const scaled=x=>({L:Float32Array.from(x.L,v=>v*gainA),R:Float32Array.from(x.R,v=>v*gainA)});

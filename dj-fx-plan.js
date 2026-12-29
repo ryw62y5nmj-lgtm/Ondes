@@ -132,34 +132,99 @@ export function planDjSequence(options={}){
  return [first];
 }
 
-// UltraMix uses only instrumental buses. Effects land on a measured
-// downbeat; vocal phrasing is preserved because the vocal bus is never touched.
-export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,excluded=[],target=2,style=''}={}){
- const impacts=['cut','gater','roll','scratch','spinback','brake'],textures=['filter-up','filter-down','echo'];
- const candidates=safeOnly?textures:[...impacts,...textures];
- const used=new Set(excluded),last=history.at(-1),selected=[];
- // Spread the gestures across verified cells. The first cell can be
- // left exposed on long passages, so the new groove is heard on its own.
- const total=Math.min(blocks.length,safeOnly?2:8,Math.max(0,Math.floor(target)));
- const first=total===2?Math.floor((blocks.length-1)*.25):Number(blocks.length>total);
- const indices=Array.from({length:total},(_,i)=>total===1?blocks.length-1:
-   first+Math.round(i*(blocks.length-1-first)/(total-1)));
- for(const [slot,index] of indices.entries()){
-  const block=blocks[index],g=block?.out;if(!g||g.length<17)continue;
-  const energy=block.metrics?.energy??.5;
-  const group=slot===total-1||block.scene==='respiration'||(slot%2&&style!=='performance')?textures:impacts;
-  const ordered=candidates.filter(t=>t!==last&&!used.has(t)&&(!['scratch','spinback','brake'].includes(t)||energy>=.55)).sort((a,b)=>{
-   const rank=t=>history.filter(v=>v===t).length*2+hash(seed+':'+index+':'+t)/4294967295+(safeOnly||group.includes(t)?0:3);
-   return rank(a)-rank(b);
-  });
-  const type=ordered[0];if(!type)continue;
-  const end=g[12],count=['scratch','spinback','brake'].includes(type)?1:2,start=g[12-count],duration=end-start,beat=duration/count;
-  if(count===2&&Math.abs(g[11]-start-beat)>.025)continue;
-  const variant=hash(seed+':gesture:'+index+':'+type)%3;
-  const division=type==='cut'?count:type==='roll'?(variant===0?.25:.5):type==='gater'?(variant===0?.5:.25):.5;
-  const duty=type==='cut'?[.42,.5,.58][variant]:[.48,.58,.68][variant];
-  const depth=energy<.5?.58:impacts.includes(type)?.86:.78;
-  used.add(type);selected.push({type,start,duration,end,beat,division,depth,duty,fadeSec:.025,edgeSec:.008,side:'instrumental'});
+// V3 keeps the measured clock. Only the choice of cell, beat and response varies.
+const impacts=['cut','gater','roll','scratch','spinback','brake'];
+const textures=['filter-up','filter-down','echo'];
+export const ultraVariation=key=>hash(key)/4294967296;
+export const ULTRA_MOVES=['juggle','false-drop','half-time','a-cappella','recall'];
+export const ULTRA_FX=[...ULTRA_MOVES,...impacts,...textures];
+
+export function ultraWindow(block,type,anchor){
+ const n=type==='half-time'?8:type==='juggle'?4:['scratch','spinback','brake'].includes(type)?1:2;
+ const steps=block.out,first=type==='false-drop'?anchor-1:anchor-n;
+ const last=type==='false-drop'?anchor+2:anchor;
+ if(first<0||last>16||!(steps[last]>steps[first]))return null;
+ const start=steps[first],end=steps[last],beat=(end-start)/(last-first);
+ if(last-first===2&&Math.abs(steps[first+1]-start-beat)>.025)return null;
+ return {anchor,first,last,start,end,duration:end-start,beat};
+}
+export function ultraSignature(g){
+ return [g.type,g.scene,g.anchor,g.response].join('|');
+}
+export function ultraAnchors(type){
+ if(type==='half-time')return [12];
+ if(type==='juggle')return [8,12];
+ if(type==='false-drop')return [4,8,12];
+ return [4,8,12,15];
+}
+export function planUltraGestures({blocks=[],history=[],seed='',safeOnly=false,excluded=[],target=2,style='',expressive=false,moveRatings={},memory=[]}={}){
+ const forbidden=new Set(excluded),last=history.at(-1),selected=[];
+ const recent=memory.slice(-3).flat(),n=blocks.length;
+ const total=Math.min(n,safeOnly?2:8,Math.max(0,Math.floor(target)));
+ if(!total)return selected;
+ const prefix=seed+'|'+history.join(',')+'|'+recent.join(',')+'|';
+ const rand=k=>ultraVariation(prefix+k);
+ // One highlight on a short passage, at most two on a full arrangement.
+ // Reserve the first/last cells for entry and return when space permits.
+ const peaks=expressive&&!safeOnly&&n>=3?Math.min(total,n>=6?2:1):0;
+ const candidates=(i,types)=>{
+  const b=blocks[i],g=b.out;if(!g||g.length<17)return [];
+  const energy=b.metrics?.intensity??b.metrics?.energy??.5;
+  const response=blocks[i+1]?.scene||'native';
+  const options=[];
+  for(const type of types){
+   if(forbidden.has(type)||type===last||selected.some(s=>s.type===type))continue;
+   if(['scratch','spinback','brake','false-drop','juggle'].includes(type)&&energy<.55)continue;
+   if(type==='juggle'&&(!b.layer||b.roles.length<2))continue;
+   if(type==='recall'&&i<2)continue;
+   if(['a-cappella','false-drop'].includes(type)&&!b.roles?.includes('bass'))continue;
+   if(style==='drop'&&b.scene==='respiration'&&ULTRA_MOVES.includes(type))continue;
+   for(const anchor of ultraAnchors(type)){
+    const pos=ultraWindow(b,type,anchor);if(!pos)continue;
+    const variant=hash(seed+':gesture:'+i+':'+type+':'+anchor)%3;
+    const division=type==='cut'?2:type==='roll'?(variant===0?.25:.5):type==='gater'?(variant===0?.5:.25):.5;
+    const duty=type==='cut'?[.42,.5,.58][variant]:[.48,.58,.68][variant];
+    const depth=energy<.5?.58:impacts.includes(type)?.86:.78;
+    const cue={type,...pos,scene:b.scene,response,division,depth,duty,fadeSec:.025,edgeSec:.008,side:'instrumental'};
+    const signature=ultraSignature(cue);
+    if(recent.includes(signature))continue;
+    const repeated=history.filter(t=>t===type).length+recent.filter(s=>s.startsWith(type+'|')).length;
+    const familiar=selected.filter(g=>g.anchor===anchor).length;
+    const vote=Math.tanh((Number(moveRatings[type])||0)/2);
+    const contrast=type==='a-cappella'?1-energy:energy;
+    const lift=(type==='false-drop'&&response==='relance'||type==='half-time'&&b.scene==='temps-fort')?.32:0;
+    options.push({i,cue,merit:rand(i+':'+signature)+vote*1.6-repeated*.85-familiar*1.2+contrast*.45+lift});
+   }
+  }
+  return options;
+ };
+ const chosen=new Set();
+ const choose=opts=>{
+  const best=opts.sort((a,b)=>b.merit-a.merit)[0];
+  if(best){chosen.add(best.i);selected.push(best.cue)}
+ };
+ for(let k=0;k<peaks;k++){
+  const options=[];
+  for(let i=1;i<n-1;i++){
+   if(chosen.has(i)||[...chosen].some(j=>Math.abs(j-i)<2))continue;
+   options.push(...candidates(i,ULTRA_MOVES));
+  }
+  choose(options);
  }
- return selected;
+ const ordinary=total-selected.length;
+ for(let slot=0;slot<ordinary;slot++){
+  const wantTexture=safeOnly||slot===ordinary-1&&ordinary>1||slot%2&&style!=='performance';
+  const group=wantTexture?textures:impacts;
+  const center=ordinary===1?n-1:(slot+.5)*n/ordinary-.5;
+  const options=[];
+  for(let i=0;i<n;i++){
+   if(chosen.has(i))continue;
+   for(const o of candidates(i,safeOnly?textures:[...impacts,...textures])){
+    o.merit-=Math.abs(center-i)*.54+(group.includes(o.cue.type)?0:3);
+    options.push(o);
+   }
+  }
+  choose(options);
+ }
+ return selected.sort((a,b)=>a.start-b.start);
 }

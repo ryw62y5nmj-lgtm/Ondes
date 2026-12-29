@@ -259,3 +259,21 @@ test('UltraMix · avis après écoute seulement, un par passage, isolé par comp
  assert.equal(s.$('ultraVote').hidden,true);
  s.ACC.access.is_admin=false;s.refreshView();assert.equal(s.$('ultraPanel').hidden,true);
 });
+
+test('UltraMix V3 · avis par geste joué, exclusions et mémoire séparés par compte',()=>{
+ const {s}=ultraHarness(),store=new Map();
+ s.ls=(k,v)=>v===undefined?store.get(k):store.set(k,v);s.status=()=>{};s.refreshView();
+ const owner=s.cacheUid(),slot={owner,plan:{style:'performance',donors:[{key:'c'}],gestures:[{type:'scratch'},{type:'echo'}]}};
+ for(let i=0;i<5;i++){slot.plan.signatures=['scratch|intro|'+i+'|montee'];s.finishUltra(slot)}
+ assert.deepEqual([...s.ultraPrefs().memory].map(r=>r[0]),[2,3,4].map(i=>'scratch|intro|'+i+'|montee'));
+ const select=s.$('ultraTarget');
+ select.value='roll';s.rateUltra(-1);assert.equal(s.ultraPrefs().moveVotes.length,0);
+ select.value='scratch';s.rateUltra(-1);assert.equal(s.ultraPrefs().moveRatings.scratch,-1);
+ select.value='scratch';s.rateUltra(-1);assert.equal(s.ultraPrefs().moveRatings.scratch,-1);
+ select.value='echo';s.rateUltra('never');assert.deepEqual([...s.ultraPrefs().excluded],['echo']);
+ assert.equal(s.ultraPrefs().votes.length,0);assert.equal(s.ultraPrefs().donors.c,undefined);
+ s.learn.enabled=false;s.setUltraExclusion('juggle',true);s.setUltraExclusion('echo',false);
+ assert.deepEqual([...s.ultraPrefs().excluded],['juggle']);assert.equal(s.ultraPrefs().moveRatings.scratch,undefined);
+ s.cacheUid=()=> 'other';s.refreshView();assert.equal(s.ultraPrefs().memory.length,0);assert.equal(s.ultraPrefs().excluded.length,0);
+ s.ACC.access.is_admin=false;s.setUltraExclusion('cut',true);assert.equal(s.ultraPrefs().excluded.length,0);
+});
