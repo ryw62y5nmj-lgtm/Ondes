@@ -14,6 +14,9 @@ Moteur local|Local engine|Motor local|Локальный движок|本地引�
 En lecture|Now playing|Sonando|Сейчас играет|正在播放|再生中|재생 중|قيد التشغيل|अभी चल रहा है
 Transition|Transition|Transición|Переход|过渡|トランジション|전환|الانتقال|ट्रांज़िशन
 À suivre|Up next|A continuación|Далее|下一首|次の曲|다음 곡|التالي|अगला
+Cuts A/B|A/B cuts|Cortes A/B|Срезы A/B|A/B 切换|A/B カット|A/B 컷|تقطيع A/B|A/B कट
+Boucle resserrée|Tightening loop|Bucle cada vez más corto|Сужение петли|循环缩短|ループ短縮|루프 단축|حلقة تتقلص|सिमटता लूप
+Cuts + boucle|Cuts + loop|Cortes + bucle|Срезы и петля|切换与循环|カットとループ|컷과 루프|تقطيع وحلقة|कट और लूप
 Fin de file|End of queue|Fin de la cola|Конец очереди|队列结束|キューの最後です|대기열 끝|نهاية القائمة|कतार समाप्त
 Diagnostic des pochettes A/B|A/B artwork diagnostics|Diagnóstico de portadas A/B|Диагностика обложек A/B|A/B 封面诊断|A/B カバー診断|A/B 커버 진단|تشخيص أغلفة A/B|A/B कवर जाँच
 Importe un morceau pour commencer.|Import a track to get started.|Importa una pista para empezar.|Для начала добавьте трек.|导入曲目以开始。|まず曲を読み込んでください。|곡을 가져와서 시작하세요.|استورد مقطعًا للبدء.|शुरू करने के लिए ट्रैक आयात करें।

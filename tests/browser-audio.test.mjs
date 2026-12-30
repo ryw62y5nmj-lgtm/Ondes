@@ -28,10 +28,10 @@ async()=>{
     sections:[{label:'intro?',startBar:0,end:bar*8},{label:'body',startBar:8,end:duration}]}};
  };
  let results=[];
- for(const [x,y,weak,fixed] of [[120,120,false],[86,75.6,false],[120,120,'missing'],[120,89,false],[93.3,89.5,'low'],[106.1,90,'recovery'],[120,120,false,true],[91.5,180,false,true],[106.1,90,'recovery',true]]){
+ for(const [x,y,weak,fixed] of [[120,120,false],[86,75.6,false],[120,120,'missing'],[120,89,false],[93.3,89.5,'low'],[106.1,90,'recovery'],[120,120,false,true],[91.5,180,false,true],[106.1,90,'recovery',true],[120,120,'entry',true]]){
   const a=song('a',x),b=song('b',y);if(weak==='missing')b.analysis.grid.downbeats=[];
   if(weak==='low'){a.analysis.grid.confidence=.18;a.analysis.grid.tempoStatus='uncertain';}if(weak==='recovery'){b.analysis.grid.confidence=.18;b.analysis.grid.tempoStatus='uncertain';}
-  const opts={adaptive:true,fixedAutoMix:!!fixed,grandMix:true,entryMode:'dj'};
+  const opts={adaptive:true,fixedAutoMix:!!fixed,grandMix:weak!=='entry',entryMode:'dj'};
   const proposal=planTransition(a.analysis,b.analysis,'equilibre',opts);
   if(weak==='missing'){results.push([x,y,'no-grid',proposal.ok,proposal.code,proposal.plans?.length??0]);continue;}
   if(!proposal.ok){results.push([x,y,'unexpected-plan-refusal',false,proposal.code,proposal.reason]);continue;}
@@ -39,7 +39,7 @@ async()=>{
   try{
    const r=await buildBest(ctx,worker,a,b,plans,{requireAligned:true,requireMeasuredAlign:true,separate:()=>{throw Error('appel imprévu')}});
    const last=r.buffer.getChannelData(0).at(-1),ref=b.buffer.getChannelData(0)[Math.round(r.resume*sr)-1];
-   results.push([x,y,r.plan.technique,r.plan.verifier.passed,r.plan.attempts,r.plan.verifier.align.afterMs,r.plan.verifier.truePeakDb,Math.abs(last-ref),r.buffer.getChannelData(0).every(Number.isFinite),r.plan.align,r.plan.verifier.align.measured,r.plan.T,r.plan.djSequence.length,!!r.plan.verifier.acceptedWithWarnings,r.plan.verifier.violations]);
+   results.push([x,y,r.plan.technique,r.plan.verifier.passed,r.plan.attempts,r.plan.verifier.align.afterMs,r.plan.verifier.truePeakDb,Math.abs(last-ref),r.buffer.getChannelData(0).every(Number.isFinite),r.plan.align,r.plan.verifier.align.measured,r.plan.T,r.plan.djSequence.length,!!r.plan.verifier.acceptedWithWarnings,r.plan.verifier.violations,r.plan.djEntry?.family??null]);
   }catch(e){results.push([x,y,String(e),e.attemptLog?.slice(-2),e.stack])}
  }
  worker.terminate();return results;
@@ -75,7 +75,9 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur raccords h
   try{
     const rows=await done;
     console.log('Rendus synthétiques',rows);
-    assert.ok(Array.isArray(rows),JSON.stringify(rows));assert.equal(rows.length,9);
+    assert.ok(Array.isArray(rows),JSON.stringify(rows));assert.equal(rows.length,10);
+    assert.ok(['cuts','loop','combo'].includes(rows[9][15]),JSON.stringify(rows[9]));
+    assert.equal(rows[6][15],null,'GrandMix garde sa propre entrée');
     assert.deepEqual(rows[2],[120,120,'no-grid',false,'GRILLE_INDISPONIBLE',0]);
     for(const [i,row] of rows.entries()){
       if(i===2)continue;

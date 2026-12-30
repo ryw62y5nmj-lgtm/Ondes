@@ -1,17 +1,17 @@
 import {guardUltraGroove} from './ultra-groove.js?v=2612291900';
-import {playToneReply} from './ultra-toneplay.js?v=2612292500';
-import {ultraHarmonyOk,guardUltraStems} from './ultra-harmony.js?v=2612292500';
+import {playToneReply} from './ultra-toneplay.js?v=2612311800';
+import {ultraHarmonyOk,guardUltraStems} from './ultra-harmony.js?v=2612311800';
 import {playDeckMove} from './ultra-deck.js?v=2612292500';
-import {melodicReplies,placeUltraCue,rememberDrum,playDrumMove,ultraDuck} from './ultra-performance.js?v=2612292500';
+import {melodicReplies,placeUltraCue,rememberDrum,playDrumMove,ultraDuck} from './ultra-performance.js?v=2612311800';
 import {localAccents,localPattern} from './ultra-local.js?v=2612292500';
 import {tempoRelation,evidenceRank} from './intelligence-v4.js';
 /* UltraMix is a bounded insert in the native A clock. B is an excluded
    identity, never an audio input. All separated material comes from local files. */
 import {stretch,strongOnsets,estimatedTruePeak,limit,clickRate,PEAK_CEILING} from './dsp.js?v=2612292400';
-import {barChroma,harmScore,precomputeGrandMixChroma,mixSectionAt} from './grandmix.js?v=2612292400';
+import {barChroma,harmScore,precomputeGrandMixChroma,mixSectionAt} from './grandmix.js?v=2612311800';
 import {mathematicalScore,spectralOverlap} from './mathematical-intelligence.js';
-import {planUltraGestures,ULTRA_MOVES,ULTRA_FX,ultraSignature} from './dj-fx-plan.js?v=2612292500';
-import {scoreArrangement,ultraCues} from './ultra-arrangement.js?v=2612292500';
+import {planUltraGestures,ULTRA_MOVES,ULTRA_FX,ultraSignature} from './dj-fx-plan.js?v=2612311800';
+import {scoreArrangement,ultraCues} from './ultra-arrangement.js?v=2612311800';
 import {applyDjEffect} from './effects.js?v=2612270400';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smooth=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};

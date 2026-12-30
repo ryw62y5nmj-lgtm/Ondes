@@ -1,6 +1,6 @@
 // Worker-only performance. No file access, donor vocals, global clock changes
 // or extra separations. All edits stay inside a phase-verified four-bar cell.
-import {ULTRA_MOVES,ultraAnchors,ultraWindow,ultraSignature,ultraPhrasePlacement} from './dj-fx-plan.js?v=2612292500';
+import {ULTRA_MOVES,ultraAnchors,ultraWindow,ultraSignature,ultraPhrasePlacement} from './dj-fx-plan.js?v=2612311800';
 
 const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(x,hi));
 const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};

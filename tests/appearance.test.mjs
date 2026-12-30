@@ -174,6 +174,20 @@ async function checkUI(){
   w.appearance.displayClock({now:4,current:c,next,gm:{audibleStart:7,tG1:22},pos:0,bPos:0,va:1,vb:0,playing:true,format:()=> '0:03'});
   check($('seek').style.getPropertyValue('--played')==='50.0%','playback updates seek fill');
   check($('skinClock').textContent==='GrandMix dans 0:03'&&!visible('tapeDeck'),'paper playback clock');
+  // The actual stage drives the in-place icon and caption, including the
+  // second half of a combo. It must not move either deck on a small phone.
+  frame.width=320;frame.height=568;
+  await wait();
+  const top=rect('deckA').top;
+  for(const [now,stage,caption] of [[11,'cuts','Cuts A/B'],[13,'loop','Boucle resserrée'],[15,'','en cours']]){
+    await new Promise(resolve=>setTimeout(resolve,100));
+    w.appearance.displayClock({now,current:c,next,playing:true,sc:{kind:'mix',tClip:10,
+      plan:{djEntry:{start:0,end:4,loopStart:2,family:'combo'}}}});
+    check($('view-lecture').dataset.entry===stage&&$('skinClock').textContent.includes(caption),'DJ status '+stage);
+    const icons=[...d.querySelectorAll('.skin-status svg path')].filter(el=>w.getComputedStyle(el).display!=='none');
+    check(icons.length===1&&icons[0].classList.contains('status-'+(stage||'level')),'DJ icon '+stage);
+    check(Math.abs(top-rect('deckA').top)<1,'DJ header height '+stage);
+  }
   // Verify that the actual files decode, even when a CSS fallback is visible.
   const surfaces=['vinyl',...['day','night'].flatMap(tone=>
     ['glass-a','glass-b','paper','tab','grain'].map(part=>part+'-'+tone))];

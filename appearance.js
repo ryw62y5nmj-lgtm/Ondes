@@ -54,6 +54,13 @@ function paintProgress(seek){
   const progress=(100 * seek.valueAsNumber / (Number(seek.max)||1)).toFixed(1)+'%';
   if(seek.style.getPropertyValue('--played')!==progress)seek.style.setProperty('--played',progress);
 }
+// Use the playback clock, including tempo changes on the joined GrandMix clip.
+// A combined entrance changes label on its actual loop boundary.
+export function entryStage(entry,time){
+  if(!entry||!(time>=entry.start&&time<entry.end))return '';
+  if(entry.family==='loop'||(entry.family==='combo'&&time>=entry.loopStart))return 'loop';
+  return entry.family==='cuts'||entry.family==='combo'?'cuts':'';
+}
 let lastFrame=-1;
 export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc,playing,format}){
   if(el('view-lecture').hidden)return;
@@ -62,16 +69,23 @@ export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc
   lastFrame=stamp;
   paintProgress(el('seek'));
   const t=globalThis.OndesLanguage?.text??(x=>x);
-  let caption='';
+  let caption='',stage='';
   if(current){
     const plan=ultra&&now<ultra.t1?['UltraMix',ultra.t0]:gm&&now<gm.tG1?['GrandMix',gm.audibleStart]:sc?.kind==='mix'?['AutoMix',sc.tClip]:null;
     if(plan&&Number.isFinite(plan[1])){
       const dt=plan[1]-now;
       const gesture=plan[0]==='UltraMix'&&dt<=0&&ultra.gestureLabelAt?.(-dt);
-      caption=gesture?'UltraMix · '+t(gesture):dt>0?t('{mode} dans {time}',{mode:plan[0],time:format(Math.ceil(dt))}):t('{mode} en cours',{mode:plan[0]});
+      if(playing&&dt<=0){
+        if(plan[0]==='AutoMix')stage=entryStage(sc.plan?.djEntry,-dt);
+        if(plan[0]==='GrandMix'&&gm.gm?.djEntry)stage=entryStage(gm.gm.djEntry,gm.sourceTime(now)-gm.gm.w0);
+      }
+      const action=gesture||(stage==='cuts'?'Cuts A/B':stage==='loop'?'Boucle resserrée':'');
+      caption=action?plan[0]+' · '+t(action):dt>0?t('{mode} dans {time}',{mode:plan[0],time:format(Math.ceil(dt))}):t('{mode} en cours',{mode:plan[0]});
     }else caption=t(!next?'Fin de file':!active?'Lecture originale':playing?'Préparation…':'Prêt à mixer');
   }else caption=t('Bibliothèque vide');
   label('skinClock',caption);
+  const view=el('view-lecture').dataset;
+  if(view&&view.entry!==stage)view.entry=stage;
   if(document.documentElement.dataset.skin==='tape'){
     el('tapeDeck').classList.toggle('turning',playing);
     for(const [id,tr,p,g] of [['vuA',current,pos,va],['vuB',next,bPos,vb]]){

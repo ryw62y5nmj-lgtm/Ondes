@@ -1,9 +1,10 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612292400';
 import {estimatedTruePeak,stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612292400';
-import {ultraOps} from './ultramix.js?v=2612292500';
-import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612292500';
-import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612292400';
+import {ultraOps} from './ultramix.js?v=2612311800';
+import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612311800';
+import {renderDjEntry} from './dj-entry.js?v=2612311800';
+import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612311800';
 import {rateIntegral} from './mix-clock.js?v=2612272000';
 import {applyDjEffect} from './effects.js?v=2612270400';
 
@@ -173,6 +174,13 @@ self.onmessage=e=>{
         if(lead){out.Alead={L:d.L.slice(0,lead),R:d.R.slice(0,lead)};tr.push(out.Alead.L.buffer,out.Alead.R.buffer)}
         if(d.pre){out.Apre={L:cut(d.pre[0]),R:cut(d.pre[1])};tr.push(out.Apre.L.buffer,out.Apre.R.buffer)}}
       if(m.B){const d=p.spectralSweep?spectralDeck(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,'B'):deckProcess(m.B.L,m.B.R,sr,m.cvB,m.hz,p.gainB,p.bands,p.bandsHz,false,m.stemsB||null,m.vox&&m.stemsB?{...m.vox,side:'B',off:0}:null);out.B={L:d.L,R:d.R};tr.push(d.L.buffer,d.R.buffer)}
+      if(p.djEntry&&p.spectralSweep&&out.A&&out.B){
+        // A.off exclut la rampe précédant le raccord. Les deux sources sont
+        // déjà calées, sans les filtres ni les gains appliqués aux sorties.
+        const {L,R,off}=m.A,A={L:L.subarray(off),R:R.subarray(off)};
+        if(renderDjEntry({entry:p.djEntry,A,B:m.B,outA:out.A,outB:out.B,sr,gainA:p.gainA,gainB:p.gainB}))
+          out.djEntry=p.djEntry;
+      }
       self.postMessage({id:m.id,ok:true,...out},tr);
     }else if(m.op==='stems'){
       self.postMessage({id:m.id,ok:true,report:stemReport(m.A,m.B,m.sr,m.Lo)});

@@ -27,7 +27,7 @@ input[type="range"]{touch-action:pan-y}
 </script>
 <meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
 <title>Ondes</title>
-<meta name="ondes-build" content="2612292500">
+<meta name="ondes-build" content="2612311800">
 <meta name="theme-color" content="#f8f6ec">
 <link rel="manifest" href="manifest.json?v=2612262200">
 <link rel="apple-touch-icon" href="assets/ondes-papier-180.png" sizes="180x180">
@@ -78,7 +78,7 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <link rel="stylesheet" href="paper4d.css?v=2612272310">
 <link rel="stylesheet" href="paper-night.css?v=2612272350">
 <link rel="preload" href="assets/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="appearance.css?v=2612291800">
+<link rel="stylesheet" href="appearance.css?v=2612311800">
 </head>
 <body class="vue-client ondes-v2">
 <main inert>
@@ -117,7 +117,7 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <div id="tapeDeck" aria-hidden="true"><div id="tapeTitle" dir="auto">Ondes</div><i></i><i></i></div>
 <div class="current-title"><h1 id="current">Ondes</h1><span id="trackMeta" class="muted">Bibliothèque vide</span></div>
 <div class="studio-player">
-<button type="button" class="skin-status" data-open-view="mix"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M2 7v6m4-10v14m4-12v10m4-14v18m4-12v6"/></svg><span id="skinClock">Bibliothèque vide</span><span class="status-tail" aria-hidden="true">›</span></button>
+<button type="button" class="skin-status" data-open-view="mix"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path class="status-level" d="M2 7v6m4-10v14m4-12v10m4-14v18m4-12v6"/><path class="status-cuts" d="M2 5h4v10h4V5h4v10h4"/><path class="status-loop" d="M5 5h9a4 4 0 0 1 4 4v1M5 2 2 5l3 3m10 7H6a4 4 0 0 1-4-4v-1m13 2 3 3-3 3"/></svg><span id="skinClock">Bibliothèque vide</span><span class="status-tail" aria-hidden="true">›</span></button>
 <div class="mixcols">
 <div id="deckA" class="deck deck-left">
 <div class="deck-label"><span class="deck-letter">A</span><span>En lecture</span></div>
@@ -386,12 +386,12 @@ window.addEventListener('error',function(e){
  if(!window.ondesAuthReady && (e.message || e.target?.tagName==='SCRIPT')) document.getElementById('gateMsg').textContent='Erreur de chargement Ondes. Vérifie la connexion réseau et recharge.';
 },true);
 </script>
-<script defer src="locales.js?v=2612292500"></script>
+<script defer src="locales.js?v=2612311800"></script>
 <script defer src="language.js?v=2612280945"></script>
 <script defer src="sketch-ui.js?v=2612280945"></script>
 <script defer src="v2-ui.js?v=2612272350"></script>
-<script type="module" src="ondes-tune.js?v=2612292400"></script>
-<script type="module" src="app.js?v=2612292500"></script>
+<script type="module" src="ondes-tune.js?v=2612311800"></script>
+<script type="module" src="app.js?v=2612311800"></script>
 
 </body>
 </html>

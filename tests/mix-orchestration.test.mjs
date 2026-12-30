@@ -55,10 +55,10 @@ test('buildMix utilise exclusivement le DSP local en lecture et aperçu, même s
   const signal=new AbortController().signal;
   const s=vm.createContext({
    S:{tracks:[{analysis:{},name:'A'},{analysis:{},name:'B'}],recentGesturePairs:[],recentTechniques:[],recentProfiles:[]},
-   ensureCtx:()=>({}),getBuffer:async()=>({}),checkGeneration:()=>{},gmOn:()=>gm,melodyPreviewOn:()=>false,cloudUrl:()=> 'https://modal.invalid',
+   ensureCtx:()=>({}),getBuffer:async()=>({}),checkGeneration:()=>{},ultraOn:()=>false,gmOn:()=>gm,melodyPreviewOn:()=>false,cloudUrl:()=> 'https://modal.invalid',
    intensityFor:()=> 'equilibre',ls:()=>null,techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
    learnBias:()=>null,ctxOf:()=>null,learn:{enabled:false},profileStats:()=>null,
-   planTransition:(a,b,intensity,o)=>{planned=true;assert.equal(o.stemsLikely,false);assert.equal(o.fixedAutoMix,true);assert.equal(o.adaptive,true);return {ok:true,plans:[{}]}},
+   planTransition:(a,b,intensity,o)=>{planned=true;assert.equal(o.stemsLikely,false);assert.equal(o.fixedAutoMix,true);assert.equal(o.ultraMix,false);assert.equal(o.grandMix,gm);assert.ok(Array.isArray(o.recentEntries));assert.equal(o.adaptive,true);return {ok:true,plans:[{}]}},
    buildBest:async(c,w,a,b,p,o)=>{built=true;assert.ok(!o.separate&&!o.stems&&!o.deferStems);assert.equal(o.requireAligned,true);assert.equal(o.requireMeasuredAlign,true);return {plan:{}}},
    stemSepFor:()=>{throw Error('AutoMix ne doit pas appeler le cloud')}
   });
@@ -186,7 +186,7 @@ test('buildMix conserve un mélange réel si la planification ou la vérificatio
   const signal=new AbortController().signal;
   const s=vm.createContext({
    S:{tracks:[{analysis:{},name:'A'},{analysis:{},name:'B'}],recentGesturePairs:[],recentTechniques:[],recentProfiles:[]},
-   ensureCtx:()=>({}),getBuffer:async()=>({duration:180}),checkGeneration:()=>{},gmOn:()=>false,melodyPreviewOn:()=>false,cloudUrl:()=>null,
+   ensureCtx:()=>({}),getBuffer:async()=>({duration:180}),checkGeneration:()=>{},ultraOn:()=>false,gmOn:()=>false,melodyPreviewOn:()=>false,cloudUrl:()=>null,
    intensityFor:()=> 'equilibre',ls:()=>null,techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
    learnBias:()=>null,ctxOf:()=>null,learn:{enabled:false},profileStats:()=>null,curPos:()=>20,
    planTransition:()=>{if(failure==='exception')throw Error('Grille absente');return failure==='grid'?{ok:false,reason:'Grille indisponible'}:{ok:true,plans:[{}]}},

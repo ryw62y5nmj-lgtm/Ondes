@@ -111,6 +111,10 @@ html[data-skin] #view-lecture .disc-spinning .platter-face{animation-play-state:
 html[data-skin] #view-lecture .skin-status{min-height:44px;margin:0 0 -12px;display:flex;align-items:center;justify-content:start;gap:10px;border:none;box-shadow:none;background:transparent!important;color:var(--text);font-size:.94rem;padding:2px 6px;text-align:start}
 #skinClock{flex:1}
 .skin-status svg,.status-tail{color:var(--accent)}
+.skin-status svg{flex:none;stroke-linejoin:round}
+.skin-status :is(.status-cuts,.status-loop),
+#view-lecture:is([data-entry=cuts],[data-entry=loop]) .status-level{display:none}
+#view-lecture[data-entry=cuts] .status-cuts,#view-lecture[data-entry=loop] .status-loop{display:inline}
 .status-tail{font-size:24px;line-height:1}
 [dir=rtl] .status-tail{transform:rotate(180deg)}
 html[data-skin] #view-lecture .wave-well{padding:0;display:flex;flex-direction:column;gap:0;align-items:stretch;direction:ltr}
@@ -364,7 +368,7 @@ html[data-theme][data-skin=studio][data-tone]{
  --text:#192c28;--muted:#41554d;--accent:#0f5449;--on:#fffcf5;
  --bg:#f7e6d1;--paper4d-base:var(--bg);--sheet:#fef8f0;--under:#ecd5b7;
  --deck-a:#005472;--deck-b:#9b331a;--deck-a-fill:#bdeafa;--deck-b-fill:#ffd0ad;
- --glass-a:#badddf;--glass-b:#f0d7bf;--glint:#ffffffac;--light:#fff1b1;
+ --glass-a:#b9dce6;--glass-b:#ffd3b4;--glint:#ffffff94;--light:#fff1b1;
  --paper-ink:#19392e;--patch:#bfd8cb;--studio-play:#0d5147;--play-rim:#0b453c;--played-ink:#0c5449;
  --shadow:#5b351552;--rim-a:url(assets/ondes-glass-a-day.webp);--rim-b:url(assets/ondes-glass-b-day.webp);
  --stack:url(assets/ondes-paper-day.webp);--tab:url(assets/ondes-tab-day.webp);
@@ -380,7 +384,7 @@ html[data-theme][data-skin=studio][data-tone=night]{
  --text:#fff4de;--muted:#c7d7cf;--accent:#b4e3b6;--on:#132b24;
  --bg:#141f1d;--sheet:#273334;--under:#19231e;--panel:#26312f;
  --deck-a:#aeedfa;--deck-b:#ffc29e;--deck-a-fill:var(--deck-a);--deck-b-fill:var(--deck-b);
- --glass-a:#172f32;--glass-b:#302820;--glint:#b4e3e632;--light:#ffd694;
+ --glass-a:#15343d;--glass-b:#40291f;--glint:#b4e3e632;--light:#ffd694;
  --patch:#a9c7aa;--studio-play:#0d3126;--play-rim:#9acda6;--played-ink:#277755;
  --shadow:#0009;--reflet:#ffffff22;
  --rim-a:url(assets/ondes-glass-a-night.webp);--rim-b:url(assets/ondes-glass-b-night.webp);
@@ -429,7 +433,7 @@ html[data-skin=studio] #view-lecture .skin-status{
 }
 html[data-skin=studio] #view-lecture #skinClock{font-weight:650}
 html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols{
- gap:clamp(5px,1.35vw,10px);padding:0;margin:0;
+ gap:clamp(6px,1.85vw,12px);padding:0;margin:0;
 }
 html[data-skin=studio] #view-lecture #deckA{--glass:var(--glass-a);--glass-edge:var(--rim-a)}
 html[data-skin=studio] #view-lecture #deckB{--glass:var(--glass-b);--glass-edge:var(--rim-b);--angle:148deg}
@@ -439,12 +443,32 @@ html[data-skin=studio] body.ondes-v2 main #view-lecture .mixcols :is(#deckA,#dec
  border:2px solid transparent!important;border-radius:clamp(18px,5.7vw,36px)!important;
  background:
   var(--glass-edge) center/100% 100% no-repeat,
-  linear-gradient(var(--angle,145deg),transparent 2%,var(--glint) 16.3%,transparent 16.6%),
+  linear-gradient(var(--angle,145deg),var(--glint),transparent 18%,var(--reflet) 23%,transparent 23.5%,transparent 77%,var(--reflet) 100%),
   radial-gradient(ellipse 32% 12% at 94% 100%,var(--light),transparent 74%),
   var(--fibre) center/245px 245px,var(--glass)!important;
  background-origin:border-box!important;background-clip:border-box!important;
  background-blend-mode:normal,normal,normal,multiply,normal;
- box-shadow:0 4px 5px -2px var(--shadow),0 11px 14px -5px var(--shadow)!important;
+ box-shadow:inset 1px 1px 1px var(--glint),inset -1px -2px 3px #24190625,
+  0 0 0 1px color-mix(in srgb,var(--deck-tone) 52%,transparent),
+  0 3px 4px -1px var(--shadow),0 12px 15px -6px var(--shadow)!important;
+}
+/* Ground the glass in the paper with a second, fine inner bevel. Keep the
+   badge highlights steady through the fast cuts instead of flashing. */
+html[data-skin=studio] #view-lecture .mixcols .deck::after{
+ content:"";position:absolute;inset:2px;pointer-events:none;border-radius:inherit;
+ box-shadow:inset 0 1px var(--glint),inset 1px 0 var(--reflet),inset 0 -1px var(--reflet);
+}
+html[data-skin=studio] #view-lecture[data-entry=cuts] .skin-status,
+html[data-skin=studio] #view-lecture[data-entry=cuts] .skin-status svg{color:var(--deck-a)}
+html[data-skin=studio] #view-lecture[data-entry=loop] .skin-status,
+html[data-skin=studio] #view-lecture[data-entry=loop] .skin-status svg{color:var(--deck-b)}
+html[data-skin=studio] #view-lecture:is([data-entry=cuts],[data-entry=loop]) .mixcols .deck .deck-letter{
+ box-shadow:inset 0 1px var(--reflet),0 0 0 2px var(--glint),0 0 0 3px var(--deck-tone);
+}
+html[data-skin=studio] #view-lecture .mixcols .deck .disc-center.has-artwork::after{
+ content:"";position:absolute;inset:48%;border-radius:50%;
+ background:radial-gradient(circle at 30% 23%,#fff,#a99f89 35%,#211f1d 75%);
+ box-shadow:0 0 0 1px #111b,0 1px 1px #fff8;pointer-events:none;
 }
 html[data-skin=studio] #view-lecture .mixcols .deck .deck-label{
  width:auto;margin:8% 9% 0;padding:0;gap:clamp(5px,2.1vw,12px);font-size:clamp(.765rem,3.5vw,1.1rem);font-weight:800;
@@ -455,7 +479,7 @@ html[data-skin=studio] #view-lecture .wave-stack .wave-side{
  font-size:clamp(.78rem,3.5vw,1rem);font-weight:800;border-radius:24%;
 }
 html[data-skin=studio] #view-lecture .mixcols .deck .deck-letter{
- color:var(--on);box-shadow:inset 0 1px var(--reflet),0 1px 2px #16140f30;
+ color:var(--on);box-shadow:inset 0 1px var(--reflet),inset 0 -2px 2px #14151220,0 1px 2px #16140f30;
 }
 html[data-skin=studio] #view-lecture .mixcols .deck .platter-holder{
  width:82.6%;max-width:none;flex:none;margin:3.1% auto 0;filter:none;border-radius:50%;
@@ -474,13 +498,20 @@ html[data-skin=studio] #view-library #queue .bpm-toggle{font-variant-numeric:tab
 html[data-skin=studio] body.ondes-v2 main #view-lecture .wave-well{
  border:0!important;margin:clamp(12px,4.15vw,25px) 0 0;padding:0 1.65%;
 }
-html[data-skin=studio] #view-lecture .wave-well .wave-stack{padding:0 3.2%;gap:0}
+html[data-skin=studio] #view-lecture .wave-well .wave-stack{
+ padding:0 3.2%;gap:0;border-radius:14px;
+ background:linear-gradient(to bottom,var(--reflet),transparent 85%);
+ box-shadow:inset 0 1px 2px #35231121,0 1px var(--glint);
+}
+html[data-skin=studio] #view-lecture .wave-stack .wave-side{
+ box-shadow:inset 0 1px var(--glint),0 1px 2px #39200826;
+}
 html[data-skin=studio] #view-lecture .wave-stack .wave-row{margin:0;padding:clamp(2px,1vw,6px) 0;gap:clamp(6px,2.1vw,12px)}
 html[data-skin=studio] #view-lecture .wave-stack :is(#wave,#waveB){height:clamp(30px,9.55vw,52px)}
 html[data-skin=studio][data-tone=night] #view-lecture .wave-stack .wave-side{color:var(--on)}
 html[data-skin=studio] body.ondes-v2 #view-lecture #seek{
  --track:linear-gradient(to right,var(--played-ink) 0 var(--played,0%),#f2ede299 var(--played,0%) 100%),#cec9bf;
- --handle:linear-gradient(#fffefb,#f9f3ea);--handle-shadow:0 2px 3px #3628134a,inset 0 1px 1px #fff;
+ --handle:linear-gradient(90deg,transparent 46%,#77644a56 47% 53%,transparent 54%) center/100% 52% no-repeat,linear-gradient(#fffefb,#f9f3ea);--handle-shadow:0 2px 3px #3628134a,inset 0 1px 1px #fff;
  -webkit-appearance:none;appearance:none;background:transparent!important;cursor:pointer;
  border:0;border-radius:4px;margin:-3px 0 -4px;box-shadow:none;
 }
@@ -513,9 +544,12 @@ html[data-skin=studio] body.ondes-v2 main #view-lecture .controls #play{
  box-sizing:border-box;min-height:clamp(46px,13vw,60px);max-width:200px;
  font-size:clamp(.9rem,4vw,1.14rem);font-weight:750;border-radius:clamp(12px,3.6vw,18px);
  color:#fff9ef!important;border:1px solid var(--play-rim)!important;
- background:linear-gradient(165deg,#ffffff06,transparent 52%,#0001),var(--fibre) center/220px 220px,var(--studio-play)!important;
+ background:linear-gradient(165deg,#ffffff22,transparent 46%,#0002),var(--fibre) center/220px 220px,var(--studio-play)!important;
  background-blend-mode:normal,multiply,normal;
- box-shadow:0 1px 1px #182017bb,0 6px 7px -2px var(--shadow),inset 0 1px 1px #fff2!important;
+ box-shadow:inset 0 1px 1px #fff5,inset 0 -2px 2px #0e201f38,0 2px 0 #152c279c,0 7px 8px -3px var(--shadow)!important;
+}
+html[data-skin=studio] body.ondes-v2 #view-lecture .controls #play:active:not(:disabled){
+ box-shadow:inset 0 2px 5px #03171470,0 1px var(--reflet)!important;
 }
 html[data-skin=studio] body.ondes-v2 #miniPlayer{
  bottom:calc(var(--footer) + 18px);background:var(--fibre) center/220px 220px,var(--sheet)!important;
@@ -565,11 +599,11 @@ html[data-skin=studio] body.ondes-v2 main #ondesNavigation button[role=tab][aria
  color:var(--paper-ink);font-weight:830;border-radius:16% / 20%;
  background:var(--tab) center/100% 100% no-repeat,var(--fibre) center/180px 180px,var(--patch)!important;
  background-blend-mode:normal,multiply,normal;
- box-shadow:0 4px 5px -3px var(--shadow);
+ box-shadow:inset 0 1px 1px #fff7,0 1px 1px #32180f35,0 5px 5px -3px var(--shadow);
 }
 html[data-skin=studio] body.ondes-v2 main #ondesNavigation button[aria-selected=true]::after{
  content:"";position:absolute;inset:auto 24% 12% 24%;height:2px;pointer-events:none;
- background:currentColor;opacity:.06;clip-path:polygon(0 46%,7% 22%,24% 31%,58% 10%,87% 20%,100% 44%,96% 72%,65% 64%,31% 92%,8% 77%);
+ background:currentColor;opacity:.32;clip-path:polygon(0 46%,7% 22%,24% 31%,58% 10%,87% 20%,100% 44%,96% 72%,65% 64%,31% 92%,8% 77%);
 }
 @media(min-width:650px){
  html[data-skin=studio] #view-lecture .mixcols .deck .deck-label{margin-top:9%}

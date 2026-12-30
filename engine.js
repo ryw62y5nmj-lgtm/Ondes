@@ -8,7 +8,8 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612272000';
 import {stemGains,zpf,bufferTruePeak,PEAK_CEILING,spectralDeck,limit} from './dsp.js?v=2612292400';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
-import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612292500';
+import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612311800';
+import {chooseDjEntry,entryGrid} from './dj-entry.js?v=2612311800';
 import {applyDjEffect} from './effects.js?v=2612270400';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
@@ -65,7 +66,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612292500'){
+export function createEngine(url='engine-worker.js?v=2612311800'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -652,9 +653,11 @@ export function adaptiveSpectralCrossfade(automation,Lo,swap,profile=0){
   }
   return true;
 }
-export function compensationDb(previous,error,taper,protectedZone=false,recovery=false){
+export function compensationDb(previous,error,taper,protectedZone=false,recovery=false,entryRetry=false){
   if(![previous,error,taper].every(Number.isFinite))return 0;
-  const w=clamp(taper),boost=protectedZone?0:recovery?6:Math.min(3,1.5+Math.max(0,-error-2)*.5);
+  // Après une entrée DJ, la seconde mesure porte sur le résidu. Ne pas
+  // annuler la première correction quand ce résidu est encore négatif.
+  const w=clamp(taper),boost=protectedZone?0:recovery?6:entryRetry?3:Math.min(3,1.5+Math.max(0,-error-2)*.5);
   return clamp(previous-error*w,-CONFIG.loudnessComp.maxDb*w,boost*w);
 }
 export function measuredBandRisk(a,b,band){
@@ -902,6 +905,13 @@ export function autoMixContractViolations(p){
   if(seq.length!==2||seq[0].type===seq[1].type||seq.some(g=>!['gater','cut','roll','scratch','spinback','brake','double-drop'].includes(g.type)||g.type==='double-drop'&&(!p.doubleDrop||g.side!=='AB')||g.type!=='double-drop'&&g.side!=='A'||!Number.isFinite(g.start)||!Number.isFinite(g.duration)||g.start<0||g.duration<=0||g.start+g.duration>p.Lo+.001)||seq.length===2&&seq[0].start+seq[0].duration>seq[1].start+.001)
     errors.push('AutoMix : deux gestes DJ distincts sans chevauchement requis');
   return errors;
+}
+
+function autoMixIntro(entry){
+  if(!entry)return 'Les aigus de A diminuent avant le mélange. Le point de séparation descend de 9 kHz à 25 Hz. A garde les fréquences inférieures, B reçoit les supérieures.';
+  const intro=entry.distantKey?'Cuts brefs sur les attaques aiguës de B':entry.family==='cuts'?'Cuts alternés entre les platines':
+    entry.family==='loop'?'Boucle de plus en plus courte':'Cuts alternés puis boucle de plus en plus courte';
+  return intro+' sur les premiers temps. A conserve les graves avant le relais spectral.';
 }
 
 export function planTransition(a,b,intensity='equilibre',opts={}){
@@ -1321,18 +1331,42 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       }
     }
     const sourceRate=c.aRate?.rA??1;
-    const beatTimes=[0,...(a.grid.beats||[]).filter(t=>t>c.t0+1e-4&&t<=c.t1+1e-4).map(t=>(t-c.t0)/sourceRate)];
+    const clipGrid=times=>[0,...times.filter(t=>t>c.t0+1e-4&&t<=c.t1+1e-4).map(t=>(t-c.t0)/sourceRate)];
+    const beatTimes=clipGrid(a.grid.beats||[]);
     if(fixed){
       extra.sweepProfile=chooseSweepProfile(tech,seed,opts.profileStats,opts.recentProfiles,{clash:H.tier==='clash',calmB:!!F&&F.calmB>.3});extra.dominanceProfile=extra.sweepProfile%3;
       extra.sweepProfileName=SWEEP_PROFILES[extra.sweepProfile].name;
       lead=applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat,{preSec:c.aRate?.P??0,dropTime:doubleDrop?.time});
       extra.bands=false;extra.spectralSweep=true;
       delete extra.vox;delete extra.dynZone;delete extra.refSwitch;delete extra.allowBassOverlap;delete extra.cuts;
-      ex.splice(0,ex.length,'Préparation du sortant : ses aigus diminuent avant le mélange. Ensuite, un seul point de séparation descend de 9 kHz à 25 Hz : A garde les fréquences inférieures, B reçoit les supérieures.',H.text);
-      ex.push('AutoMix : profil '+extra.sweepProfileName+' · durée adaptative 19 à 30 secondes.');
     }
     const dropGesture=doubleDrop?{start:doubleDrop.time,duration:c.barSec}:null;
-    const djSequence=!fixed&&doubleDrop?[]:planDjSequence({beatTimes,required:fixed,mode:opts.djFxMode||'auto',intensity,technique:tech,align:sync&&c.mode!=='echo',Lo:c.Lo,beatSec:beat,effects,seed:a.id+'|'+b.id+'|'+tech,route,recentPairs:opts.recentGesturePairs,sweepProfile:extra.sweepProfile,harmonicClash:H.tier==='clash',doubleDrop:dropGesture});
+    // Une seule entrée, sur les temps mesurés de A après étirement. GrandMix
+    // et UltraMix disposent de leur propre annonce sur une autre horloge.
+    const aligned=sync&&c.mode!=='echo',entrySeed=a.id+'|'+b.id+'|'+tech;
+    let entryTimes=beatTimes;
+    if(fixed&&aligned&&!opts.grandMix&&!opts.grandMixLongRelay&&!opts.ultraMix&&
+       (!opts.djFxMode||opts.djFxMode==='auto')&&!doubleDrop&&!extra.loop&&!extra.brake&&
+       !route?.recovery&&['natural','guarded','separate'].includes(route?.kind)&&
+       (H.tier!=='clash'||Math.abs(tm.gap)<=CONFIG.gap.direct)){
+      // À mi-tempo, les croches mesurées portent les gestes. Le tempo du
+      // raccord et les positions de lecture des deux titres ne changent pas.
+      const grid=entryGrid(a.grid);
+      if(grid!==a.grid.beats)entryTimes=clipGrid(grid);
+      extra.djEntry=chooseDjEntry({mode:'auto',a,b,exitBar:c.e,entryBar:c.f,aligned,distantKey:H.tier==='clash',
+        seed:entrySeed,recentEntries:opts.recentEntries,recentEntryVariant:opts.recentEntryVariant,
+        beatTimes:entryTimes.slice(0,9).filter(t=>t<=c.Lo*.36)});
+    }
+    // Espacer l'entrée et les deux gestes suivants avant le relais des graves.
+    const sequence=entry=>{
+      const beatSec=entry&&entryTimes!==beatTimes?beat/2:beat;
+      return planDjSequence({after:entry?entry.end+beatSec*.75:0,beatTimes:entry?entryTimes:beatTimes,required:fixed,
+        mode:opts.djFxMode||'auto',intensity,technique:tech,align:aligned,Lo:c.Lo,beatSec,effects,seed:entrySeed,
+        route,recentPairs:opts.recentGesturePairs,sweepProfile:extra.sweepProfile,harmonicClash:H.tier==='clash',doubleDrop:dropGesture});
+    };
+    let djSequence=!fixed&&doubleDrop?[]:sequence(extra.djEntry);
+    if(extra.djEntry&&djSequence.length!==2){extra.djEntry=null;djSequence=sequence(null)}
+    if(fixed)ex.splice(0,ex.length,autoMixIntro(extra.djEntry),H.text,'AutoMix · '+extra.sweepProfileName+' · durée adaptative de 19 à 30 secondes.');
     const djFx=djSequence.at(-1)||null;
     for(const djFx of djSequence){if(djFx.type==='double-drop')continue;effects.push({type:'djGesture',start:djFx.start,end:djFx.start+djFx.duration,gesture:djFx.type,mode:djFx.mode});ex.push('Geste DJ sur le sortant : '+(djFx.mode==='highpass'?'passe-haut, ':'')+djFx.type+'.')}
     return {ok:true,fixedAutoMix:fixed,grandMixRequested:!!opts.grandMixLongRelay,...(route?{route,policy,evidence:c.evidence}:{}),djFx,djSequence,doubleDrop,intensity,intensityAuto:!!opts.autoReason,length:opts.length||null,entryMode,technique:tech,tempo:{...tm,tA:tm.tA,tB:tm.tB,gapPct:+(tm.gap*100).toFixed(2)},harmony:H,
@@ -1531,9 +1565,9 @@ async function makeDecks(ctx,engine,A,plan,Bclip,Aprep=null,sep=null){
     }
   }
   const r=await engine.call({op:'decks',sr,n,hz,wantPre,A:{L:aL,R:aR,off:Aprep?Aprep.off:a0-s0,lead},B:{L:bL,R:bR},cvA,cvB,
-    stemsA,stemsB,vox,p:{Lo:plan.Lo,spectralSweep:!!plan.spectralSweep,djFx:plan.djFx||null,djSequence:plan.djSequence||[],loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
+    stemsA,stemsB,vox,p:{Lo:plan.Lo,spectralSweep:!!plan.spectralSweep,djEntry:plan.djEntry||null,djFx:plan.djFx||null,djSequence:plan.djSequence||[],loop:plan.loop||null,brake:plan.brake||null,bands:!!plan.bands,bandsHz:plan.bandsHz||BANDS_HZ,gainA:plan.gains.A,gainB:plan.gains.B}},[aL.buffer,aR.buffer,bL.buffer,bR.buffer,...stemTr]);
   const buf=x=>{if(!x)return null;const b=ctx.createBuffer(2,x.L.length,sr);b.getChannelData(0).set(x.L);b.getChannelData(1).set(x.R);return b};
-  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),Alead:r.Alead||null,stems:!!stemsA,view,vox};
+  return {A:buf(r.A),Apre:buf(r.Apre),B:buf(r.B),Alead:r.Alead||null,djEntry:r.djEntry||null,stems:!!stemsA,view,vox};
 }
 async function renderGraph({sr,plan,decks,solo=null,master=null}){
   const T=plan.T,len=Math.ceil(T*sr),off=new OfflineAudioContext(2,len,sr),BUT=-3.0103;
@@ -1694,6 +1728,10 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     e.phaseResidualMs=prep.align.ok?phaseOf(prep):Infinity;
     throw e;
   }
+  // Une réserve de phase est tolérée pour la continuité, jamais pour les cuts.
+  const requestedEntry=plan.djEntry;
+  if(requestedEntry&&(!plan.align||!prep.align.ok||phaseOf(prep)>CONFIG.verify.maxAlignMs))
+    plan={...plan,djEntry:null};
   const Bclip=ctx.createBuffer(2,outLen,sr);Bclip.getChannelData(0).set(prep.L,bd);Bclip.getChannelData(1).set(prep.R,bd);
   const resume=(i0+prep.resume)/sr; // position exacte (en échantillons entiers) du titre B natif où reprend la lecture
   // Mesurer les deux signaux déjà étirés : le repli adapte son échange à leur énergie réelle.
@@ -1703,6 +1741,16 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
     plan=adaptRecoveryEnergy(plan,l,rr,off,Bclip.getChannelData(0),Bclip.getChannelData(1),sr);
   }
   check();const tSep=performance.now(),decks=await makeDecks(ctx,engine,A,plan,Bclip,Aprep,opts.stems||null),sepMs=Math.round(performance.now()-tSep);
+  if(requestedEntry){
+    // Publier uniquement ce que le worker a réellement joué.
+    const entry=decks.djEntry,effects=plan.effects.filter(e=>e.type!=='djEntry');
+    if(entry){
+      const {family,start,end}=entry;
+      effects.push({type:'djEntry',family,start,end});
+      effects.sort((a,b)=>a.start-b.start);
+    }
+    plan={...plan,djEntry:entry,effects,explanation:[autoMixIntro(entry),...plan.explanation.slice(1)]};
+  }
   if(decks.vox&&decks.vox!==plan.vox)plan={...plan,vox:decks.vox}; // moments de voix recalés sur les phrases
   const rend=async master=>{check();const b=await renderGraph({sr,plan,decks,master});check();return b};
   let mixBuf=await rend(null),viol=[],limitedDb=0;
@@ -1762,7 +1810,7 @@ export async function buildTransition(ctx,engine,A,B,plan,opts={}){
         const t=i/50,j=clamp(t/hop,0,nn-1),k=Math.floor(j),q=j-k;
         const d=correction[k]*(1-q)+correction[Math.min(k+1,nn-1)]*q;
         const taper=clamp(Math.min(t/1,(T-t)/1.5));
-        const total=compensationDb(20*Math.log10(curve[i]),d,taper,inZ(k)||inZ(Math.min(k+1,nn-1)),!!plan.energyRecovery);
+        const total=compensationDb(20*Math.log10(curve[i]),d,taper,inZ(k)||inZ(Math.min(k+1,nn-1)),!!plan.energyRecovery,pass===1&&!!plan.djEntry);
         candidate[i]=10**(total/20);
       }
       const trial=await rend({curve:candidate,dur:T});
@@ -1919,7 +1967,7 @@ export function energyRecoveryVariant(p){
     lead=applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{preSec:p.preSec});
     for(const g of p.djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type});
   }
-  return {...p,energyRecovery:true,crossedSweep:false,technique:p.technique||'filter-blend',automation,bands:!p.fixedAutoMix,bandsHz:BANDS_HZ,
+  return {...p,energyRecovery:true,djEntry:null,crossedSweep:false,technique:p.technique||'filter-blend',automation,bands:!p.fixedAutoMix,bandsHz:BANDS_HZ,
     effects,
     lead,djFx:p.fixedAutoMix?p.djFx:null,djSequence:p.fixedAutoMix?p.djSequence:[],cuts:[],dynZone:null,refSwitch:null,allowBassOverlap:false,
     explanation:[p.fixedAutoMix?'Raccord BPM conservé : balayage complet et transfert progressif du volume et des graves.':'Raccord BPM conservé : échange des graves sur un temps et fondu des autres fréquences à puissance constante, sans filtres cumulés.']};
