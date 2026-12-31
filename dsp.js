@@ -81,7 +81,7 @@ export function stretch(inL,inR,sr,startIn,n,rateAt,onsets=null,clock=null){
  Deux étages Butterworth en cascade = Linkwitz-Riley 24 dB/oct, comme avant. La fréquence peut changer à chaque échantillon sans « zipper » ni craquement,
  à la différence des BiquadFilterNode automatisés, dont le comportement varie selon le moteur du navigateur (Safari/iPhone ≠ Chrome). */
 const K2=Math.SQRT2;
-function svf(x,y,type,fcAt,sr,stages=2){
+export function svf(x,y,type,fcAt,sr,stages=2){
   const n=x.length,s1=new Float64Array(stages),s2=new Float64Array(stages),blk=32,ny=0.45*sr;
   let gA=Math.tan(Math.PI*clamp(fcAt(0),10,ny)/sr);
   for(let b=0;b<n;b+=blk){

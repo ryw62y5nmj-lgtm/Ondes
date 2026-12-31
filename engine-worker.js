@@ -1,9 +1,9 @@
-import {renderVocalDj} from './vocal-dj.js?v=2612312403';
+import {renderVocalDj} from './vocal-dj.js?v=2612312404';
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612292400';
 import {estimatedTruePeak,stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612292400';
-import {ultraOps} from './ultramix.js?v=2612312403';
-import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612312403';
+import {ultraOps} from './ultramix.js?v=2612312404';
+import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612312404';
 import {localDrumSwap} from './drum-local.js?v=2612312000';
 import {renderDjEntry} from './dj-entry.js?v=2612312300';
 import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612312402';
@@ -107,7 +107,7 @@ self.onmessage=e=>{
   try{
     if(m.op==='scratchOut'){
       const r=renderVocalDj(m);
-      if(r.ok)self.postMessage({id:m.id,...r,rendered:true},[r.L.buffer,r.R.buffer]);
+      if(r.ok)self.postMessage({id:m.id,...r,rendered:true},[r.L.buffer,r.R.buffer,...(r.echo?[r.echo.L.buffer,r.echo.R.buffer]:[])]);
       else self.postMessage({id:m.id,ok:true,rendered:false,why:r.why});
     }else if(m.op==='peak'){
       self.postMessage({id:m.id,ok:true,peak:estimatedTruePeak(m.data)});

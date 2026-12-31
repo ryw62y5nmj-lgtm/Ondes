@@ -181,3 +181,20 @@ test('Attaques audibles · relance du cut et de chaque aller sur les subdivision
     assert.ok(rms(audio.subarray(j-.015*sr,j-.005*sr))<.006);
   }
 });
+
+test('Filtre de la voix B · aigus retenus à l’entrée, ouverture puis fermeture sur la dernière figure',()=>{
+  const x=sample(24000,8,60/83.4),{sr}=x;
+  x.vL=x.vL.map((v,i)=>v+(i>1.10*sr&&i<1.44*sr?.055*tone(3460,i/sr):0));
+  x.vR=x.vL.map(v=>-.6*v);
+  const r=renderVocalDj({...x,returnToA:true,sendEcho:true});
+  assert.ok(r.ok,r.why);
+  const wet=r.L.map((v,i)=>v-x.L[i]),high=zpf(wet,'highpass',2600,sr);
+  const first=r.events[0],roll=r.events.find(e=>e.kind==='loop'),final=r.events.at(-1);
+  assert.ok(first.filter.startHz<=1200&&final.filter.endHz<600);
+  const opened=rms(span(high,sr,roll));
+  assert.ok(opened>.003&&rms(span(high,sr,first))<opened*.18);
+  const tail=span(high,sr,final),n=Math.floor(tail.length*.25);
+  assert.ok(rms(tail.slice(-n))<rms(tail.slice(0,n))*.25);
+  assert.equal(r.L.at(-1),x.L.at(-1));
+  assert.ok(r.echo.L.every((v,i)=>Math.abs(r.echo.R[i]+.6*v)<2e-6));
+});

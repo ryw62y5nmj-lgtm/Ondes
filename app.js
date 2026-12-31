@@ -1,8 +1,8 @@
 import {incomingVoice,outgoingVoice} from './vocal-source.js?v=2612312401';
-import {finishState,heardFinish,scratchProposal,vocalLeadProposal,buildVocalLead,relayBars,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312403';
+import {finishState,heardFinish,scratchProposal,vocalLeadProposal,buildVocalLead,relayBars,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312404';
 import {readWordCues} from './ultra-wordplay.js?v=2612292500';
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
-import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312403';
+import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312404';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
@@ -14,10 +14,10 @@ import {SITE} from './config.js?v=2612201806';
 import {STRUCTURE_VERSION,detectMusicStructure} from './music-structure.js?v=2612292400';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612292400';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312403';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312404';
 import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612312300';
 import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312402';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312403';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312404';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -58,7 +58,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612312403');
+  const worker=createEngine('engine-worker.js?v=2612312404');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -120,7 +120,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312403'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312404'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -286,7 +286,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612312403');
+  const meter=createEngine('engine-worker.js?v=2612312404');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -854,7 +854,7 @@ async function vocalFinish(i,j,A,B,c,proposal,remaining,{gen,signal,worker,defer
     if(!voice||cancelled())return null;
     attempt.voice=voice;
     if(proposal.lead){
-      const prepared=await buildVocalLead(c,worker,A.buffer,B,proposal,normGain(A.analysis),voice);
+      const prepared=await buildVocalLead(c,worker,A.buffer,B,proposal,normGain(A.analysis),voice,attempt.mix);
       return !prepared||cancelled()||(deferStems&&prepared.start<=curPos()+.45)?null:{...prepared,owner,i,j};
     }
     const bars=proposal.relay?relayBars(A.analysis,B.analysis,proposal,voice,c.sampleRate):[];
@@ -914,9 +914,20 @@ async function buildMix(i,j,planOpts={},buildOpts={}){
           const remaining=buildOpts.deferStems?Math.min(34,p.start-curPos()-3):30;
           if(remaining>=(attempt.voice?1:6)){
             voiceAttempted=true;
+            attempt.mix=res;
             const prepared=await vocalFinish(i,j,A,B,c,p,remaining,buildOpts,attempt);
             checkGeneration(gen,signal);
             if(prepared){
+              // Publier le retour seulement après vérification de la paire,
+              // de la session et du délai. Lecture et WAV partagent le rendu.
+              if(prepared.echo){
+                const {sound,taps,peak}=prepared.echo;
+                for(let c=0;c<2;c++)res.buffer.getChannelData(c).set(sound[c]);
+                res.plan={...res.plan,vocalEcho:taps};
+                if(res.plan.verifier)res.plan.verifier={...res.plan.verifier,
+                  truePeakDb:Math.max(res.plan.verifier.truePeakDb??-Infinity,20*Math.log10(peak))};
+                delete prepared.echo;
+              }
               res.grandMixPrepared=prepared;
               res.plan={...res.plan,grandMixIntegrated:true,grandMixPlacement:'before'};
               return {res};
@@ -2035,7 +2046,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312403')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312404')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,vocalOnly:true,...history,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})
@@ -2468,8 +2479,10 @@ function frame(){
   if(summary){
     const auto=mixEnabled()?(inside?'en cours':P.sched?.kind==='mix'?'prêt':S.loading?'préparation':'activé'):'désactivé';
     const note=String(GMS.note||'');
+    const echo=P.sched?.plan?.vocalEcho;
+    const echoing=echo?.length&&ctx&&ctx.currentTime>=P.sched.tStart+echo[0].start&&ctx.currentTime<P.sched.tStart+echo.at(-1).end;
     const grand=!gmAllowed()?'indisponible sur ce compte':!gmOn()?'désactivé':P.sched?.plan?.scratch?(inside?'en cours':'programmé'):
-      gmInside()?'en cours':P.sched?.res?.leadPlayed&&!GMS.sched?'terminé':
+      echoing?uiPhrase('Écho de sortie'):gmInside()?'en cours':P.sched?.res?.leadPlayed&&!GMS.sched?'terminé':
       GMS.sched?(GMS.sched.gm.gestureEnd!=null&&ctx?.currentTime>=GMS.sched.audibleStart+GMS.sched.gm.gestureEnd?'terminé':'programmé'):
       /^Préparation/.test(note)||(!P.sched&&P.srcA&&S.nextIdx>=0&&mixEnabled()&&S.loading)?'préparation':
       !note||/^(Activé|Annonce locale activée)/.test(note)?'activé':'non retenu';

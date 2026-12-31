@@ -391,4 +391,48 @@ test('GrandMix · entrée directe refusée, une seule séparation de B et fondu 
   assert.equal(res.grandMixPrepared.owner,'moi');
   assert.equal(res.grandMixPrepared.start,38);
   assert.ok(res.grandMixPrepared.gm.vocalLead);
+  const buffer=clip(265,0,2,6),original=buffer.getChannelData(0).slice();
+  x.buildBest=async()=>({buffer,plan:{vocalOnly:true,clipStart:42.09,preSec:3,exit:{time:45.09},verifier:{passed:true}}});
+  const next=await x.buildMix(0,1,{},{worker:w,deferStems:true,gen:1,signal:new AbortController().signal});
+  assert.equal(next.res.plan.vocalEcho.length,4);
+  assert.ok(next.res.plan.verifier.truePeakDb<=-1);
+  assert.ok(!next.res.grandMixPrepared.echo);
+  const rendered=next.res.buffer.getChannelData(0);
+  assert.ok(rendered.some((v,i)=>Math.abs(v-original[i])>.015));
+  assert.deepEqual(rendered.slice(3*sr),original.slice(3*sr));
+  assert.equal(inputs.length,2);
+});
+
+test('GrandMix · rappels de voix sur la rampe de A, même en traversant la jonction avec AutoMix',async()=>{
+  const {leadElapsedAtSource}=await import('../mix-clock.js');
+  const a=song(48),b=song(),A=clip(220,0,2,49),voice=voiceFixture();
+  const plan={vocalOnly:true,clipStart:42.09,preSec:3,aRate:{rA:.955}};
+  const p=vocalLeadProposal(a,b,plan,finishState()),buffer=clip(265,0,2,5);
+  const original=buffer.getChannelData(0).slice();
+  const r=await buildVocalLead(ctx,worker,A,{name:'B'},p,1,voice,{plan,buffer});
+  assert.ok(r.echo);
+  const {sound,taps,peak}=r.echo;
+  assert.equal(taps.length,4);
+  assert.ok(peak<.892);
+  assert.ok(taps[0].start<0&&taps[0].end>0);
+  assert.ok(sound[0].length<plan.preSec*sr);
+  assert.deepEqual(original,buffer.getChannelData(0),'attendre la validation de la session');
+  const pat=[[0,1,2,3],[0,.75,1.5,3],[0,.5,1.5,2.5]][r.gm.vocalLead.variant];
+  let prev=Infinity;
+  for(const [i,t] of taps.entries()){
+    if(i&&Number.isInteger(pat[i]))assert.ok(Math.abs(t.start-leadElapsedAtSource(3,.955,pat[i]/2-.09))<1/sr);
+    const start=Math.max(0,Math.round(t.start*sr)),end=Math.round(t.end*sr);
+    let power=0;
+    for(let k=start;k<end;k++)power+=(sound[0][k]-original[k])**2;
+    power=Math.sqrt(power/(end-start));
+    assert.ok(power>.0005&&power<prev,[i,power,prev]);prev=power;
+  }
+  assert.equal(sound[0].at(-1),original[sound[0].length-1]);
+  const dry=await buildVocalLead(ctx,worker,A,{name:'B'},p,1,voice,{plan:{...plan,preSec:0},buffer});
+  assert.ok(dry&&!dry.echo);
+  const high=clip(117,0,2,5);
+  high.getChannelData(0).fill(.99);
+  const safe=await buildVocalLead(ctx,worker,A,{name:'B'},p,1,voice,{plan,buffer:high});
+  assert.ok(safe&&!safe.echo);
+  assert.deepEqual(safe.buffer.getChannelData(0),dry.buffer.getChannelData(0));
 });
