@@ -1,10 +1,11 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612292400';
 import {estimatedTruePeak,stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612292400';
-import {ultraOps} from './ultramix.js?v=2612311800';
-import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612311800';
+import {ultraOps} from './ultramix.js?v=2612311900';
+import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612311900';
+import {localDrumSwap} from './drum-local.js?v=2612311900';
 import {renderDjEntry} from './dj-entry.js?v=2612311800';
-import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612311800';
+import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612311900';
 import {rateIntegral} from './mix-clock.js?v=2612272000';
 import {applyDjEffect} from './effects.js?v=2612270400';
 
@@ -178,7 +179,18 @@ self.onmessage=e=>{
         // A.off exclut la rampe précédant le raccord. Les deux sources sont
         // déjà calées, sans les filtres ni les gains appliqués aux sorties.
         const {L,R,off}=m.A,A={L:L.subarray(off),R:R.subarray(off)};
-        if(renderDjEntry({entry:p.djEntry,A,B:m.B,outA:out.A,outB:out.B,sr,gainA:p.gainA,gainB:p.gainB}))
+        const beats=p.djEntry.beatTimes.slice(0,5);
+        const swap=p.djEntry.tryDrums&&localDrumSwap({...A,bL:m.B.L,bR:m.B.R,sr,bsr:sr,beats,source:beats});
+        if(swap){
+          // Un seul bus de graves pendant l'échange. Rendre la main au
+          // balayage existant sur les deux canaux avant la mesure suivante.
+          for(const c of ['L','R'])for(let i=swap.start;i<swap.end;i++){
+            const t=clamp(Math.min((i-swap.start)/(.01*sr),(swap.end-1-i)/(.025*sr)),0,1),w=t*t*(3-2*t);
+            out.A[c][i]+=w*(p.gainA*swap.mix[c][i-swap.start]-out.A[c][i]);
+            out.B[c][i]*=1-w;
+          }
+          out.djEntry={family:'drumSwap',beatTimes:beats,start:beats[0],end:beats[4],localDrums:true};
+        }else if(renderDjEntry({entry:p.djEntry,A,B:m.B,outA:out.A,outB:out.B,sr,gainA:p.gainA,gainB:p.gainB}))
           out.djEntry=p.djEntry;
       }
       self.postMessage({id:m.id,ok:true,...out},tr);

@@ -1,4 +1,4 @@
-import {grandMixHarmonyOk} from './grandmix.js?v=2612311800';
+import {grandMixHarmonyOk} from './grandmix.js?v=2612311900';
 import {makeFFT} from './analysis.js?v=2612292400';
 
 // harmScore already counted the individual bar correlations. A good global

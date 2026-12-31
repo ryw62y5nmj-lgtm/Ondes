@@ -1,3 +1,5 @@
+import {localDrumSwap} from './drum-local.js?v=2612311900';
+import {chooseRemix,remixProfile,remixMix,rollDrums} from './grandmix-remix.js?v=2612311900';
 import {tempoRelation,separationBudget} from './intelligence-v4.js';
 import {structureSectionAt} from './music-structure.js?v=2612292400';
 import {chooseDjEntry,renderDjEntry,entryGrid} from './dj-entry.js?v=2612311800';
@@ -361,6 +363,7 @@ export function gmCut(gm,t){let c=0;for(const x of gm.cuts){if(t<=x.t0||t>=x.t1)
 // quatre temps environ, la basse et la batterie restent plus précisément calées.
 const roleFade=(gm,r)=>r==='other'?clamp(gm.beat*2,0.48,1.25):r==='bass'?clamp(gm.beat,0.24,0.65):clamp(gm.beat*0.65,0.16,0.42);
 function originalWeight(gm,t){
+  if(gm.remix)return 1-remixMix(gm.remix,t,releaseAmount(gm,t));
   if(gm.vocalRelay)return 1-vocalRelayAmount(gm,t);
   if(gm.v===2){
     const m=gm.melodyRelease;
@@ -384,6 +387,20 @@ export function gmGains(gm,t){
   const k=gmStage(gm,t),n=gm.stages.length;
   const t0=k<0?-1e9:k>=n?gm.T:gm.stages[k].t0,t1=k<0?0:k>=n?1e9:gm.stages[k].t1,cur=srcOf(gm,k),prev=srcOf(gm,k-1),next=srcOf(gm,k+1);
   const g={A:{vocals:1,other:0,drums:0,bass:0},D:gm.donors.map(()=>({other:0,drums:0,bass:0})),o:0,hp:0,cut:0};
+  if(gm.remix){
+    const p=gm.remix;
+    const take=gm.localDrums?smoothstep((t-p.start)/.01)*smoothstep((p.end-t)/.025):1-originalWeight(gm,t);
+    // Avant le drop, passer progressivement du master à la voix isolée.
+    // Sur le premier temps, rendre la mélodie et la basse de A avec la batterie B.
+    const solo=p.id==='acapellaDrop'?take*smoothstep((p.drop-t)/.009):0;
+    g.cut=solo;
+    for(const r of ROLES){
+      const amount=gm.melodyRelease.roles.includes(r)?take-solo:0;
+      g.D[0][r]=amount;
+      g.A[r]=1-amount-solo;
+    }
+    return g;
+  }
   if(gm.recovery){
     for(const r of ROLES)g.A[r]=1;
     const fade=gm.integrated?Math.min(1.2,gm.T/3):Math.min(gm.bar||2,gm.T/3);
@@ -438,6 +455,15 @@ export function gmGains(gm,t){
 }
 // texte de l'étape en cours (affichage)
 export function gmScene(gm,t){
+  if(gm.remix){
+    const p=gm.remix;
+    if(t<p.start)return 'Morceau original';
+    if(t>=p.end)return gm.localDrums&&t<gm.autoStart?'Morceau original':'Relais AutoMix';
+    if(p.id==='acapellaDrop')return p.label+(t<p.drop?' · voix seule':' · batterie B');
+    if(p.id==='loopRoll'&&t>=p.roll[0]&&t<p.roll.at(-1))return p.label+' · boucle resserrée';
+    if(p.switches)return p.label+(gmGains(gm,t).D[0].drums>.5?' · platine B':' · retour à A');
+    return p.label;
+  }
   const entry=gm.djEntry;
   if(entry&&t>=entry.start&&t<entry.end){
     const loop=entry.family==='loop'||entry.family==='combo'&&t>=entry.loopStart;
@@ -693,7 +719,7 @@ export function localGmAccent(pattern,k,total){
   if(pattern==='montée')return (.56+.44*clamp(k/Math.max(1,total-1),0,1))*[1,.74,.92,.78][k%4];
   return [1,.72,.92,.72][k%4];
 }
-export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],recentPatterns=[],recentEntries,recentEntryVariant,seed,earliest=0,cancelled=()=>false}){
+export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],recentPatterns=[],recentEntries,recentEntryVariant,recentRemixes,recentVariants=[],seed,earliest=0,cancelled=()=>false}){
   const plan=base.plan,buf=base.buffer,donor=B.buffer,sr=buf.sampleRate,bsr=donor.sampleRate;
   if((!plan.align&&plan.continuity!=='native')||!Number.isFinite(plan.T)||cancelled())return {ok:false,why:'raccord indisponible'};
   const source0=Math.round((plan.clipStart??plan.exit.time)*sr);
@@ -717,6 +743,15 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],rec
   // Les intros silencieuses ou sans attaques ne doivent pas condamner toute l'annonce.
   const starts=[Math.max(first,entry-.3),first,first+8,first+(last-first)*.45,Math.max(first,last-14)].filter((v,i,l)=>v<last-.3&&l.findIndex(x=>Math.abs(x-v)<.5)===i);
   const t0=performance.now();let r=null,beg=first;
+  const autoStart=(plan.preSec||0)-offset;
+  // Quand B commence à zéro, aucun préambule à séparer. Prendre une
+  // mesure déjà décodée, sans sauter l'intro et sans avancer sa reprise.
+  const local=dj&&Array.isArray(recentRemixes)&&sr===bsr&&
+    (recentRemixes.at(-1)!=='drumSwap'||recentVariants.at(-1)==='percussion')&&
+    [A,B].every(t=>t.analysis.grid.confidence>=.75&&!['unknown','uncertain'].includes(t.analysis.grid.tempoStatus));
+  const lastBeat=local?beatT.findIndex(t=>Math.abs(t-autoStart)<.025):-1;
+  const entryOnBar=local&&B.analysis.grid.downbeats.some(t=>Math.abs(t-entry)<.025);
+  const exitOnBar=local&&A.analysis.grid.downbeats.some(t=>Math.abs(t-plan.exit.time)<.025);
   for(const candidate of starts){
     if(cancelled())return {ok:false,why:'préparation remplacée'};
     beg=candidate;const j0=Math.floor(beg*bsr),j1=Math.floor(Math.min(last,beg+14)*bsr);
@@ -726,7 +761,14 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],rec
     const L=rawL.slice(start,end),R=rawR.slice(start,end);
     const djEntry=grandMixEntry({a:A.analysis,b:B.analysis,plan,beatT,offset,until:(plan.preSec||0)-offset,
       sourceA:(sourceStart+start)/sr,sourceB:beg,aligned:dj&&donorBeats.length>=4,recentEntries,recentEntryVariant,seed});
-    r=await engine.call({op:'gmRecovery',sr,bsr,L,R,bL,bR,beatT:beatT.length>=4?beatT:null,donorBeats,djEntry,playbackGain:1,T,joined:true,pattern},[L.buffer,R.buffer,bL.buffer,bR.buffer]);
+    let drumWindow=null;
+    if(lastBeat>=4&&entryOnBar&&exitOnBar&&candidate===starts[0]){
+      const j=donorBeats.findIndex(t=>Math.abs(t+j0/bsr-entry)<.025);
+      const size=lastBeat>=8&&beatT[lastBeat]-beatT[lastBeat-8]<=5.6?8:4;
+      if(j>=0&&j+size<donorBeats.length)
+        drumWindow={beats:beatT.slice(lastBeat-size,lastBeat+1),source:donorBeats.slice(j,j+size+1)};
+    }
+    r=await engine.call({op:'gmRecovery',sr,bsr,L,R,bL,bR,beatT:beatT.length>=4?beatT:null,donorBeats,djEntry,drumWindow,playbackGain:1,T,joined:true,pattern},[L.buffer,R.buffer,bL.buffer,bR.buffer]);
     if(r.recoveryOk??r.ok)break;
   }
   if(cancelled())return {ok:false,why:'préparation remplacée'};
@@ -734,7 +776,7 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],rec
   // Le rendu est en temps audio, pas en secondes source. Les bords de
   // l'annonce sont identiques au clip AutoMix ; le raccord natif reste exact.
   rawL.set(r.L,start);rawR.set(r.R,start);
-  const cueCuts=r.djEntry?[]:applyGrandMixCueCuts(rawL,rawR,sr,{start:0,end:start/sr,beat:w.beat,beatTimes:cueBeats,pattern});
+  const cueCuts=r.djEntry||r.remix?[]:applyGrandMixCueCuts(rawL,rawR,sr,{start:0,end:start/sr,beat:w.beat,beatTimes:cueBeats,pattern});
   const peak=estimatedTruePeak(rawL,rawR);
   const outL=rawL.slice(prefixN),outR=rawR.slice(prefixN);
   if(!Number.isFinite(peak)||peak>PEAK_CEILING*10**(.05/20))return {ok:false,why:'crête du clip intégré trop haute'};
@@ -744,6 +786,11 @@ export async function buildJoinedGrandMixRecovery({engine,base,A,B,recent=[],rec
     melodyRelease:{donor:0,roles:['drums'],t:T-fade,duration:fade,bar},
     donors:[{key:B.key,idx:B.idx,name:B.name,roles:['drums'],shift:0,startSec:beg,note:'annonce audio filtrée, sans séparation IA'}]};
   if(r.djEntry)gm.djEntry=r.djEntry;
+  if(r.remix){
+    Object.assign(gm,{localDrums:true,remix:r.remix,autoStart,variant:'drums'});
+    gm.donors[0].note='batterie estimée localement';
+    delete gm.pattern;
+  }
   return {ok:true,joined:true,L:outL,R:outR,offset,prefix:prefixN?{L:rawL.slice(0,prefixN),R:rawR.slice(0,prefixN),duration:prefixSec}:null,gm,metrics:{...r.metrics,truePeak:peak,truePeakDb:+DB(peak).toFixed(2),sepCalls:0,sepMs:0,durationSec:T,ms:Math.round(performance.now()-t0)}};
 }
 // Sans pistes séparées, seule la bande d'attaques participe au dialogue.
@@ -798,6 +845,19 @@ function recoveryRender(m){
   const reject=why=>({ok:false,why});
   if(!(sr>0&&bsr>0&&n>=sr*1.5&&bL.length>bsr*.2&&bR.length===bL.length))return reject('extrait audio insuffisant');
   if(!Number.isFinite(estimatedTruePeak(L,R))||!Number.isFinite(estimatedTruePeak(bL,bR)))return reject('audio non fini');
+  if(m.drumWindow){
+    const swap=localDrumSwap({...m,...m.drumWindow});
+    if(swap){
+      const {mix,start,end,pairs,bump,hole,deltaDb}=swap;
+      const peak=estimatedTruePeak(mix.L,mix.R),original=clickRate(L,R,sr,start,end),clicks=clickRate(mix.L,mix.R,sr);
+      if(peak<=PEAK_CEILING&&clicks-original<=GM.maxClickAdd){
+        L.set(mix.L,start);R.set(mix.R,start);
+        return {ok:true,L,R,amount:1,remix:{id:'drumSwap',label:'Drum Swap · estimation locale',start:start/sr,end:end/sr},
+          metrics:{events:pairs,recovery:true,gridBased:true,deltaDb,bumpDb:bump,holeDb:hole,holeSec:0,
+            clicks,clicksOrig:original,peakValid:true,limitDb:0},transfer:[L.buffer,R.buffer]};
+      }
+    }
+  }
   // Haute fréquence : pas de kick/basse doublés. Les très courtes enveloppes
   // privilégient les transitoires, sans prétendre isoler les vraies percussions.
   let H=zpf(bL,'highpass',Math.min(850,bsr*.15),bsr,1),J=zpf(bR,'highpass',Math.min(850,bsr*.15),bsr,1);
@@ -902,10 +962,10 @@ export const gmOps={
   /* un morceau du passage : pistes du titre en cours et des donneurs, volumes de gmGains, niveaux égalisés piste par piste */
   gmRender(m){
     const sr=m.sr,len=m.len,gm=m.gm,hz=1000,nG=Math.ceil(len/sr*hz)+2,tAt=j=>m.clipT0+(m.i0)/sr+j/hz;
-    const nd=gm.donors.length,G={o:new Float32Array(nG),hp:new Float32Array(nG),A:{},D:[]};
+    const nd=gm.donors.length,G={solo:new Float32Array(nG),o:new Float32Array(nG),hp:new Float32Array(nG),A:{},D:[]};
     for(const r of ['vocals',...ROLES])G.A[r]=new Float32Array(nG);
     for(let d=0;d<nd;d++){G.D.push({});for(const r of ROLES)G.D[d][r]=new Float32Array(nG)}
-    for(let j=0;j<nG;j++){const g=gmGains(gm,tAt(j));G.o[j]=g.o;G.hp[j]=g.hp;for(const r of ['vocals',...ROLES])G.A[r][j]=g.A[r];for(let d=0;d<nd;d++)for(const r of ROLES)G.D[d][r][j]=g.D[d][r]}
+    for(let j=0;j<nG;j++){const g=gmGains(gm,tAt(j));G.o[j]=g.o;G.hp[j]=g.hp;G.solo[j]=g.cut;for(const r of ['vocals',...ROLES])G.A[r][j]=g.A[r];for(let d=0;d<nd;d++)for(const r of ROLES)G.D[d][r][j]=g.D[d][r]}
     if(gm.variant==='percussion'){
       const high=stem=>stem&&{L:zpf(stem.L,'highpass',220,sr,1),R:zpf(stem.R,'highpass',220,sr,1)};
       m.A={...m.A,drums:high(m.A.drums)};
@@ -914,7 +974,7 @@ export const gmOps={
     const lev=m.lev||{},stats={};
     // niveau : chaque piste d'un donneur est mise au niveau de la piste qu'elle remplace (blocs actifs, ±9 dB au plus), une fois pour tout le passage
     for(let d=0;d<nd;d++)for(const r of ROLES){const key=d+'.'+r,DS=m.D[d]&&m.D[d][r];if(!DS||lev[key]!=null)continue;
-      const gate=G.D[d][r];let on=0;for(const v of gate)if(v>0.5)on++;if(on<((gm.vocalRelay||gm.overlapOnly||gm.nb<=4)?.55:2)*hz)continue; // courte fenêtre : mesurer au moins 550 ms de niveau actif
+      const gate=G.D[d][r];let on=0;for(const v of gate)if(v>0.5)on++;if(on<((gm.remix||gm.vocalRelay||gm.overlapOnly||gm.nb<=4)?.55:2)*hz)continue; // courte fenêtre : mesurer au moins 550 ms de niveau actif
       const ra=activeRms(m.A[r].L,m.A[r].R,gate,sr),rd=activeRms(DS.L,DS.R,gate,sr);
       lev[key]=rd<1e-5?1:ra<1e-4?clamp(0.5*activeRms(m.oL,m.oR,gate,sr)/rd,0.35,2.8):clamp(ra/rd,0.35,2.8);stats[key]={aDb:+DB(ra).toFixed(1),dDb:+DB(rd).toFixed(1),gainDb:+DB(lev[key]).toFixed(1)}}
     if(gm.vocalRelay){
@@ -940,14 +1000,23 @@ export const gmOps={
       // des autres instruments ne peut plus altérer leur reconstruction.
       const L=m.oL.slice(),R=m.oR.slice(),VL=new Float32Array(len),VR=new Float32Array(len);
       let djEntry=null;
+      if(gm.remix?.id==='acapellaDrop'&&tAt(0)<gm.remix.drop){
+        const voice=m.A.vocals;
+        if(!voice)throw Error('Voix isolée indisponible');
+        for(let i=0;i<len;i++){
+          const q=i/sr*hz,j=Math.floor(q),g=G.solo[j]+(G.solo[j+1]-G.solo[j])*(q-j);
+          L[i]+=g*(voice.L[i]-m.oL[i]);R[i]+=g*(voice.R[i]-m.oR[i]);
+        }
+      }
       for(const role of gm.melodyRelease.roles){
-        const a=m.A[role],b=m.D[0]?.[role],gate=G.D[0][role],key='0.'+role;
+        const a=m.A[role],src=m.D[0]?.[role],gate=G.D[0][role],key='0.'+role;
+        const b=role==='drums'&&gm.remix?.roll?rollDrums(src,gm.remix,sr,tAt(0)):src;
         if(!a||!b)throw Error('Piste indisponible pour le raccord');
         const lv=clamp(lev[key]??1,0.5,1.6);
         if(stats[key])stats[key].gainDb=+DB(lv).toFixed(1);
         // Ne retravailler que la batterie de la première mesure (ou des
         // deux premières). Le même fondu reste en place sous les raccords.
-        const entry=role==='drums'?m.djEntry:null,offsetS=-tAt(0);
+        const entry=role==='drums'&&!gm.remix?m.djEntry:null,offsetS=-tAt(0);
         const to=entry?Math.min(len,Math.round((offsetS+entry.end)*sr)):0;
         const mix=to>0?{L:new Float32Array(to),R:new Float32Array(to)}:null;
         for(let i=0;i<len;i++){
@@ -1200,18 +1269,24 @@ export function vocalRelayPlan(W,grid,transitionStart,releaseEnd,recent=[]){
   return null;
 }
 function vocalRelayAmount(gm,t){
-  const v=gm.vocalRelay,m=gm.melodyRelease;
-  const rise=smoothstep((t-v.start)/v.edge);
+  const v=gm.vocalRelay;
+  return smoothstep((t-v.start)/v.edge)*releaseAmount(gm,t);
+}
+function releaseAmount(gm,t){
+  const m=gm.melodyRelease;
   let hold=1;
   if(m.relay?.length){
     const pts=m.relay;
     if(t>=pts.at(-1)[0])hold=0;
-    else if(t>pts[0][0])for(let i=1;i<pts.length;i++){
-      const [a,x]=pts[i-1],[b,y]=pts[i];
-      if(t<=b){hold=x+(y-x)*clamp((t-a)/Math.max(.0001,b-a),0,1);break}
+    else if(t>pts[0][0]){
+      // Appel par échantillon pendant la compensation et le contrôle final.
+      let lo=0,hi=pts.length-1;
+      while(hi-lo>1){const mid=(lo+hi)>>1;if(pts[mid][0]<t)lo=mid;else hi=mid}
+      const [a,x]=pts[lo],[b,y]=pts[hi];
+      hold=x+(y-x)*clamp((t-a)/Math.max(.0001,b-a),0,1);
     }
   }else hold=1-smoothstep((t-m.t)/Math.max(.1,m.duration));
-  return rise*clamp(hold,0,1)*(1-smoothstep((t-(gm.T-.15))/.15));
+  return clamp(hold,0,1)*(1-smoothstep((t-(gm.T-.15))/.15));
 }
 export function vocalRelayAudible(stems,original,sr,start,end){
   const v=stems?.vocals;
@@ -1335,7 +1410,7 @@ async function buildGrandMixAttempt(o){
     gm.melodyRelease={...gm.melodyRelease,roles:[...GM_VARIANTS[variant]],t:release,duration:fadeTime};
     delete gm.melodyRelease.relay;
     if(GM_VARIANTS[variant].includes('drums'))rhythmicRelay();
-    else if(Number.isInteger(o.incomingPlan.dominanceProfile))rhythmicRelay('melody');
+    else if(Number.isInteger(o.incomingPlan.dominanceProfile)||Array.isArray(o.recentRemixes))rhythmicRelay('melody');
     if(o.rhythmPriority&&variant!=='vocalRelay'&&GM_VARIANTS[variant].includes('drums')){
       // Cut only the incoming layer, keeping A intact before the handoff.
       const k=W.beatT.findLastIndex((t,i)=>i%4===0&&t<Math.min(release,entry-W.w0)-W.beat*.5);
@@ -1402,6 +1477,9 @@ async function buildGrandMixAttempt(o){
     // le même appel. Si la variante choisie est presque muette, sélectionner
     // une autre combinaison compatible AVANT de séparer A.
     const DD=[];
+    let firstDonor=null;
+    const enableRemix=k===0&&o.rhythmPriority&&o.recoverVariants&&
+      !o.incomingMelodyOnly&&!W.overlapOnly&&grandMixAlignmentOk(DS[0]?.align);
     for(const [i,w] of dWin.entries()){stop();if(!w){DD.push(null);continue}
       const d=DS[i],st=await sepTimed(d.L.slice(w[0]-d.i0,w[1]-d.i0),d.R.slice(w[0]-d.i0,w[1]-d.i0),sr);stop();
       if(k===0&&i===0&&o.recoverVariants){
@@ -1410,9 +1488,39 @@ async function buildGrandMixAttempt(o){
         if(!replacement)return {ok:false,why:'aucune piste compatible audible après séparation',metrics:timing(true)};
         if(replacement!==gm.variant){log('GrandMix : '+gm.variant+' → '+replacement+' (piste entrante faible, mêmes pistes calculées)');setVariant(replacement)}
       }
-      DD.push(cut(st,w[0],w[1],d.roles));stop()
+      // Ne découper et transférer que les instruments retenus, une fois
+      // les deux extraits évalués. Les tampons du cache restent en lecture seule.
+      if(enableRemix&&i===0)firstDonor={st,w};
+      else DD.push(cut(st,w[0],w[1],d.roles));
+      stop();
     }
     const separatedA=await sepTimed(oL.slice(s0,s1),oR.slice(s0,s1),sr);stop();
+    if(firstDonor){
+      const {st,w}=firstDonor;
+      const until=Math.min(relayStart,edges[1]-.04,(r1/sr+clipT0)-.025);
+      const beats=W.beatT.filter(t=>t<=until+.001).slice(0,25);
+      if(beats.length>=5){
+        const a=remixProfile(separatedA,t=>idx(t)-s0,beats,sr);
+        const b=remixProfile(st,t=>idx(t)-w[0],beats,sr);
+        const vocal=vocalRelayAudible(separatedA,{L:oL.subarray(s0,s1),R:oR.subarray(s0,s1)},sr,
+          (idx(beats[3])-s0)/sr,(idx(beats[4])-s0)/sr);
+        const factor=o.incomingPlan.aRate?.rA??1,offset=o.incomingPlan.exit.time-W.w0;
+        const occupied=(o.incomingPlan.djSequence||[]).map(g=>[offset+factor*g.start,offset+factor*(g.start+g.duration)]);
+        const incomingBar=nearestIdx(next.analysis.grid.downbeats,anchor.t);
+        const remix=chooseRemix({beats,until,a,b,vocal,occupied,eligible:eligibleVariants,history:o.recentRemixes,
+          energy:clamp(aa.perBar?.activity?.[W.startBar]??.5,0,1),section:W.section,entrySection:mixSectionAt(next.analysis,incomingBar)?.label,
+          downbeatLimit:offset,preferMelody:o.preferMelody,harmony:h.score,bassBias:preference('bass'),wide:wideTempo});
+        if(remix){
+          setVariant(remix.variant);
+          const m=gm.melodyRelease;
+          remix.end=Math.min(W.T,m.t+m.duration);
+          gm.remix=remix;
+          gm.cuts=remix.drop?[{t0:remix.start,t1:remix.drop,kind:'acapella'}]:[];
+          log('GrandMix · '+remix.label+' · '+rolesTxt(stages,0));
+        }
+      }
+      DD.push(cut(st,w[0],w[1],DS[0].roles));
+    }
     if(gm.vocalRelay){
       const v=gm.vocalRelay,cutStart=idx(v.start),cutEnd=idx(v.downbeat);
       if(cutStart>=s0&&cutEnd<=s1&&!gm.vocalChecked){
@@ -1423,9 +1531,10 @@ async function buildGrandMixAttempt(o){
       }
       if(gm.vocalRelay&&cutStart<r1&&!gm.vocalChecked)return {ok:false,why:'Relais vocal : voix non vérifiable au cut',metrics:timing(true)};
     }
-    const AS=cut(separatedA,s0,s1,gm.vocalRelay?['vocals',...ROLES]:gm.melodyRelease.roles);
+    const needed=gm.vocalRelay||gm.remix?.drop?['vocals',...gm.melodyRelease.roles]:gm.melodyRelease.roles;
+    const AS=cut(separatedA,s0,s1,needed);
     const tr=[];for(const s of [AS,...DD.filter(Boolean)])for(const v of Object.values(s))tr.push(v.L.buffer,v.R.buffer);
-    const djEntry=k===0&&!gm.vocalRelay&&!W.overlapOnly&&AS.drums?grandMixEntry({
+    const djEntry=k===0&&!gm.remix&&!gm.vocalRelay&&!W.overlapOnly&&AS.drums?grandMixEntry({
       a:aa,b:next.analysis,plan:o.incomingPlan,aligned:grandMixAlignmentOk(gm.donors[0].align),
       sourceA:W.w0,sourceB:anchor.t,recentEntries:o.recentEntries,recentEntryVariant:o.recentEntryVariant,seed:o.seed,beatT:W.beatT,
       until:Math.min(release,gm.melodyRelease.t,edges[k+1]-.02,...gm.cuts.map(c=>c.t0))

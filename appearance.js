@@ -58,6 +58,7 @@ function paintProgress(seek){
 // A combined entrance changes label on its actual loop boundary.
 export function entryStage(entry,time){
   if(!entry||!(time>=entry.start&&time<entry.end))return '';
+  if(entry.family==='drumSwap')return 'drumSwap';
   if(entry.family==='loop'||(entry.family==='combo'&&time>=entry.loopStart))return 'loop';
   return entry.family==='cuts'||entry.family==='combo'?'cuts':'';
 }
@@ -79,7 +80,12 @@ export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc
         if(plan[0]==='AutoMix')stage=entryStage(sc.plan?.djEntry,-dt);
         if(plan[0]==='GrandMix'&&gm.gm?.djEntry)stage=entryStage(gm.gm.djEntry,gm.sourceTime(now)-gm.gm.w0);
       }
-      const action=gesture||(stage==='cuts'?'Cuts A/B':stage==='loop'?'Boucle resserrée':'');
+      const remix=playing&&plan[0]==='GrandMix'&&gm.gm?.remix;
+      const position=remix?gm.sourceTime(now)-gm.gm.w0:-1;
+      const activeRemix=remix&&position>=remix.start&&position<remix.end;
+      if(activeRemix&&remix.roll&&position>=remix.roll[0]&&position<remix.roll.at(-1))stage='loop';
+      if(activeRemix&&remix.switches&&position<remix.switches.at(-1))stage='cuts';
+      const action=gesture||(activeRemix&&(gm.gm.localDrums?'Batterie estimée':remix.label))||(stage==='drumSwap'?'Batterie estimée':stage==='cuts'?'Cuts A/B':stage==='loop'?'Boucle resserrée':'');
       caption=action?plan[0]+' · '+t(action):dt>0?t('{mode} dans {time}',{mode:plan[0],time:format(Math.ceil(dt))}):t('{mode} en cours',{mode:plan[0]});
     }else caption=t(!next?'Fin de file':!active?'Lecture originale':playing?'Préparation…':'Prêt à mixer');
   }else caption=t('Bibliothèque vide');
