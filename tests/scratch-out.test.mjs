@@ -103,3 +103,77 @@ test('Sortie DJ · mono partagé, crête de B et refus sans modifier un passage 
     assert.equal(x.ok,false);assert.ok(x.why);assert.deepEqual(sample,copy);
   }
 });
+
+test('Sortie DJ · subdivisions de A et dernier scratch au tempo de B sans dérive du relais',()=>{
+  for(const beat of [.31,.625,.82])for(const beats of [4,8])for(let variant=0;variant<3;variant++){
+    const input=demo({beats,variant}),{sr}=input;
+    input.times=input.times.map((_,k)=>k*beat);
+    input.L=Float32Array.from({length:Math.round(beats*beat*sr)},(_,i)=>.2*Math.sin(i*.27));
+    input.R=input.L;
+    const ref=renderScratchOut(input);
+    assert.ok(ref.ok,ref.why);
+    for(const e of ref.events)for(const t of [e.start,e.end]){
+      const quarters=Math.round(t*4/beat);
+      assert.ok(Math.abs(t-quarters*beat/4)<=.51/sr);
+    }
+    for(const bBeat of [beat*.92,beat*1.08]){
+      const r=renderScratchOut({...input,bBeat});
+      assert.ok(r.ok,r.why);
+      assert.deepEqual(r.events.slice(0,4),ref.events.slice(0,4));
+      assert.equal(r.events[4].start,ref.events[4].start);
+      assert.ok(Math.abs((r.events.at(-1).end-r.events.at(-1).start)-.5*bBeat)<1/sr);
+      assert.equal(r.events.at(-1).end,input.L.length/sr);
+      for(let i=5;i<r.events.length;i++)assert.equal(r.events[i-1].end,r.events[i].start);
+    }
+  }
+});
+
+test('Sortie DJ · attaque de B verrouillée, aucune deuxième frappe sur la relance de boucle',()=>{
+  const input=demo(),{sr,bL}=input;
+  input.times=input.times.map((_,k)=>k*.5);
+  input.L=input.L.slice(0,4*sr);
+  input.R=input.L;
+  input.bR=bL;
+  for(let i=0;i<bL.length;i++){
+    const t=i/sr;
+    bL[i]*=t<.06?.5:t>=.24&&t<.29?2:.05;
+  }
+  const r=renderScratchOut({...input,entryLocked:true,bBeat:.5});
+  assert.ok(r.ok,r.why);
+  for(const e of r.events.filter(e=>e.kind!=='scratch')){
+    assert.equal(e.src,0);
+    const p=Math.round(e.start*sr),q=Math.round(e.end*sr);
+    assert.ok(r.L.subarray(p+12,p+25).some(v=>Math.abs(v)>.04));
+    if(e.kind==='loop'&&e.end-e.start===.25)
+      assert.ok(r.L.subarray(q-48,q).every(v=>Math.abs(v)<1e-6));
+  }
+});
+
+test('Sortie DJ · en cas de tonalités éloignées, raccourcir les citations sans déplacer la boucle',()=>{
+  const input=demo(),r=renderScratchOut({...input,percussive:true}),ref=renderScratchOut(input);
+  assert.ok(r.ok,r.why);
+  assert.deepEqual(r.events.map(e=>e.start),ref.events.map(e=>e.start));
+  for(const i of [0,2]){
+    const {start,end}=r.events[i];
+    assert.ok(Math.abs((end-start)*2-(ref.events[i].end-start))<2/input.sr);
+  }
+  const e=r.events[4],p=Math.round(input.sr*(e.end-.02));
+  assert.ok(Math.abs(r.L[p])<.1*Math.abs(ref.L[p]));
+});
+
+test('Sortie DJ · le niveau du relais reste inchangé à moins de 4 dB, correction bornée et sans écrêtage',()=>{
+  for(const [factor,gain] of [[1,1],[.3,10**.15],[2.5,10**(-.15)]]){
+    const input=demo();
+    for(const x of [input.bL,input.bR])for(let i=0;i<x.length;i++)x[i]*=factor;
+    const r=renderScratchOut(input);
+    assert.ok(r.ok,r.why);
+    assert.equal(r.entryGain,gain);
+    if(factor<1){
+      input.bL[input.sr]=.86;
+      const limited=renderScratchOut(input);
+      assert.ok(limited.ok,limited.why);
+      assert.ok(limited.entryGain>=1&&limited.entryGain<gain);
+      assert.ok(limited.entryGain*estimatedTruePeak(input.bL,input.bR)<=PEAK_CEILING);
+    }
+  }
+});

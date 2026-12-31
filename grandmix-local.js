@@ -1,7 +1,7 @@
 // GrandMix local. Le seul matériau utilisé est le PCM décodé de la paire.
 // Tout le travail sur les échantillons se fait dans le worker.
 import {localDrumSwap} from './drum-local.js?v=2612312000';
-import {renderDjEntry} from './dj-entry.js?v=2612312000';
+import {renderDjEntry} from './dj-entry.js?v=2612312200';
 import {strongOnsets,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=2612292400';
 
 const db=r=>10*Math.log10(Math.max(1e-12,r));
@@ -21,6 +21,36 @@ function stableBeats(times,preferLast){
   return best;
 }
 
+// Une grille de morceau peut être juste en moyenne mais légèrement en
+// avance sur la batterie de cette mesure. Mesurer le retard sur le PCM de
+// sortie, donc APRÈS la rampe AutoMix. Corriger la phase et la dérive lentes
+// sans déplacer un temps isolé sur une caisse claire jouée en arrière.
+function lockToDrums(beats,onsets){
+  const grid=beats.slice(-9),last=grid.length-1,period=(grid[last]-grid[0])/last;
+  const radius=Math.min(.05,period*.095),votes=[];
+  for(let i=0;i<grid.length;i++){
+    const hit=onsets.find(t=>Math.abs(t-grid[i])<radius);
+    if(hit!=null)votes.push({i,delay:hit-grid[i]});
+  }
+  const required=Math.max(3,Math.ceil(last*.6));
+  if(votes.length<required)return grid;
+  const median=values=>{
+    const a=values.sort((x,y)=>x-y),mid=a.length>>1;
+    return a.length%2?a[mid]:(a[mid-1]+a[mid])/2;
+  };
+  // Pente médiane sur plusieurs appuis : un contretemps ne donne pas
+  // le tempo. Une correction importante demanderait de réanalyser le titre.
+  const slopes=[];
+  for(const a of votes)for(const b of votes)
+    if(b.i-a.i>=2)slopes.push((b.delay-a.delay)/(b.i-a.i));
+  const drift=median(slopes);
+  if(Math.abs(drift)>Math.min(.006,period*.012))return grid;
+  const offset=median(votes.map(p=>p.delay-drift*p.i)),at=i=>offset+drift*i;
+  if(votes.filter(p=>Math.abs(p.delay-at(p.i))<.009).length<required||
+     Math.max(Math.abs(at(0)),Math.abs(at(last)))<.007)return grid;
+  return grid.map((t,i)=>t+Math.max(-radius,Math.min(radius,at(i))));
+}
+
 // Classer les attaques sur la montée d'énergie, pas sur le seul volume.
 // Les temps de B ne servent qu'à trouver les prises. A commande chaque départ.
 function rankedBars(m,positions,onsets){
@@ -36,9 +66,14 @@ function rankedBars(m,positions,onsets){
     const hit=onsets.find(o=>Math.abs(o-t)<=.045);
     const i=Math.round((hit??t)*bsr);
     if(i<0||i+3*w>bL.length)return {score:0};
-    const level=energy(i),tail=energy(i+2*w);
+    // L'attaque suivante peut être une double croche, ou un petit rebond
+    // à moins de 120 ms. Évaluer la décroissance avant cette attaque et
+    // arrêter la prise pour ne pas importer le second coup au tempo de B.
+    const next=onsets.find(o=>o>i/bsr+.025);
+    const stop=next==null?bL.length:Math.round((next-.002)*bsr);
+    const level=energy(i),tail=energy(Math.max(i,Math.min(i+2*w,stop-w)));
     const rise=Math.max(0,level-tail);
-    return {i,score:hit!=null&&rise>Math.max(.000001,level*.15)?rise/Math.sqrt(level+.000001):0};
+    return {i,stop,score:hit!=null&&rise>Math.max(.000001,level*.15)?rise/Math.sqrt(level+.000001):0};
   });
   const ranked=[];
   for(let i=0;i+3<cues.length;i++){
@@ -56,8 +91,7 @@ function rankedBars(m,positions,onsets){
     used.add(strongest.i);
     bars.push(bar.map(c=>{
       const point=c.score>.001?c:strongest;
-      const next=onsets.find(o=>o>point.i/bsr+.12);
-      return {start:point.i,stop:next==null?bL.length:Math.round(next*bsr)};
+      return {start:point.i,stop:point.stop};
     }));
     if(bars.length===2)break;
   }
@@ -86,11 +120,13 @@ function makeAnswers(m,times,bar,n){
 function exchange(m,times,bar,family,answerGain=1){
   const {sr,L,R,variant=0}=m;
   if(family==='combo'&&times.length<9)return null;
-  const grid=times.slice(family==='combo'?-9:-5),start=Math.round(grid[0]*sr),end=Math.round(grid.at(-1)*sr);
+  const pulse=times.slice(family==='combo'?-9:-5);
+  const grid=pulse.map(t=>Math.max(0,Math.min(t,m.until??Infinity,L.length/sr)));
+  const start=Math.round(grid[0]*sr),end=Math.round(grid.at(-1)*sr);
   const a={L:L.subarray(start,end),R:R.subarray(start,end)},b=makeAnswers(m,grid,bar,end-start);
   const mix={L:a.L.slice(),R:a.R.slice()},events=[];
   const entry={family,variant,distantKey:!!m.distantKey,beatTimes:grid,start:grid[0],end:grid.at(-1),loopStart:family==='cuts'?null:grid.at(-5)};
-  if(!renderDjEntry({entry,a,b,mix,sr,answerGain,offsetS:-start/sr,timeline:events})||events.length<3)return null;
+  if(!renderDjEntry({entry,a,b,mix,sr,answerGain,pulse,offsetS:-start/sr,timeline:events})||events.length<3)return null;
   let before=0,delta=0,bump=-Infinity,hole=Infinity;
   for(let k=1;k<grid.length;k++){
     let p=0,q=0;
@@ -150,7 +186,8 @@ export function recoveryRender(m,limits){
   if(m.drumsOnly)return failed('batterie non isolable');
   const beats=(m.beatT||[]).filter(t=>t>=0&&t<=until+.00001);
   const gridBased=beats.length>=5;
-  const times=gridBased?beats:stableBeats(Array.from(strongOnsets(L,R,sr),i=>i/sr).filter(t=>t<until),true);
+  const attacks=Array.from(strongOnsets(L,R,sr),i=>i/sr).filter(t=>t<until);
+  const times=gridBased?lockToDrums(beats,attacks):stableBeats(attacks,true);
   if(times.length<5)return failed('appuis de A insuffisants');
   const onsets=Array.from(strongOnsets(bL,bR,bsr),i=>i/bsr);
   let bars=rankedBars(m,m.donorBeats||[],onsets);

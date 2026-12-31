@@ -1,8 +1,8 @@
-import {recoveryRender} from './grandmix-local.js?v=2612312000';
+import {recoveryRender} from './grandmix-local.js?v=2612312200';
 import {chooseRemix,remixProfile,remixMix,rollDrums} from './grandmix-remix.js?v=2612312000';
 import {tempoRelation,separationBudget} from './intelligence-v4.js';
 import {structureSectionAt} from './music-structure.js?v=2612292400';
-import {chooseDjEntry,renderDjEntry,entryGrid} from './dj-entry.js?v=2612312000';
+import {chooseDjEntry,renderDjEntry,entryGrid} from './dj-entry.js?v=2612312200';
 import {mathematicalScore,acousticCompatibility} from './mathematical-intelligence.js?v=2612262500';
 /* Ondes — GrandMix.
    Deux titres : la voix reste celle de A et B fournit soit la mélodie,

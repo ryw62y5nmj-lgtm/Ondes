@@ -86,9 +86,9 @@ const CUTS=[
   [[.75,.25],[1.5,.75],[3,.5]]
 ];
 const LOOPS=[
-  [[0,1],[1,.84],[2,.46],[2.5,.38],[3.5,.21],[3.75,.18]],
-  [[0,.88],[1,1],[2.5,.44],[3,.39],[3.5,.18],[3.75,.21]],
-  [[0,1],[1,.9],[2,.42],[2.5,.45],[3,.19],[3.25,.21]]
+  [[0,1],[1,7/8],[2,7/16],[2.5,3/8],[3.5,7/32],[3.75,3/16]],
+  [[0,7/8],[1,1],[2.5,7/16],[3,3/8],[3.5,3/16],[3.75,7/32]],
+  [[0,1],[1,7/8],[2,3/8],[2.5,7/16],[3,3/16],[3.25,7/32]]
 ];
 
 function rms(x,start,n){
@@ -101,11 +101,11 @@ function smooth(x){x=clamp(x);return x*x*(3-2*x)}
 // Deux bus avant sommation (AutoMix) ou bus stéréo commun (GrandMix).
 // Valider les prises AVANT toute écriture : en cas de silence, le passage
 // initial reste strictement intact. A et B sont les PCM synchronisés secs.
-export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gainA=1,gainB=1,answerGain=1,timeline=null}={}){
+export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gainA=1,gainB=1,answerGain=1,timeline=null,pulse=entry?.beatTimes}={}){
   const times=entry?.beatTimes,family=entry?.family,v=entry?.variant??0;
   if(!['cuts','loop','combo'].includes(family)||!Number.isInteger(v)||!CUTS[v]||!usable(times)||
      times.length!==(family==='combo'?9:5)||!(answerGain>0&&answerGain<=1)||![sr,gainA,gainB,offsetS].every(Number.isFinite)||
-     sr<1000||gainA<=0||gainB<=0)return false;
+     sr<1000||gainA<=0||gainB<=0||pulse?.length!==times.length||!pulse.every(Number.isFinite))return false;
   const from=Math.round((offsetS+times[0])*sr),to=Math.round((offsetS+times.at(-1))*sr),n=to-from;
   const outs=mix?[mix]:[outA,outB];
   if(from<0||[A,B,...outs].some(x=>!(x?.L?.length>=to&&x?.R?.length>=to)))return false;
@@ -118,7 +118,10 @@ export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gain
   const lead=band(A),donor=band(B),ref=rms(lead,0,n)*gainA;
   if(!(ref>1e-5)||!Number.isFinite(ref))return false;
   const sample=q=>{
-    const i=Math.floor(q),t=times[i]+(q-i)*((times[i+1]??times[i])-times[i]);
+    // Au bord d'AutoMix, couper la prise à la limite du préambule sans
+    // accélérer les dernières subdivisions pour les faire tenir.
+    const i=Math.floor(q),phase=pulse[i]+(q-i)*((pulse[i+1]??pulse[i])-pulse[i]);
+    const t=clamp(phase,times[i],times[i+1]??times[i]);
     return Math.round((offsetS+t)*sr)-from;
   };
   // Un fragment de boucle doit rester audible à la division la plus brève.
@@ -152,21 +155,30 @@ export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gain
       if(rms(donor,src+i,block)*gainB<cue.hit*.035){used=i;break}
     }
     const level=rms(donor,src,used)*gainB;
-    if(level>1e-5)events.push({start,src,used,gain:answerGain*gainB*clamp(ref/level,.56,1.58)});
+    if(level>1e-5)events.push({start,src,used,level,loop});
   }
   if(family!=='loop')for(const [q,d] of CUTS[v])insert(q,d,false);
   if(family!=='cuts')for(const [q,d] of LOOPS[v])insert(q+(family==='combo'?4:0),d,true);
   if(events.length<2)return false;
+  // Mesurer la prise sur le motif entier. La même attaque doit garder
+  // son niveau quand on passe d'un temps à un quart de temps : son énergie
+  // est alors concentrée sur une durée plus courte.
+  const repeats=events.filter(e=>e.loop);
+  const loopLevel=repeats.length?Math.sqrt(repeats.reduce((s,e)=>s+e.level**2*e.used,0)/
+    repeats.reduce((s,e)=>s+e.used,0)):0;
+  for(const e of events)e.gain=answerGain*gainB*clamp(ref/(e.loop?loopLevel:e.level),.56,1.58);
   if(timeline)for(const e of events)timeline.push({start:(from+e.start)/sr,end:(from+e.start+e.used)/sr});
-  const edge=Math.round(sr*.005),seam=Math.round(sr*.018);
+  // En local, le fond est exactement A. Une seconde rampe de 18 ms
+  // effacerait la première frappe. Ouvrir vite, relâcher plus lentement.
+  const edge=Math.round(sr*.005),attack=timeline?Math.round(sr*.002):edge,seam=Math.round(sr*.018);
   for(const c of ['L','R']){
     const dry=(mix||outA)[c],second=outB?.[c];
     let j=0;
     for(let i=0;i<n;i++){
       if(j<events.length&&i>=events[j].start+events[j].used)j++;
       const e=events[j],k=e?i-e.start:-1;
-      const take=k<0?0:smooth(Math.min(k,e.used-1-k)/edge);
-      const alpha=smooth(Math.min(i,n-1-i)/seam);
+      const take=k<0?0:smooth(Math.min(k/attack,(e.used-1-k)/edge));
+      const alpha=timeline?1:smooth(Math.min(i,n-1-i)/seam);
       const base=gainA*(A[c][from+i]-take*lead[c][i]);
       const answer=take?take*donor[c][e.src+k]*e.gain:0;
       const p=from+i;

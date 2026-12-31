@@ -151,3 +151,100 @@ test('Un aperçu influence la prochaine prise sans valider le son avant écoute'
   assert.equal(S.previewFinishes,null);
   assert.equal(scratchProposal(song(),song(),S.finishes).variant,2);
 });
+
+test('Tempo local de B, équivalence simple/double, repli si appuis instables ou saut excessif',()=>{
+  const a=song(),b=song(),proposal=()=>scratchProposal(a,b,finishState());
+  // Les BPM globaux sont volontairement trompeurs.
+  a.grid.beatBPM=86;b.grid.beatBPM=155;
+  const setPeriod=d=>{
+    b.grid.beats=b.grid.beats.map((_,k)=>k*d);
+    b.grid.downbeats=b.grid.beats.filter((_,k)=>k%4===0);
+  };
+  for(const period of [.52,.26,1.04]){
+    setPeriod(period);
+    assert.ok(Math.abs(proposal().bBeat-.52)<1e-8);
+  }
+  setPeriod(.625);assert.equal(proposal(),null);
+  setPeriod(.5);b.grid.beats[2]+=.15;assert.equal(proposal(),null);
+  b.grid.beats=[];assert.equal(proposal(),null);
+});
+
+test('Le phrasé privilégie les attaques sur des tonalités éloignées ou deux mesures incompatibles',()=>{
+  const a=song(),b=song(),proposal=()=>scratchProposal(a,b,finishState());
+  a.key={camelot:'2A',conf:.81};b.key={camelot:'11A',conf:.88};
+  assert.equal(proposal().percussive,true);
+  b.key.conf=.21;assert.equal(proposal().percussive,false);
+  b.key={camelot:'3A',conf:.88};assert.equal(proposal().percussive,false);
+  const chroma=note=>Array.from({length:12},(_,i)=>+(i===note));
+  a.perBar.chroma=Array(10).fill(chroma(1));b.perBar.chroma=[chroma(2),chroma(2)];
+  assert.equal(proposal().percussive,true);
+  b.perBar.chroma=[chroma(1),chroma(1)];assert.equal(proposal().percussive,false);
+});
+
+test('Le souffle initial et un clic isolé ne retardent ni les cuts ni le départ de B',async()=>{
+  const a=clip(240),b=clip(390,Math.round(.35*sr),1),x=b.getChannelData(0);
+  for(let i=0;i<.35*sr;i++)x[i]=.008*Math.sin(i*.35);
+  x[830]=.4;
+  const entry=song();
+  entry.grid.beats=entry.grid.beats.map(t=>t+.345);
+  entry.grid.downbeats=entry.grid.beats.filter((_,i)=>!(i%4));
+  const p=scratchProposal(song(),entry,finishState());
+  const r=await buildScratchTransition(ctx,worker,a,b,p,1,1);
+  assert.ok(Math.abs(.35-r.plan.entry.time)<.004);
+  assert.ok(r.plan.effects.filter(e=>e.kind!=='scratch').every(e=>e.src===0));
+  const y=r.buffer.getChannelData(0),start=Math.round(r.plan.Lo*sr);
+  assert.ok(y.slice(start,start+sr*.008).some(v=>Math.abs(v)>.08));
+  assert.equal(y.at(-1),x[Math.round(r.resume*sr)-1]);
+});
+
+test('Une levée chantée avant le premier appui ferme reste dans le raccord classique',async()=>{
+  const a=clip(240),b=clip(390,0,1),x=b.getChannelData(0);
+  for(let i=0;i<.5*sr;i++)x[i]*=.35;
+  const entry=song();entry.grid.beats.shift();
+  const p=scratchProposal(song(),entry,finishState());
+  assert.ok(p);
+  assert.equal(await buildScratchTransition(ctx,worker,a,b,p,1,1),null);
+});
+
+test('Seules plusieurs frappes concordantes décalent la sortie entière, sans en changer la longueur',async()=>{
+  const a=signal(1,sr*21,sr),b=clip(450),p=scratchProposal(song(),song(),finishState());
+  const x=a.getChannelData(0);
+  for(let i=0;i<x.length;i++)x[i]=.035*Math.sin(i*.1);
+  for(let j=0;j<8;j++){
+    const at=Math.round((16+j*.5+(j===2?-.022:.024))*sr);
+    for(let i=0;i<sr*.10;i++)x[at+i]+=.35*Math.sin(i*.43)*Math.exp(-i/sr*38);
+  }
+  const r=await buildScratchTransition(ctx,worker,a,b,p,1,1);
+  assert.ok(Math.abs(r.plan.phaseShift-.024)<.004);
+  assert.equal(r.plan.Lo,4);
+  assert.equal(r.plan.clipStart,16+r.plan.phaseShift);
+  const bounded=await buildScratchTransition(ctx,worker,a,b,{...p,maxEnd:20},1,1);
+  assert.equal(bounded.plan.phaseShift,0);
+});
+
+test('Le gain du premier temps rejoint le gain natif de B avant la reprise',async()=>{
+  const a=clip(260),b=clip(410),p=scratchProposal(song(),song(),finishState());
+  const r=await buildScratchTransition(ctx,worker,a,b,p,.35,1);
+  const out=r.buffer.getChannelData(0),x=b.getChannelData(0),first=Math.round(r.plan.Lo*sr);
+  assert.ok(result.entryGain<1);
+  assert.ok(Math.abs(out[first+40]/x[40]-result.entryGain)<.0001);
+  assert.deepEqual(out.slice(first+sr),x.slice(sr,2*sr));
+});
+
+test('Les BPM affichés utilisent la cible vérifiée, jamais une simple hypothèse de synchronisation',()=>{
+  const env=vm.createContext({CONFIG:{verify:{maxAlignMs:10}}});
+  vm.runInContext(section('const rateAtT=', 'let lastDeck='),env);
+  const p={tempo:{tA:105.3,tB:98.4,k:1},aRate:{rA:98.4/105.3},Lo:20,align:true,
+    rate:{points:[[0,1.014],[1,.973],[2,1]]},verifier:{passed:true,tempo:{targetBPM:98.4},align:{measured:true,maxResidualMs:5}}};
+  assert.equal(env.deckTempos(p,1).a,98.4);
+  assert.equal(env.deckTempos(p,1).b,98.4);
+  assert.equal(env.deckTempos(p,-1).b,98.4);
+  assert.equal(env.deckTempos(p,-1).waiting,true);
+  assert.equal(env.deckTempos({...p,tempo:{...p.tempo,k:.5}},1).b,196.8);
+  for(const q of [{...p,continuity:'phase-reserve'},{...p,verifier:null},
+      {...p,verifier:{...p.verifier,align:{measured:true,maxResidualMs:11}}}]){
+    assert.ok(!env.deckTempos(q,1).common);
+    assert.equal(env.deckTempos(q,1).b,98.4*.973);
+  }
+  assert.ok(!env.deckTempos(p,20).common);
+});

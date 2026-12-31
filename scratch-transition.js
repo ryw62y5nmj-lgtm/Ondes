@@ -1,6 +1,8 @@
 // Choix automatique du raccord court. La grille de A commande tous les gestes.
 // Après le dernier scratch, B démarre à sa vitesse native, sans balayage AutoMix.
-import {entryGrid} from './dj-entry.js?v=2612312000';
+import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
+import {harmony} from './engine.js?v=2612312200';
+import {entryGrid} from './dj-entry.js?v=2612312200';
 
 export function finishState(saved){
   const [count,variant]=String(saved??'').split(',').map(Number);
@@ -32,6 +34,20 @@ function endOfMusic(a){
   return end;
 }
 
+// Mesurer le début de B, sans confondre la pulsation locale avec le BPM
+// global du fichier, ni 96 avec 192. Une grille lacunaire reste inutilisable.
+function incomingPulse(grid,entry){
+  const beats=entryGrid(grid);
+  if(!Array.isArray(beats))return null;
+  const first=beats.findIndex(t=>t>=entry-.08);
+  if(first<0)return null;
+  const anchors=beats.slice(first,first+6);
+  if(anchors.length<4||anchors.some(t=>!Number.isFinite(t)))return null;
+  const period=(anchors.at(-1)-anchors[0])/(anchors.length-1);
+  if(!(period>=.19&&period<=1.6)||anchors.some((t,i)=>i&&Math.abs((t-anchors[i-1])/period-1)>.13))return null;
+  return {period,anchors};
+}
+
 export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false}={}){
   if(!a||!b||!state||state.regular===0||ultra||a.profile?.speech||b.profile?.speech)return null;
   const g=a.grid,entry=b.audible?.start??0;
@@ -39,7 +55,10 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false}={
      !(b.durationSec-entry>=3)||!(b.grid?.confidence>=.4)||b.grid.tempoStatus==='unknown')return null;
   const end=endOfMusic(a),beats=entryGrid(g);
   if(!Array.isArray(beats)||beats.length<5||!(end>minStart))return null;
-  const db=g.downbeats||[];
+  const pulse=incomingPulse(b.grid,entry);
+  if(!pulse)return null;
+  const db=g.downbeats||[],key=harmony(a,b);
+  const intro=Math.max(0,b.grid.downbeats?.findLastIndex(t=>t<=entry+.08)??0);
   // Dernière mesure encore jouée. Aucun tempo moyen reconstitué si des
   // temps manquent. Préférer quatre temps stables à huit temps irréguliers.
   for(let k=beats.length-1;k>=4;k--){
@@ -53,18 +72,25 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false}={
       const slice=beats.slice(k-n,k+1),start=slice[0],step=(t-start)/n;
       if(!(start>=Math.max(minStart,a.audible?.start??0)&&step>=.245&&step<=.92)||
           end-t>step*5||slice.some((v,i)=>!Number.isFinite(v)||i&&Math.abs(v-slice[i-1]-step)>.14*step))continue;
+      const relation=tempoRelation(60/step,60/pulse.period);
+      // Une variation plus large appelle le raccord long et sa rampe de tempo.
+      if(!relation||Math.abs(relation.gap)>.12)continue;
+      const bBeat=pulse.period/relation.k;
       const activity=a.perBar?.activity?.[Math.max(0,bar-1)]??.5;
-      const attack=b.perBar?.activity?.[0]??.5;
-      const bass=b.perBar?.lowActivity?.[0]??.5;
+      const attack=b.perBar?.activity?.[intro]??.5;
+      const bass=b.perBar?.lowActivity?.[intro]??.5;
       if(activity<.12||Math.max(attack,bass)<.16)continue;
-      // Sur les entrées douces, garder le fondu. Un changement de tempo
-      // marqué et une attaque de B bien présente favorisent la sortie DJ.
-      const gap=Math.abs((b.grid.beatBPM||g.beatBPM)/g.beatBPM-1);
+      const bars=n===8&&beats===g.beats?2:1;
+      const local=bars===2?localPhraseHarmony(a,b,bar-bars,intro,bars,relation.k):null;
+      // Sur les réponses dissonantes, raccourcir la partie tenue du son.
+      // L'absence de chroma exploitable n'est pas assimilée à un conflit.
+      const percussive=key.tier==='clash'||(local!=null&&local.score<.60);
       const score=.35*activity+.35*attack+.15*bass+.15*g.confidence+
-        (gap>.055?.12:0)+(grand?.06:0)+.10*(state.regular??0);
-      if(!(score>=.61))return null;
+        (grand?.06:0)+.10*(state.regular??0)-.5*Math.abs(relation.gap);
+      if(!(score>=.61))continue;
       const variant=state.variant<0?(attack>.68?1:0):(state.variant+1)%3;
-      return {start,end:t,beats:slice,entry,variant};
+      return {start,end:t,beats:slice,entry,variant,bBeat,anchors:pulse.anchors,
+        percussive,minStart:Math.max(minStart,a.audible?.start??0),maxEnd:end};
     }
   }
   return null;
@@ -77,43 +103,102 @@ function excerpt(buf,k,i,j,gain){
   return x;
 }
 
-// L'analyse à 100 ms près donne une zone. Repérer l'attaque à l'échantillon
-// dans cette zone afin de garder la levée, sans insérer de silence après A.
-function firstSound(buf,start,sr){
-  const L=channel(buf,0),R=channel(buf,1);
-  // Les fenêtres de niveau et leur maintien peuvent devancer la première frappe de 1,1 s.
-  const from=Math.max(0,Math.floor((start-.15)*sr)),to=Math.min(buf.length,Math.floor((start+1.5)*sr));
-  let peak=0;
-  for(let i=from;i<to;i++)peak=Math.max(peak,Math.abs(L[i]),Math.abs(R[i]));
-  if(!(peak>.003))return -1;
-  for(let i=from;i<to;i++)if(Math.max(Math.abs(L[i]),Math.abs(R[i]))>=peak*.028)
-    return Math.max(from,i-Math.round(.002*sr));
-  return -1;
+// Enveloppe stéréo à pas de 2 ms. Ne pas annuler un son en opposition de phase.
+function envelope(buf,from,to,hop){
+  const L=channel(buf,0),R=channel(buf,1),levels=[];
+  for(let i=from;i+hop<=to;i+=hop){
+    let energy=0;
+    for(let k=i;k<i+hop;k++)energy+=L[k]*L[k]+R[k]*R[k];
+    levels.push(Math.sqrt(energy/(2*hop)));
+  }
+  return levels;
+}
+
+// Une grille peut suivre le pic des coups de batterie et non leur attaque.
+// N'appliquer qu'un décalage commun que plusieurs frappes indépendantes
+// confirment. Garder les intervalles réels (y compris les variations de jeu).
+function phaseOffset(buf,p,sr){
+  const hop=Math.round(.002*sr),offsets=[];
+  for(const beat of p.beats.slice(0,-1)){
+    const middle=Math.round(beat*sr),from=middle-30*hop,to=middle+30*hop;
+    if(from<0||to>buf.length)continue;
+    const env=envelope(buf,from,to,hop),peak=Math.max(...env);
+    if(!(peak>.004))continue;
+    let best=.38*peak,at=-1;
+    for(let i=6;i<env.length-6;i++){
+      const before=(env[i-5]+env[i-4]+env[i-3]+env[i-2])/4;
+      const after=(env[i]+env[i+1]+env[i+2])/3;
+      if(after-before>best&&after>2.2*before){best=after-before;at=i}
+    }
+    if(at>=0)offsets.push((at-30)*hop);
+  }
+  const median=offsets.sort((a,b)=>a-b)[offsets.length>>1];
+  if(!(Math.abs(median)>.005*sr&&Math.abs(median)<.045*sr)||
+    offsets.filter(t=>Math.abs(t-median)<=.008*sr).length<Math.max(3,Math.ceil(offsets.length*.65)))return 0;
+  if(p.start+median/sr<(p.minStart??0)||p.end+median/sr>(p.maxEnd??buf.length/sr))return 0;
+  return median;
+}
+
+// Une entrée peut comporter un léger souffle avant la première note. Distinguer
+// cette note d'un clic isolé, sans supprimer une levée chantée ou une syllabe.
+function findEntry(buf,p,sr){
+  const hop=Math.round(.002*sr),from=Math.max(0,Math.floor((p.entry-.15)*sr));
+  const env=envelope(buf,from,Math.min(buf.length,Math.floor((p.entry+1.5)*sr)),hop);
+  const levels=env.map((_,i)=>((env[i-1]||0)+env[i]+(env[i+1]||0))/3);
+  const ref=Math.max(...levels);
+  if(!(ref>.001))return null;
+  const first=levels.findIndex((v,i)=>v>=.18*ref&&
+    levels.slice(i,i+10).filter(x=>x>=.13*ref).length>=5);
+  if(first<0)return null;
+  let index=env[first]<.10*ref?first+1:first;
+  while(index>0&&first-index<8&&env[index-1]>.10*ref)index--;
+  const at=from+index*hop,anchors=p.anchors??[];
+  const tolerance=Math.min(.085,(p.bBeat??.5)*.15);
+  const onGrid=anchors.some(t=>Math.abs(t-at/sr)<tolerance);
+  // Si une vraie levée précède une frappe plus marquée, garder toute l'intro
+  // dans le raccord classique plutôt que couper le premier mot sur le temps.
+  if(!onGrid&&anchors.some(t=>{
+    const distance=t-at/sr;
+    if(distance<=tolerance||distance>(p.bBeat??.5))return false;
+    const k=Math.round((t*sr-from)/hop);
+    const attack=Math.max(...levels.slice(Math.max(0,k-18),k+18));
+    return attack>1.8*Math.max(...levels.slice(first,first+25));
+  }))return null;
+  return {off:Math.max(from,at-hop),locked:true};
 }
 
 export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB){
   const sr=ctx.sampleRate;
   if(!proposal||A.sampleRate!==sr||B.sampleRate!==sr)return null;
-  const start=Math.round(proposal.start*sr),end=Math.round(proposal.end*sr);
-  const off=firstSound(B,proposal.entry,sr),stop=off+2*sr;
+  const cue=findEntry(B,proposal,sr);
+  if(!cue)return null;
+  const offset=phaseOffset(A,proposal,sr);
+  const start=Math.round(proposal.start*sr)+offset,end=Math.round(proposal.end*sr)+offset;
+  const off=cue.off,stop=off+2*sr;
   if(off<0||stop>=B.length||start<0||end>A.length||end<=start)return null;
-  const times=proposal.beats.map(t=>(Math.round(t*sr)-start)/sr);
+  const times=proposal.beats.map(t=>(Math.round(t*sr)+offset-start)/sr);
   const L=excerpt(A,0,start,end,gainA),R=excerpt(A,1,start,end,gainA);
   const bL=excerpt(B,0,off,stop,gainB),bR=excerpt(B,1,off,stop,gainB);
-  const result=await worker.call({op:'scratchOut',sr,times,variant:proposal.variant,L,R,bL,bR},
+  const bBeat=proposal.bBeat??times.at(-1)/(times.length-1);
+  const result=await worker.call({op:'scratchOut',sr,times,variant:proposal.variant,L,R,bL,bR,
+    entryLocked:cue.locked,bBeat,percussive:proposal.percussive},
     [L.buffer,R.buffer,bL.buffer,bR.buffer]);
   if(!result.rendered||!result.events?.length||result.L.length!==end-start||result.R.length!==end-start)return null;
   // Le WAV et le lecteur emploient exactement le même raccord, y compris
   // deux secondes de B. La lecture native reprend sur l'échantillon suivant.
   const length=end-start,buffer=ctx.createBuffer(2,length+stop-off,sr);
+  const release=Math.min(2*sr-1,Math.round(2*bBeat*sr)),entryGain=result.entryGain??1;
   for(let c=0;c<2;c++){
     const dest=channel(buffer,c),src=channel(B,c);
     dest.set(c?result.R:result.L);
-    for(let j=off;j<stop;j++)dest[length+j-off]=src[j]*gainB*Math.min(1,(j-off)/(.0015*sr));
+    for(let j=off;j<stop;j++){
+      const t=Math.min(1,(j-off)/release),gain=entryGain+(1-entryGain)*t*t*(3-2*t);
+      dest[length+j-off]=src[j]*gainB*gain*Math.min(1,(j-off)/(.0015*sr));
+    }
   }
   const plan={scratch:true,technique:'scratch-out',clipStart:start/sr,exit:{time:start/sr},entry:{time:off/sr},
     T:buffer.length/sr,Lo:length/sr,inputSpan:(stop-off)/sr,beatSec:times.at(-1)/(times.length-1),
-    beats:times.length-1,variant:result.variant,effects:result.events.map(e=>({...e,type:'scratchAction'}))};
+    beats:times.length-1,bBeat,percussive:!!proposal.percussive,phaseShift:offset/sr,variant:result.variant,effects:result.events.map(e=>({...e,type:'scratchAction'}))};
   return {plan,buffer,resume:stop/sr};
 }
 
