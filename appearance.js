@@ -1,3 +1,4 @@
+import {scratchLabel} from './scratch-transition.js?v=2612312400';
 import {createPaper4d} from './paper4d.js?v=2612272311';
 
 // Appearance is independent of audio permissions. Only the original optional
@@ -71,6 +72,7 @@ function scratchClock(sc,now,playing,t,format){
   if(now>=tClip+plan.Lo)return [t('Entrée directe'),''];
   const fx=playing&&plan.effects?.find(e=>now>=tClip+e.start&&now<tClip+e.end);
   if(fx){
+    if(fx.stem==='vocals')return [t(scratchLabel(fx))+' · '+t('Voix')+' B',fx.kind==='cut'?'cuts':fx.kind];
     const cue=fx.source==='A'||fx.source==='B'?' · '+fx.source:'';
     if(fx.kind==='cut')return [t('Cut')+cue,'cuts'];
     if(fx.kind==='loop')return [t('Boucle resserrée')+cue,'loop'];

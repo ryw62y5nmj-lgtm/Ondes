@@ -6,18 +6,18 @@ import {finishState,heardFinish,scratchProposal,buildScratchTransition,scratchPo
 
 const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const section=(a,b)=>app.slice(app.indexOf(a),app.indexOf(b,app.indexOf(a)));
-function song(){
-  const beats=Array.from({length:41},(_,k)=>k/2);
-  return {durationSec:20.37,audible:{start:0,end:20.37},perBar:{activity:Array(11).fill(.8),lowActivity:Array(11).fill(.75)},
+function song(seconds=20){
+  const beats=Array.from({length:seconds*2+1},(_,k)=>k/2),bars=seconds/2+1;
+  return {durationSec:seconds+.37,audible:{start:0,end:seconds+.37},perBar:{activity:Array(bars).fill(.8),lowActivity:Array(bars).fill(.75)},
     grid:{beatBPM:120,tempoStatus:'stable',confidence:.94,beats,downbeats:beats.filter((_,k)=>k%4===0)}};
 }
 function signal(channels,length,sampleRate){
   const data=Array.from({length:channels},()=>new Float32Array(length));
-  return {sampleRate,numberOfChannels:channels,length,getChannelData:k=>data[k]};
+  return {sampleRate,numberOfChannels:channels,length,duration:length/sampleRate,getChannelData:k=>data[k]};
 }
 const sr=16000,ctx={sampleRate:sr,createBuffer:signal};
-function clip(hz,lead=0,ch=2){
-  const b=signal(ch,sr*21,sr);
+function clip(hz,lead=0,ch=2,seconds=21){
+  const b=signal(ch,sr*seconds,sr);
   for(let k=0;k<ch;k++){
     const x=b.getChannelData(k);
     for(let i=lead;i<x.length;i++){
@@ -27,11 +27,25 @@ function clip(hz,lead=0,ch=2){
   }
   return b;
 }
+// Une voyelle isolée, plusieurs secondes après l'entrée de B, avec une
+// fuite de basse. Sa position dans le titre est distincte du début du stem.
+function voiceFixture(){
+  const tone=(hz,t)=>Math.sin(2*Math.PI*hz*t);
+  const L=Float32Array.from({length:sr*3},(_,i)=>{
+    const t=i/sr-1.10,env=Math.max(0,Math.min(t/.01,1,(.36-t)/.06));
+    const vowel=.76*tone(173,t)+tone(346,t)+.5*tone(692,t)+.25*tone(1211,t);
+    return .13*env*vowel+.16*tone(55,i/sr);
+  });
+  return {L,R:L.map(v=>-.6*v),offset:6.25};
+}
 let result;
 globalThis.self={postMessage:r=>{result=r}};
 await import('../engine-worker.js?scratch-integration');
 const worker={call:async(m,transfer)=>{
   assert.equal(m.op,'scratchOut');
+  assert.ok(m.vL instanceof Float32Array&&m.vR instanceof Float32Array);
+  assert.ok(!m.bL&&!m.bR,'Le worker ne doit pas recevoir le master de B');
+  for(const x of [m.L,m.R,m.vL,m.vR])assert.ok(transfer.includes(x.buffer));
   self.onmessage({data:structuredClone(m,{transfer})});
   assert.equal(result.ok,true,result.error);
   return result;
@@ -69,13 +83,24 @@ test('Fin DJ · respect des grilles, de la dernière mesure, des intros douces e
 test('Fin DJ · deux canaux transférés au worker, A intact, B sans blanc ni doublon au retour natif',async()=>{
   for(const minStart of [0,17]){
     const a=clip(240),b=clip(410,3200,1),p=scratchProposal(song(),song(),finishState(),{minStart});
-    const res=await buildScratchTransition(ctx,worker,a,b,p,.85,.77);
+    const voice=voiceFixture(),copy=structuredClone(voice);
+    const res=await buildScratchTransition(ctx,worker,a,b,p,.85,.77,voice);
     assert.ok(res);
+    assert.deepEqual(voice,copy,'Le transfert ne doit pas détacher la voix en cache');
     const {plan,buffer,resume}=res;
     assert.equal(plan.beats,minStart?4:8);
+    assert.equal(plan.vocalOnly,true);assert.equal(plan.entryGain,1);
     assert.equal(plan.scratch,true);assert.ok(plan.entry.time>=.197&&plan.entry.time<=.201);
     assert.equal(plan.effects.at(-1).end,plan.Lo);
     assert.equal(plan.effects.at(-1).kind,'scratch');
+    assert.equal(scratchPosition(plan,0).vb,0);
+    for(const e of plan.effects){
+      assert.equal(e.source,'B');assert.equal(e.stem,'vocals');
+      assert.ok(Math.abs(e.src-1.10)<.018);
+      const state=scratchPosition(plan,e.start);
+      assert.equal(state.va,1);assert.equal(state.vb,1);
+      assert.ok(Math.abs(state.bPos-(voice.offset+e.src))<1e-6);
+    }
     assert.equal(scratchPosition(plan,plan.Lo).phase,'Entrée directe');
     assert.equal(Math.round((resume-plan.entry.time)*sr),buffer.length-plan.Lo*sr);
     for(const c of [0,1]){
@@ -89,41 +114,94 @@ test('Fin DJ · deux canaux transférés au worker, A intact, B sans blanc ni do
     }
   }
 });
+test('Changer l’accompagnement de B ne change aucun échantillon avant son entrée',async()=>{
+  const a=clip(240),p=scratchProposal(song(),song(),finishState()),voice=voiceFixture();
+  const first=await buildScratchTransition(ctx,worker,a,clip(390),p,1,1,voice);
+  const second=await buildScratchTransition(ctx,worker,a,clip(530),p,1,1,voice);
+  const limit=Math.round(first.plan.Lo*sr);
+  for(const c of [0,1]){
+    const x=first.buffer.getChannelData(c),y=second.buffer.getChannelData(c);
+    assert.deepEqual(x.subarray(0,limit),y.subarray(0,limit));
+    assert.notDeepEqual(x.subarray(limit),y.subarray(limit));
+  }
+});
 test('Fin DJ · un silence ou un refus du moteur garde le raccord habituel',async()=>{
   const a=clip(222),b=clip(444),p=scratchProposal(song(),song(),finishState());
-  assert.equal(await buildScratchTransition(ctx,worker,a,signal(1,sr*6,sr),p,1,1),null);
-  assert.equal(await buildScratchTransition(ctx,worker,signal(1,sr*21,sr),b,p,1,1),null);
+  assert.equal(await buildScratchTransition(ctx,worker,a,signal(1,sr*6,sr),p,1,1,voiceFixture()),null);
+  assert.equal(await buildScratchTransition(ctx,worker,signal(1,sr*21,sr),b,p,1,1,voiceFixture()),null);
+  assert.equal(await buildScratchTransition(ctx,worker,a,b,p,1,1),null);
+  const silent={L:new Float32Array(sr),R:new Float32Array(sr),offset:0};
+  assert.equal(await buildScratchTransition(ctx,worker,a,b,p,1,1,silent),null);
+  for(const e of [{source:'A',stem:'vocals'},{source:'B',stem:'master'}]){
+    const bad={call:async({L,R})=>({L,R,rendered:true,events:[e]})};
+    assert.equal(await buildScratchTransition(ctx,bad,a,b,p,1,1,voiceFixture()),null);
+  }
 });
 test('Lecture et aperçu · un seul rendu, aucun AutoMix sous les scratchs, repli sur la même paire',async()=>{
   let forced=false,advanced=false,calls=0,classic=0,forcedMode=null;
-  const S={cur:0,nextIdx:1,tracks:[{analysis:song(),buffer:clip(220)},{analysis:song(),buffer:clip(440)}],finishes:finishState()};
-  const x=vm.createContext({S,ctx,gmOn:()=>true,ultraOn:()=>advanced,mixAllowed:()=>!forced,cloudUrl:()=>null,
+  const diagnostics=[],inputs=[];
+  const S={cur:0,nextIdx:1,tracks:[{analysis:song(48),buffer:clip(220,0,2,49)},{analysis:song(),buffer:clip(440)}],finishes:finishState()};
+  const x=vm.createContext({S,P:{gen:1},ctx,gmOn:()=>true,ultraOn:()=>advanced,mixAllowed:()=>!forced,cloudUrl:()=> 'https://test.invalid',
+    cacheUid:()=> 'moi',advancedSepFor:()=>async()=>({}),incomingVoice:async opts=>{inputs.push(opts);return voiceFixture()},
+    AbortController,setTimeout,clearTimeout,cloudQual:()=> 'fast',gmEstimateSec:()=>12,GMS:{},
     ls:key=>key==='djFxMode'?forcedMode:null,ensureCtx:()=>ctx,getBuffer:async i=>S.tracks[i].buffer,curPos:()=>0,
-    checkGeneration(){},normGain:()=>1,scratchProposal,buildScratchTransition,diagnostic(){},intensityFor:()=>1,
+    checkGeneration(){},normGain:()=>1,scratchProposal,buildScratchTransition,diagnostic:(event,info)=>diagnostics.push([event,info]),intensityFor:()=>1,
     ctxOf:()=>'',mixHistory:()=>({}),techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
     learnBias:()=>null,learn:{enabled:false},profileStats:()=>null,buildBest:async()=>{classic++;return {plan:{fixedAutoMix:true}}}});
   vm.runInContext(section('function proposeFinish(', 'async function scheduleContinuityBackup('),x);
   const w={call(m,transfer){if(m.op==='plan')return {plan:{ok:true,plans:[]}};calls++;return worker.call(m,transfer)}};
   for(const deferStems of [true,false]){
-    const r=await x.buildMix(0,1,{},{worker:w,deferStems});
-    assert.ok(r.res.plan.scratch);
+    const r=await x.buildMix(0,1,{},{worker:w,deferStems,gen:1,signal:new AbortController().signal});
+    assert.ok(r.res.plan.scratch,JSON.stringify(diagnostics));
+    assert.deepEqual({...r.res.grandMixPrepared},{kind:'vocal',owner:'moi',i:0,j:1});
+    assert.equal(inputs.at(-1).buffer,S.tracks[1].buffer);
+    assert.equal(typeof inputs.at(-1).separate,'function');
   }
-  assert.equal(calls,2);assert.equal(classic,0);
+  assert.equal(inputs.length,2);assert.equal(calls,2);assert.equal(classic,0);
   forced=true;assert.equal(x.proposeFinish(0,1),null);forced=false;
   advanced=true;assert.equal(x.proposeFinish(0,1),null);advanced=false;
-  forcedMode='brake';assert.equal(x.proposeFinish(0,1),null);forcedMode='auto';
-  const fallback=await x.buildMix(0,1,{},{worker:{call:m=>m.op==='plan'?{plan:{ok:true,plans:[]}}:{rendered:false}}});
+  for(forcedMode of ['brake','off'])assert.equal(x.proposeFinish(0,1),null);
+  forcedMode='auto';
+  const plans=[],attempts=[];
+  const reject={call(m){
+    if(m.op!=='plan'){attempts.push(m.op);return {rendered:false}}
+    plans.push(m);return {plan:{ok:true,plans:[]}};
+  }};
+  const build=()=>x.buildMix(0,1,{},{gen:1,signal:new AbortController().signal,worker:reject,deferStems:true});
+  const fallback=await build();
   assert.ok(fallback.res.plan.fixedAutoMix);assert.equal(classic,1);
+  assert.equal(fallback.res.vocalFallback,true);
+  assert.equal(plans[0].options.vocalOnly,true);
+  assert.equal(plans[0].a,S.tracks[0].analysis);assert.equal(plans[0].b,S.tracks[1].analysis);
+  // Il ne reste que 20 s avant la transition. Préserver la marge pour le fondu.
+  x.curPos=()=>24;
+  assert.ok((await build()).res.plan.fixedAutoMix);
+  assert.equal(inputs.length,3);
+  x.curPos=()=>0;
+  x.gmOn=()=>false;
+  assert.ok((await build()).res.plan.fixedAutoMix);
+  assert.equal(inputs.length,3);
+  x.gmOn=()=>true;
+  x.incomingVoice=async()=>null;
+  assert.equal((await build()).res.vocalFallback,true);
+  x.incomingVoice=async()=>{x.cacheUid=()=> 'autre';return voiceFixture()};
+  assert.equal((await build()).res.vocalFallback,true);
+  assert.deepEqual(attempts,['scratchOut']);
+  assert.ok(plans.every(p=>p.options.vocalOnly));
 });
 test('Programmation · la sortie, le départ de B et sa reprise utilisent une seule horloge',async()=>{
   const a=clip(200),b=clip(310),p=scratchProposal(song(),song(),finishState());
-  const res=await buildScratchTransition(ctx,worker,a,b,p,1,1);
+  const res=await buildScratchTransition(ctx,worker,a,b,p,1,1,voiceFixture());
   const starts=[],gain=[];
-  const S={mix:{j:1,res},tracks:[{buffer:a},{buffer:b}]},P={srcA:{},startedAt:1,startPos:5,baseGain:1,
+  res.grandMixPrepared={kind:'vocal',owner:'moi',i:0,j:1};
+  const S={mix:{i:0,j:1,res},tracks:[{buffer:a},{buffer:b}]},P={srcA:{},startedAt:1,startPos:5,baseGain:1,
     gainA:{gain:{cancelScheduledValues(){},setValueAtTime:(...args)=>gain.push(args)}}};
   const context={...ctx,currentTime:1,createBufferSource:()=>({connect(){},start(...args){starts.push({source:this.buffer,args})}}),createGain:()=>({gain:{},connect(){}})};
-  const x=vm.createContext({S,P,ctx:context,grid:t=>Math.round(t*sr)/sr,normGain:()=>1,masterIn:{},setCycle(){},killSched(){}});
+  const x=vm.createContext({S,P,ctx:context,gmOn:()=>true,cacheUid:()=> 'autre',grid:t=>Math.round(t*sr)/sr,normGain:()=>1,masterIn:{},setCycle(){},killSched(){}});
   vm.runInContext(section('function scheduleMix(){','async function scheduleGapless'),x);
+  assert.equal(x.scheduleMix(),false);
+  assert.equal(starts.length,0);
+  x.cacheUid=()=> 'moi';
   assert.ok(x.scheduleMix());
   const {tStart,tSwap}=P.sched;
   assert.equal(tStart,12);assert.equal(tSwap,18);
@@ -134,7 +212,7 @@ test('Programmation · la sortie, le départ de B et sa reprise utilisent une se
 test('L’analyse peut anticiper le vrai début sonore de plus d’une seconde',async()=>{
   const a=clip(320),b=clip(450,sr*2),entry=song();entry.audible.start=.9;
   const proposal=scratchProposal(song(),entry,finishState());
-  const res=await buildScratchTransition(ctx,worker,a,b,proposal,1,1);
+  const res=await buildScratchTransition(ctx,worker,a,b,proposal,1,1,voiceFixture());
   assert.ok(res.plan.entry.time>=1.997&&res.plan.entry.time<=2.001);
   assert.ok(res.resume>=3.997&&res.resume<=4.001);
 });
@@ -189,9 +267,9 @@ test('Le souffle initial et un clic isolé ne retardent ni les cuts ni le dépar
   entry.grid.beats=entry.grid.beats.map(t=>t+.345);
   entry.grid.downbeats=entry.grid.beats.filter((_,i)=>!(i%4));
   const p=scratchProposal(song(),entry,finishState());
-  const r=await buildScratchTransition(ctx,worker,a,b,p,1,1);
+  const r=await buildScratchTransition(ctx,worker,a,b,p,1,1,voiceFixture());
   assert.ok(Math.abs(.35-r.plan.entry.time)<.004);
-  assert.ok(r.plan.effects.filter(e=>e.kind!=='scratch').every(e=>e.src===0));
+  assert.ok(r.plan.effects.every(e=>Math.abs(e.src-1.10)<.018));
   const y=r.buffer.getChannelData(0),start=Math.round(r.plan.Lo*sr);
   assert.ok(y.slice(start,start+sr*.008).some(v=>Math.abs(v)>.08));
   assert.equal(y.at(-1),x[Math.round(r.resume*sr)-1]);
@@ -203,7 +281,7 @@ test('Une levée chantée avant le premier appui ferme reste dans le raccord cla
   const entry=song();entry.grid.beats.shift();
   const p=scratchProposal(song(),entry,finishState());
   assert.ok(p);
-  assert.equal(await buildScratchTransition(ctx,worker,a,b,p,1,1),null);
+  assert.equal(await buildScratchTransition(ctx,worker,a,b,p,1,1,voiceFixture()),null);
 });
 
 test('Seules plusieurs frappes concordantes décalent la sortie entière, sans en changer la longueur',async()=>{
@@ -214,20 +292,20 @@ test('Seules plusieurs frappes concordantes décalent la sortie entière, sans e
     const at=Math.round((16+j*.5+(j===2?-.022:.024))*sr);
     for(let i=0;i<sr*.10;i++)x[at+i]+=.35*Math.sin(i*.43)*Math.exp(-i/sr*38);
   }
-  const r=await buildScratchTransition(ctx,worker,a,b,p,1,1);
+  const r=await buildScratchTransition(ctx,worker,a,b,p,1,1,voiceFixture());
   assert.ok(Math.abs(r.plan.phaseShift-.024)<.004);
   assert.equal(r.plan.Lo,4);
   assert.equal(r.plan.clipStart,16+r.plan.phaseShift);
-  const bounded=await buildScratchTransition(ctx,worker,a,b,{...p,maxEnd:20},1,1);
+  const bounded=await buildScratchTransition(ctx,worker,a,b,{...p,maxEnd:20},1,1,voiceFixture());
   assert.equal(bounded.plan.phaseShift,0);
 });
 
 test('Le gain du premier temps rejoint le gain natif de B avant la reprise',async()=>{
   const a=clip(260),b=clip(410),p=scratchProposal(song(),song(),finishState());
-  const r=await buildScratchTransition(ctx,worker,a,b,p,.35,1);
+  const r=await buildScratchTransition(ctx,worker,a,b,p,.35,1,voiceFixture());
   const out=r.buffer.getChannelData(0),x=b.getChannelData(0),first=Math.round(r.plan.Lo*sr);
-  assert.ok(result.entryGain<1);
-  assert.ok(Math.abs(out[first+40]/x[40]-result.entryGain)<.0001);
+  assert.ok(r.plan.entryGain<1);
+  assert.ok(Math.abs(out[first+40]/x[40]-r.plan.entryGain)<.0001);
   assert.deepEqual(out.slice(first+sr),x.slice(sr,2*sr));
 });
 

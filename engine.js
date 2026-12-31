@@ -66,7 +66,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612312300'){
+export function createEngine(url='engine-worker.js?v=2612312400'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -902,6 +902,12 @@ export function autoMixContractViolations(p){
        maxDelta>.025)errors.push('AutoMix : enveloppe de volume trop brutale '+side);
   }
   const seq=p.djSequence||[];
+  if(p.vocalOnly){
+    if(seq.length||p.djEntry||p.djFx||p.loop||p.brake||p.cuts?.length||
+       p.effects?.some(e=>['djGesture','djEntry','cut','loop','scratch','scratchAction'].includes(e.type)))
+      errors.push('AutoMix : les gestes DJ nécessitent la voix isolée du titre entrant');
+    return errors;
+  }
   if(seq.length!==2||seq[0].type===seq[1].type||seq.some(g=>!['gater','cut','roll','scratch','spinback','brake','double-drop'].includes(g.type)||g.type==='double-drop'&&(!p.doubleDrop||g.side!=='AB')||g.type!=='double-drop'&&g.side!=='A'||!Number.isFinite(g.start)||!Number.isFinite(g.duration)||g.start<0||g.duration<=0||g.start+g.duration>p.Lo+.001)||seq.length===2&&seq[0].start+seq[0].duration>seq[1].start+.001)
     errors.push('AutoMix : deux gestes DJ distincts sans chevauchement requis');
   return errors;
@@ -954,7 +960,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
   const route=wideMix&&baseRoute&&baseRoute.kind!=='blocked'?{...baseRoute,maxBars:32,
     reason:baseRoute.kind==='separate'?'Tonalités éloignées : relais filtré et raccord tempo progressif':'Écart de tempo important : raccord progressif, recouvrement étendu et vérifié'}:baseRoute;
   const sectionProfile=transitionSectionProfile(a,b);
-  const wantDouble=(!forced&&(!fixed||!(opts.recentGesturePairs||[]).slice(-3).some(k=>k.includes('double-drop')))&&(opts.djFxMode==='double-drop'||(intensity==='dj'&&(!opts.djFxMode||opts.djFxMode==='auto')))&&
+  const wantDouble=(!opts.vocalOnly&&!forced&&(!fixed||!(opts.recentGesturePairs||[]).slice(-3).some(k=>k.includes('double-drop')))&&(opts.djFxMode==='double-drop'||(intensity==='dj'&&(!opts.djFxMode||opts.djFxMode==='auto')))&&
     (!route||route.kind==='natural')&&['identical','relative','adjacent'].includes(H.tier));
   const dropsA=wantDouble?dropBarSet(a):new Set(),dropsB=wantDouble?dropBarSet(b):new Set();
   if(route?.kind==='blocked')return {ok:false,code:'GRILLE_INDISPONIBLE',reason:route.reason};
@@ -1254,7 +1260,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       if(spectralCollision(automation,c.Lo,swap,a,b,c,H.tier==='clash')){extra.bands=true;extra.bandsHz=extra.bandsHz||BANDS_HZ;}}
     }
     // coupes rythmiques sur les techniques calées (pas sur le passage rythmique, qui a déjà ses coupes)
-    if(forced&&sync&&c.mode!=='echo'&&tech!=='percussion-bridge'&&c.N>=2&&!opts.noCuts){const k=cutsFor(tech,c,extra,effects,seed);if(k.cuts.length){applyCuts(automation,k.cuts,c.T);extra.cuts=k.cuts;effects.push(...k.fx)}}
+    if(forced&&sync&&c.mode!=='echo'&&tech!=='percussion-bridge'&&c.N>=2&&!opts.vocalOnly&&!opts.noCuts){const k=cutsFor(tech,c,extra,effects,seed);if(k.cuts.length){applyCuts(automation,k.cuts,c.T);extra.cuts=k.cuts;effects.push(...k.fx)}}
     let lead=c.aRate&&!route?exitLead(tech,automation,effects,c.aRate.P,extra):null;
     const ex=[];
     const why={
@@ -1346,7 +1352,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     // et UltraMix disposent de leur propre annonce sur une autre horloge.
     const aligned=sync&&c.mode!=='echo',entrySeed=a.id+'|'+b.id+'|'+tech;
     let entryTimes=beatTimes;
-    if(fixed&&aligned&&!opts.grandMix&&!opts.grandMixLongRelay&&!opts.ultraMix&&
+    if(fixed&&!opts.vocalOnly&&aligned&&!opts.grandMix&&!opts.grandMixLongRelay&&!opts.ultraMix&&
        (!opts.djFxMode||opts.djFxMode==='auto')&&!doubleDrop&&!extra.loop&&!extra.brake&&
        !route?.recovery&&['natural','guarded','separate'].includes(route?.kind)&&
        (H.tier!=='clash'||Math.abs(tm.gap)<=CONFIG.gap.direct)){
@@ -1379,12 +1385,13 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
         source:a,sourceTime:c.t0,sourceRate,exitBar:c.e,
         route,recentPairs:opts.recentGesturePairs,sweepProfile:extra.sweepProfile,harmonicClash:H.tier==='clash',doubleDrop:dropGesture});
     };
-    let djSequence=!fixed&&doubleDrop?[]:sequence(extra.djEntry);
+    if(opts.vocalOnly){delete extra.djEntry;delete extra.loop;delete extra.brake;delete extra.cuts}
+    let djSequence=opts.vocalOnly||(!fixed&&doubleDrop)?[]:sequence(extra.djEntry);
     if(extra.djEntry&&djSequence.length!==2){extra.djEntry=null;djSequence=sequence(null)}
     if(fixed)ex.splice(0,ex.length,autoMixIntro(extra.djEntry),H.text,'AutoMix · '+extra.sweepProfileName+' · durée adaptative de 19 à 30 secondes.');
     const djFx=djSequence.at(-1)||null;
     for(const djFx of djSequence){if(djFx.type==='double-drop')continue;effects.push({type:'djGesture',start:djFx.start,end:djFx.start+djFx.duration,gesture:djFx.type,mode:djFx.mode});ex.push('Geste DJ sur le sortant : '+(djFx.mode==='highpass'?'passe-haut, ':'')+djFx.type+'.')}
-    return {ok:true,fixedAutoMix:fixed,grandMixRequested:!!opts.grandMixLongRelay,...(route?{route,policy,evidence:c.evidence}:{}),djFx,djSequence,doubleDrop,intensity,intensityAuto:!!opts.autoReason,length:opts.length||null,entryMode,technique:tech,tempo:{...tm,tA:tm.tA,tB:tm.tB,gapPct:+(tm.gap*100).toFixed(2)},harmony:H,
+    return {ok:true,fixedAutoMix:fixed,vocalOnly:!!opts.vocalOnly,grandMixRequested:!!opts.grandMixLongRelay,...(route?{route,policy,evidence:c.evidence}:{}),djFx,djSequence,doubleDrop,intensity,intensityAuto:!!opts.autoReason,length:opts.length||null,entryMode,technique:tech,tempo:{...tm,tA:tm.tA,tB:tm.tB,gapPct:+(tm.gap*100).toFixed(2)},harmony:H,
       exit:{bar:c.e,time:+c.t0.toFixed(3)},clipStart:c.aRate?+(c.t0-c.aRate.preSrc).toFixed(4):null,preSec:c.aRate?+c.aRate.P.toFixed(4):0,
       aRate:c.aRate?{w:+c.aRate.w.toFixed(2),rA:+c.aRate.rA.toFixed(5),preBars:c.aRate.preBars,preSrc:+c.aRate.preSrc.toFixed(4),tempo:+(tm.tA*c.aRate.rA).toFixed(2)}:null,entry:{bar:c.f,time:+iB.db[c.f].toFixed(3)},overlapBars:c.N,Lo:+c.Lo.toFixed(3),barSec:+c.barSec.toFixed(4),beatSec:+beat.toFixed(4),
       holdBars:c.hold,rampBars:sync&&c.mode!=='echo'?c.ramp:0,T:+c.T.toFixed(3),inputSpan:+c.span.toFixed(3),rate:{points:c.rm,overlap:c.rm[0][1],gridAdaptive:c.gridAdaptive},
@@ -2076,7 +2083,7 @@ export function buildContinuityMix(ctx,A,B,opts={}){
   // Le raccord natif peut commencer entre deux temps. L’indice zéro marque
   // le début du clip, les gestes utilisent les temps mesurés à partir de l’indice 1.
   if(beatTimes.length>=4&&beatTimes[0]>0)beatTimes.unshift(0);
-  const djSequence=planDjSequence({required:true,align:true,source:a,sourceTime:exit,Lo:T,beatSec:beat,beatTimes:beatTimes.length>=4?beatTimes:undefined,seed,recentPairs:opts.recentGesturePairs,mode:opts.djFxMode||'auto'});
+  const djSequence=opts.vocalOnly?[]:planDjSequence({required:true,align:true,source:a,sourceTime:exit,Lo:T,beatSec:beat,beatTimes:beatTimes.length>=4?beatTimes:undefined,seed,recentPairs:opts.recentGesturePairs,mode:opts.djFxMode||'auto'});
   for(const g of djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type,mode:g.mode});
   const gains={A:normGain(a),B:normGain(b)},hz=200,full=preSec+T;
   const cv=(side,target)=>sampleCurve(automation.find(x=>x.target===side+'.'+target).points,T,hz);
@@ -2103,7 +2110,7 @@ export function buildContinuityMix(ctx,A,B,opts={}){
   if(peak>PEAK_CEILING*10**(.05/20)){limit(buffer.getChannelData(0),buffer.getChannelData(1),sr,PEAK_CEILING);peak=bufferTruePeak(buffer)}
   if(!Number.isFinite(peak)||peak>PEAK_CEILING*10**(.05/20))throw Error('Raccord de secours : crête audio non sûre');
   const verifier={passed:false,acceptedWithWarnings:true,align:{measured:false,beforeMs:null},tempo:{errPct:null},stems:{bassOverlapSec:null},loudness:{maxDevAfterLU:null,maxDevBeforeLU:null},truePeakDb:20*Math.log10(Math.max(peak,1e-9)),limiterMaxReductionDb:-20*Math.log10(Math.max(reduction,1e-9)),buildMs:Math.round(performance.now()-t0),violations:['Calage BPM non confirmé ; tempos natifs conservés.']};
-  const plan={ok:true,continuity:'native',fixedAutoMix:false,technique:'filter-blend',sweepProfile,sweepProfileName:SWEEP_PROFILES[sweepProfile].name,intensity:opts.intensity||'equilibre',align:false,tempo:{tA:bpmA||0,tB:bpmB||0,k:1,gapPct:0},harmony:harmony(a,b),exit:{time:exit,bar:0},entry:{time:entryN/sr,bar:0},clipStart,preSec,aRate:{rA:1,tempo:bpmA||0,preSrc:preSec},T,Lo:T,beatSec:beat,barSec:beat*4,overlapBars:0,holdBars:0,rampBars:0,inputSpan:T,rate:{points:[[0,1],[T,1]],overlap:1},advanceSec:0,bDelay:0,automation,effects,lead,gains,spectralSweep:true,bands:false,djSequence,djFx:djSequence.at(-1)||null,verifier,explanation:['AutoMix de secours : mélange progressif et balayage spectral, sans calage BPM confirmé.'],scores:{total:0}};
+  const plan={ok:true,continuity:'native',vocalOnly:!!opts.vocalOnly,fixedAutoMix:false,technique:'filter-blend',sweepProfile,sweepProfileName:SWEEP_PROFILES[sweepProfile].name,intensity:opts.intensity||'equilibre',align:false,tempo:{tA:bpmA||0,tB:bpmB||0,k:1,gapPct:0},harmony:harmony(a,b),exit:{time:exit,bar:0},entry:{time:entryN/sr,bar:0},clipStart,preSec,aRate:{rA:1,tempo:bpmA||0,preSrc:preSec},T,Lo:T,beatSec:beat,barSec:beat*4,overlapBars:0,holdBars:0,rampBars:0,inputSpan:T,rate:{points:[[0,1],[T,1]],overlap:1},advanceSec:0,bDelay:0,automation,effects,lead,gains,spectralSweep:true,bands:false,djSequence,djFx:djSequence.at(-1)||null,verifier,explanation:['AutoMix de secours : mélange progressif et balayage spectral, sans calage BPM confirmé.'],scores:{total:0}};
   return {buffer,resume,plan,T};
 }
 

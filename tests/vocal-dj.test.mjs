@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {renderVocalDj} from '../vocal-dj.js';
+import {PEAK_CEILING,estimatedTruePeak,clickRate,zpf} from '../dsp.js';
+
+// Signaux de contrôle, avec un fond de A grave et un noyau voisé de B
+// entre deux silences. Aucun extrait de morceau n'est nécessaire aux tests.
+const tone=(hz,t)=>Math.sin(2*Math.PI*hz*t);
+function sample(sr=12000,count=8,beat=.625){
+  const times=[0];
+  for(let i=0;i<count;i++)times.push(times[i]+beat+.006*Math.sin(i));
+  const L=Float32Array.from({length:Math.round(sr*times.at(-1))},(_,i)=>.17*tone(56,i/sr));
+  const vL=Float32Array.from({length:sr*3},(_,i)=>{
+    const t=i/sr-1.10,env=Math.max(0,Math.min(t/.01,1,(.36-t)/.06));
+    const vowel=.76*tone(173,t)+tone(346,t)+.5*tone(692,t)+.25*tone(1211,t);
+    return .13*env*vowel+.16*tone(55,i/sr);
+  });
+  return {sr,times,L,R:L.map(v=>-.6*v),vL,vR:vL.map(v=>-.6*v)};
+}
+const rms=x=>Math.sqrt(x.reduce((s,v)=>s+v*v,0)/x.length);
+const span=(x,sr,e)=>x.subarray(Math.round(sr*e.start),Math.round(sr*e.end));
+test('Le disque relit uniquement la voix B, laisse la basse de A et rend la main sur le temps fort',()=>{
+  for(const [sr,count,beat] of [[8000,4,.34],[12000,8,.625],[44100,4,.71],[48000,8,.5]]){
+    const x=sample(sr,count,beat),copy=structuredClone(x);
+    const r=renderVocalDj(x);
+    assert.ok(r.ok,r.why);assert.deepEqual(x,copy);
+    assert.equal(r.L.length,x.L.length);
+    assert.equal(r.events.at(-1).end,x.L.length/sr);
+    const cue=r.events[0].src;
+    assert.ok(Math.abs(cue-1.1)<.018,cue);
+    const cut=Math.round(sr*r.events[0].start);
+    assert.deepEqual(r.L.slice(0,cut),x.L.slice(0,cut));
+    assert.deepEqual(r.R.slice(0,cut),x.R.slice(0,cut));
+    assert.equal(r.L.at(-1),0);assert.equal(r.R.at(-1),0);
+    assert.ok(estimatedTruePeak(r.L,r.R)<=PEAK_CEILING+1e-6);
+    assert.ok(r.L.every((v,i)=>Math.abs(r.R[i]+.6*v)<2e-6));
+    const wet=r.L.map((v,i)=>v-x.L[i]);
+    const low=zpf(wet,'lowpass',95,sr);
+    for(const e of r.events){
+      assert.equal(e.source,'B');assert.equal(e.stem,'vocals');assert.equal(e.src,cue);
+      const slice=span(wet,sr,e);
+      assert.ok(rms(slice)>.018,e.kind);
+      const bass=span(low,sr,e),edge=Math.round(.023*sr);
+      assert.ok(rms(bass.subarray(edge,-edge))<.004,e.kind);
+    }
+    assert.ok(clickRate(r.L,r.R,sr)<.4);
+  }
+});
+test('Un aller-retour chirp, une réponse au fader, puis un double flare. Les boucles relisent la même syllabe',()=>{
+  const x=sample(),{sr,times}=x;
+  for(const variant of [0,1,2]){
+    const r=renderVocalDj({...x,variant,bBeat:.64});
+    assert.ok(r.ok,r.why);
+    const [cut,scratch,answer,flare]=r.events;
+    assert.deepEqual([cut,scratch,answer,flare,r.events.at(-1)].map(e=>e.technique),
+      ['punch-in','chirp','transformer','one-click flare','double flare']);
+    assert.equal(cut.end,scratch.start);assert.equal(answer.end,flare.start);
+    const q=[1,.5,.75][r.variant];
+    const start=k=>times[k]+q*(times[k+1]-times[k]);
+    assert.ok(Math.abs(cut.start-start(0))<1/sr);
+    assert.ok(Math.abs(answer.start-start(4))<1/sr);
+    assert.ok(Math.abs(r.events.at(-1).end-r.events.at(-1).start-.32)<1/sr);
+    const loops=r.events.slice(4,-1);
+    assert.equal(loops.length,4);
+    assert.ok(loops.every((e,i)=>e.kind==='loop'&&e.end===r.events[5+i].start));
+    assert.ok(loops.at(-1).end-loops.at(-1).start<.57*(loops[0].end-loops[0].start));
+    const diff=r.L.map((s,i)=>s-x.L[i]);
+    const first=span(diff,sr,loops[0]),tail=span(diff,sr,loops.at(-1));
+    for(let i=Math.round(sr*.025);i<tail.length-.035*sr;i++)assert.ok(Math.abs(first[i]-tail[i])<.0005);
+    // Fermeture chirp au retournement. Contrôler le son et non les libellés.
+    const hand=span(diff,sr,scratch),turn=Math.round(.46*hand.length);
+    assert.ok(rms(hand.slice(turn-30,turn+30))<.03*rms(hand));
+    const fader=span(diff,sr,answer);
+    assert.ok(rms(fader.slice(.286*fader.length,.31*fader.length))<.06*rms(fader));
+  }
+});
+test('Sans voix valable, aucun cut, scratch ou loop sur le master ou la piste de A',()=>{
+  const x=sample(),{sr}=x;
+  let seed=5;
+  for(const create of [
+    ()=>0,t=>.5*tone(60,t),t=>.12*tone(580,t),
+    t=>.2*tone(1040,t)*Math.exp(-55*(t%.5)),
+    ()=>.07*((seed=16807*seed%2147483647)/2147483647-.5),
+  ]){
+    const v=Float32Array.from({length:3*sr},(_,i)=>create(i/sr));
+    const r=renderVocalDj({...x,vL:v,vR:v,bL:x.vL,bR:x.vR});
+    assert.equal(r.ok,false);assert.ok(r.why);assert.equal(r.L,undefined);
+  }
+  for(const patch of [{vL:null,bL:x.vL},{vR:x.vR.slice(0,200)},{times:[0,.5,.3,.8,1]},
+    {variant:9},{vL:x.vL.map((v,i)=>i===125?NaN:v)},{words:[[0,6]]}]){
+    assert.equal(renderVocalDj({...x,...patch}).ok,false);
+  }
+});
+test('Le master B ne modifie aucun son du bus même si fourni accidentellement',()=>{
+  const x=sample(8000),master=x.vL.map((v,i)=>v+.4*tone(97,i/x.sr));
+  const r=renderVocalDj({...x,percussive:true});
+  assert.ok(r.ok,r.why);
+  assert.deepEqual(renderVocalDj({...x,percussive:true,bL:master,bR:master}),r);
+  const c=r.events[0];
+  assert.ok(c.end-c.start<.17);
+});
+test('Le limiteur conserve l’entrée de A et maîtrise les crêtes sur une paire déjà forte',()=>{
+  const x=sample(16000);
+  x.L=x.L.map((_,i)=>.68*Math.cos(i*2*Math.PI*62/x.sr)+.06*Math.sin(i*.65));
+  x.R=x.L;
+  x.vL=x.vL.map(v=>v*1.6);x.vR=x.vL;
+  const r=renderVocalDj(x);
+  assert.ok(r.ok,r.why);
+  assert.deepEqual(r.L.slice(0,100),x.L.slice(0,100));
+  assert.deepEqual(r.L,r.R);
+  assert.equal(r.L.at(-1),0);
+  assert.ok(estimatedTruePeak(r.L,r.R)<=PEAK_CEILING+1e-6);
+});
