@@ -1,6 +1,6 @@
 // Le bus d'effets reçoit uniquement la piste voix séparée de B. La platine A
 // continue sur sa propre horloge, sans découpe ni déplacement de sa basse.
-import {zpf,limit,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=2612292400';
+import {stretch,zpf,limit,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=2612292400';
 
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
 const fail=why=>({ok:false,why});
@@ -45,12 +45,13 @@ function voicing(voice,at,sr){
 
 // Repérer une attaque, un noyau voisé et une tenue suffisante pour deux
 // mouvements. Un claquement isolé ou la queue d'un kick ne suffisent pas.
-function syllables(v,sr,reference){
+function syllables(v,sr,reference,startSec=0,endSec=Infinity){
   const h=Math.round(.008*sr),energy=[];
   for(let i=0;i+h<=v.L.length;i+=h)energy.push(rms(v,i,i+h));
   const peak=Math.max(...energy),peaks=[];
   if(!(peak>Math.max(.001,reference*.09)))return [];
   for(let i=0;i+22<energy.length;i++){
+    if(i*h<startSec*sr||(i+20)*h>endSec*sr)continue;
     const attack=(energy[i]+energy[i+1]+energy[i+2])/3;
     if(attack<peak*.14)continue;
     const before=((energy[i-1]||0)+(energy[i-2]||0)+(energy[i-3]||0))/3;
@@ -87,46 +88,85 @@ function syllables(v,sr,reference){
   return selected;
 }
 
-// Les deux appels occupent les mêmes subdivisions. Choisir les espaces
-// ensemble, sans masquer les mots horodatés de la platine qui reste en jeu.
-function phrase(times,sr,preferred,mid,words,percussive,bBeat){
-  const beats=times.length-1,full=beats===8,repeat=full?4:1;
+// Le geste s'étend sur plusieurs temps, mais la tête revient régulièrement
+// au début de la syllabe. On conserve ainsi une voix intelligible même à 80 BPM.
+function phrase(times,sr,preferred,mid,words,percussive,bBeat,relay=false){
+  const beats=times.length-1,wide=beats===16,short=beats===4;
   const sample=q=>{
     if(q===beats)return mid.L.length;
     const k=Math.floor(q);
     return Math.round((times[k]+(q-k)*(times[k+1]-times[k]))*sr);
   };
-  const loop=full?6:2.5,cut=full&&!percussive?.5:.25,hand=full?.5:.25;
   const candidates=[];
   for(const variant of [0,1,2]){
-    const q=[1,.5,.75][variant],events=[];
-    const gap=loop-(q+repeat+cut+hand),reply=hand+(gap===.25?.25:0);
-    for(const offset of [0,repeat]){
-      const t=q+offset;
-      events.push({kind:'cut',technique:offset?'transformer':'punch-in',a:sample(t),b:sample(t+cut)});
-      events.push({kind:'scratch',technique:offset?'one-click flare':'chirp',a:sample(t+cut),b:sample(t+cut+reply)});
+    const events=[];
+    const add=(kind,technique,q,end)=>{
+      const e={kind,technique,a:sample(q),b:sample(end)};
+      if(kind==='scratch'){
+        e.marks=[];
+        for(let x=q+.25;x<end;x+=.25)e.marks.push(sample(x)-e.a);
+      }
+      events.push(e);
+    };
+    const call=short?[.25,.25,.5][variant]:[1,.5,.75][variant];
+    const cut=short||percussive?.25:.5;
+    const answer=short?1.25:wide?(relay?8:[7.5,6.5,7.25][variant]):[3.5,3,3.25][variant];
+    const rest=short?1.25:wide?[4,3.5,3.75][variant]:[3,2.5,2.75][variant];
+    add('cut','punch-in',call,call+cut);
+    add('scratch','chirp',call+cut,rest);
+    add('cut','transformer',answer,answer+cut);
+    add('scratch','one-click flare',answer+cut,short?2:wide?(relay?10.5:[11,10,10.5][variant]):5);
+    if(relay){
+      // La deuxième mesure chantée répond aux gestes de la platine.
+      // Un demi-temps de silence (un temps à haut BPM) précède la relance a cappella.
+      add('scratch','double flare',12,times[14]-times[13]<.38?13:13.5);
+      add('loop','roll',14,14.5);add('loop','roll',14.5,15);
+      add('loop','roll',15,15.5);add('loop','roll',15.5,15.75);add('loop','roll',15.75,16);
+    }else{
+      let q=short?2:wide?12.5:5;
+      for(const d of short?[.5,.25,.25]:[.5,.5,.25,.25]){
+        add('loop','roll',q,q+d);q+=d;
+      }
+      add('scratch','double flare',q,beats);
+      // Conserver les temps de A. La dernière impulsion peut se rapprocher
+      // de B de 12 ms au maximum, sans déplacer l'entrée du morceau.
+      const last=events.at(-1),margin=Math.round(.012*sr);
+      if(Number.isFinite(bBeat)&&bBeat>0){
+        const edge=clamp(last.b-Math.round((beats-q)*bBeat*sr),last.a-margin,last.a+margin);
+        last.marks=last.marks.map(x=>x+last.a-edge);
+        events.at(-2).b=last.a=edge;
+      }
     }
-    const breaks=[events[0].a,events[1].b,events[2].a,events[3].b,sample(loop)];
-    if(words?.length&&breaks.some(i=>words.some(([a,b])=>i/sr>a+.025&&i/sr<b-.025)))continue;
+    const breaks=[events[0].a,events[1].b,events[2].a,events[3].b,events[4].a];
+    if(!relay&&words?.length&&breaks.some(i=>words.some(([a,b])=>i/sr>a+.025&&i/sr<b-.025)))continue;
     const first=rms(mid,events[0].a,events[1].b),second=rms(mid,events[2].a,events[3].b);
     const cost=(first+second+Math.max(first,second))*(variant===preferred?.92:1);
     candidates.push({variant,cost,events});
   }
-  const chosen=candidates.sort((a,b)=>a.cost-b.cost)[0];
-  if(!chosen)return null;
-  const {events}=chosen;
-  let q=loop;
-  for(const d of full?[.5,.5,.25,.25]:[.5,.25,.25]){
-    events.push({kind:'loop',technique:'roll',a:sample(q),b:sample(q+d)});
-    q+=d;
+  return candidates.sort((a,b)=>a.cost-b.cost||Number(b.variant===preferred)-Number(a.variant===preferred))[0];
+}
+
+// Une course large, puis des réponses plus serrées. Chaque demi-tour
+// conserve la même position sur les deux canaux. La durée suit la grille
+// locale et la course dépend de la longueur réelle du phonème.
+function strokes(e,reach,sr){
+  const n=e.b-e.a,ends=[...e.marks,n],out=[];
+  const max=Math.min(.76*sr,Math.max(.35*sr,reach*2.7));
+  const cadence=e.technique==='double flare'?[.96,.68,1]:e.technique==='chirp'?[1,.8,1]:[.8,1,.7];
+  let from=0;
+  while(from<n){
+    const cycle=out.length,target=max*cadence[cycle%cadence.length];
+    let to=n;
+    if(n-from>target*1.14){
+      const available=ends.filter(x=>x>from+.13*sr&&x<=n-.15*sr);
+      const ideal=from+Math.min(target,(n-from)*.64);
+      if(available.length)to=available.reduce((a,b)=>Math.abs(a-ideal)<=Math.abs(b-ideal)?a:b);
+    }
+    const turn=cycle%2?.54:.46;
+    const distance=Math.min(reach,1.26*Math.min(turn,1-turn)*(to-from))*[1,.82,.95][cycle%3];
+    out.push({from,to,turn,distance});from=to;
   }
-  // Pendant que A joue encore, conserver toutes ses attaques. Seule
-  // la dernière fermeture glisse de 12 ms au plus vers le tempo de B.
-  const final=events.at(-1),end=sample(beats),margin=Math.round(.012*sr);
-  if(Number.isFinite(bBeat)&&bBeat>0)
-    final.b=clamp(end-Math.round(.5*bBeat*sr),final.b-margin,final.b+margin);
-  events.push({kind:'scratch',technique:'double flare',a:final.b,b:end});
-  return chosen;
+  return out;
 }
 
 function read(x,pos){
@@ -136,18 +176,18 @@ function read(x,pos){
 function gesture(e,cue,v,disc,sr){
   const n=e.b-e.a,L=new Float32Array(n),R=new Float32Array(n);
   const reach=cue.end-cue.at,edge=Math.max(2,Math.round(.0025*sr));
-  const passes=e.technique==='double flare'&&n>=sr*.26?2:1;
+  const moves=e.kind==='scratch'?strokes(e,reach,sr):null;
+  let cycle=0;
   const clicks=e.technique==='chirp'?[]:e.technique==='one-click flare'?[.50]:[.35,.67];
   for(let i=0;i<n;i++){
     let pos=cue.at+i,gate=1,source=v;
     if(e.kind==='scratch'){
       source=disc;
-      const phase=i*passes/n,cycle=Math.floor(phase),u=phase-cycle;
-      const turn=cycle===0?.46:.54,forward=u<turn;
-      const span=(forward?turn:1-turn)*n/passes;
+      if(i>=moves[cycle].to)cycle++;
+      const {from,to,turn,distance}=moves[cycle],u=(i-from)/(to-from),forward=u<turn;
+      const span=(forward?turn:1-turn)*(to-from);
       const t=forward?u/turn:(1-u)/(1-turn);
       // Accélération et freinage d'une seule tête stéréo, vitesse < 2×.
-      const distance=Math.min(reach,1.26*Math.min(turn,1-turn)*n/passes)*(cycle?.83:1);
       const speed=6*t*(1-t)*distance/span;
       pos=cue.at-disc.from+distance*smooth(t);
       gate=smooth(speed/.24);
@@ -172,14 +212,15 @@ function gesture(e,cue,v,disc,sr){
     const fade=smooth(i/edge)*smooth((n-1-i)/edge);
     out.L[i]*=fade;out.R[i]*=fade;
   }
+  if(moves)out.strokes=moves.map(({from,to,turn,distance})=>[from/sr,to/sr,turn,distance/sr]);
   return out;
 }
 
-export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,words,bBeat}={}){
+export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,words,bBeat,relay}={}){
   if(!Number.isInteger(sr)||sr<4000||sr>192000||![0,1,2].includes(variant)||
      ![L,R,vL,vR].every(x=>x instanceof Float32Array)||L.length!==R.length||
      vL.length!==vR.length||vL.length<.28*sr||vL.length>30*sr)return fail('voix séparée indisponible');
-  if(!(Array.isArray(times)||ArrayBuffer.isView(times))||![5,9].includes(times.length)||
+  if(!(Array.isArray(times)||ArrayBuffer.isView(times))||![5,9,17].includes(times.length)||
       times[0]!==0||Math.abs(times.at(-1)*sr-L.length)>1.01||
       !times.every((t,i)=>Number.isFinite(t)&&(!i||t-times[i-1]>=.16&&t-times[i-1]<=1.6)))
     return fail('grille incomplète');
@@ -189,11 +230,23 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   if(!cues.length)return fail('aucune syllabe exploitable');
   const band=x=>zpf(zpf(x,'highpass',265,sr),'lowpass',Math.min(3900,sr*.4),sr,1);
   const mid={L:band(L),R:band(R)};
+  const originalClicks=clickRate(L,R,sr);
+  if(relay&&times.length===17){
+    const swap=prepareRelay(base,v,sr,level,times,relay);
+    if(swap){
+      const plan=phrase(times,sr,variant,mid,null,false,bBeat,true);
+      // Le scratch annonce la même phrase que celle chantée juste après.
+      const hooks=syllables(v,sr,level,swap.grid[0],swap.grid[8]);
+      for(const cue of hooks){
+        const take=renderTake(base,level,mid,v,cue,plan,false,sr,originalClicks,swap);
+        if(take.ok)return take;
+      }
+    }
+  }
   const chosen=phrase(times,sr,variant,mid,words,percussive,bBeat);
   if(!chosen)return fail('phrase vocale déjà occupée');
   // Un même calage pour toutes les prises. Ne changer de syllabe que si le
   // rendu est refusé, sans nouvelle séparation ni assouplissement des seuils.
-  const originalClicks=clickRate(L,R,sr);
   let result;
   for(const cue of cues){
     result=renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks);
@@ -202,13 +255,14 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   return result;
 }
 
-function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks){
+function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swap){
   const {L,R}=base;
   // Filtrage anti-repliement avant le balayage, seulement pour la tête mobile.
   const from=Math.max(0,cue.at-Math.round(.015*sr));
   const prepare=x=>zpf(x.subarray(from,cue.end+Math.round(.015*sr)),'lowpass',sr*.205,sr);
   const disc={L:prepare(v.L),R:prepare(v.R),from};
   const out={L:L.slice(),R:R.slice()},events=[];
+  if(swap)applyRelay(out,chosen.events,swap,sr);
   let loopGain,begin,finish;
   for(const [index,e] of chosen.events.entries()){
     if(e.a!==chosen.events[index-1]?.b){
@@ -218,7 +272,7 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks){
     }
     const part=gesture(e,cue,v,disc,sr);
     const power=rms(part),local=clamp(rms(base,e.a,e.b),.62*level,1.32*level);
-    const target=(.55*level+.45*local)*(percussive?.53:.66);
+    const target=(.55*level+.45*local)*(percussive?.53:swap&&e.kind==='loop'?.85:.66);
     if(!(power>1e-5))return fail('prise vocale trop courte');
     let gain=Math.min(3.2,target/power);
     if(e.kind==='loop'){loopGain??=gain;gain=loopGain}
@@ -227,13 +281,15 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks){
     gain=Math.min(gain,.49/estimatedTruePeak(part.L,part.R));
     if(gain*power<.10*level)return fail('présence vocale insuffisante');
     for(let i=e.a;i<e.b;i++){
-      const k=i-e.a,duck=.37*smooth(Math.min(i-begin,finish-i-1)/(.009*sr));
+      const k=i-e.a,duck=(swap?0:.37)*smooth(Math.min(i-begin,finish-i-1)/(.009*sr));
       out.L[i]+=gain*part.L[k]-duck*mid.L[i];
       out.R[i]+=gain*part.R[k]-duck*mid.R[i];
     }
     events.push({kind:e.kind,technique:e.technique,start:e.a/sr,end:e.b/sr,
-      source:'B',stem:'vocals',src:cue.at/sr});
+      source:'B',stem:'vocals',src:cue.at/sr,...(part.strokes?{strokes:part.strokes}:{})});
   }
+  if(swap)events.push({source:'B',stem:'vocals',kind:'vocal',technique:swap.chorus?'chorus':'relay',
+    start:swap.start/sr,end:swap.stop/sr,src:swap.grid[0],grid:swap.grid,dest:swap.dest});
   out.L[L.length-1]=out.R[L.length-1]=0;
   for(let i=1;i<.008*sr;i++){
     const j=L.length-1-i,g=smooth(i/(.008*sr));
@@ -253,5 +309,63 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks){
     if(reduction<.66||estimatedTruePeak(out.L,out.R)>PEAK_CEILING+1e-6)return fail('crête excessive');
   }
   if(clickRate(out.L,out.R,sr)-originalClicks>1.2)return fail('craquements ajoutés');
-  return {ok:true,...out,events,variant:chosen.variant};
+  const relay=swap?{chorus:swap.chorus,cut:[events[4].end,events[5].start]}:null;
+  return {ok:true,...out,events,variant:chosen.variant,relay};
+}
+
+// Le seul usage de la piste voix A est de la retirer de son propre mix.
+// Les deux mesures de B sont recalées temps par temps, sans changer de note.
+function prepareRelay(base,v,sr,level,times,{aL,aR,bars}){
+  if(![aL,aR].every(x=>x instanceof Float32Array&&x.length===base.L.length)||!Array.isArray(bars))return null;
+  const dest=times.slice(4,13),start=Math.round(dest[0]*sr),stop=Math.round(dest[8]*sr);
+  let bed=0,voice=0;
+  for(let i=0;i<base.L.length;i++){
+    if(!Number.isFinite(aL[i]+aR[i]))return null;
+    if(i>=start&&i<stop){
+      bed+=(base.L[i]-aL[i])**2+(base.R[i]-aR[i])**2;
+      voice+=aL[i]**2+aR[i]**2;
+    }
+  }
+  const ref=2*(stop-start)*level**2;
+  if(!(bed>.035*ref&&voice>.008*ref&&bed<3*ref&&voice<2*ref))return null;
+  for(const {grid,chorus} of bars.slice(0,3)){
+    if(!Array.isArray(grid)||grid.length!==9||grid[0]<0||grid[8]*sr>v.L.length||
+      grid.some((t,k)=>!Number.isFinite(t)||k&&Math.abs((t-grid[k-1])/(dest[k]-dest[k-1])-1)>.09))continue;
+    const origin=Math.round(grid[0]*sr),end=Math.min(v.L.length,Math.round((grid[8]+.1)*sr));
+    const rate=dest.slice(1).map((t,k)=>(grid[k+1]-grid[k])/(t-dest[k]));
+    const at=t=>Math.max(0,Math.min(7,dest.findLastIndex(u=>u<=t+dest[0])));
+    const positionAt=t=>{
+      const k=at(t);
+      return (grid[k]-grid[0]+(t+dest[0]-dest[k])*rate[k])*sr;
+    };
+    const exact=rate.every(r=>Math.abs(r-1)<1e-6);
+    const take=ch=>ch.subarray(origin,exact?origin+stop-start:end);
+    const L=take(v.L),R=take(v.R);
+    const hook=exact?{L,R}:stretch(L,R,sr,0,stop-start,t=>rate[at(t)],null,{positionAt,maxShiftSec:.007});
+    if(hook.L.length!==stop-start)continue;
+    const power=rms(hook),peak=estimatedTruePeak(hook.L,hook.R);
+    const gain=Math.min(2.4,.7*level/power,.52/peak);
+    if(!(power*gain>level*.18))continue;
+    return {start,stop,grid,dest,hook,gain,aL,aR,chorus:!!chorus};
+  }
+  return null;
+}
+function applyRelay(out,events,swap,sr){
+  const {start,stop,hook,gain,aL,aR}=swap;
+  const first=events[0].a,cut=events[4].b,edge=Math.round(.01*sr);
+  const fade=Math.min(first,Math.round(.09*sr));
+  // Remplacement progressif de la voix, puis coupure unique avant les
+  // reprises de B. Le grave de A reste entier jusqu'à la coupure.
+  for(let i=first-fade;i<cut;i++){
+    const remove=smooth((i-first+fade)/fade),level=smooth((cut-i-1)/edge);
+    out.L[i]=(out.L[i]-aL[i]*remove)*level;
+    out.R[i]=(out.R[i]-aR[i]*remove)*level;
+  }
+  out.L.fill(0,cut);out.R.fill(0,cut);
+  for(let i=start;i<stop;i++){
+    const k=i-start,fade=smooth(Math.min(k,stop-i-1)/(.026*sr));
+    const under=smooth(Math.min(i-events[2].a,events[3].b-i)/(.035*sr));
+    const weight=gain*fade*(1-.79*under);
+    out.L[i]+=weight*hook.L[k];out.R[i]+=weight*hook.R[k];
+  }
 }

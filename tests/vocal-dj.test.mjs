@@ -58,8 +58,13 @@ test('Un aller-retour chirp, une réponse au fader, puis un double flare. Les bo
     const q=[1,.5,.75][r.variant];
     const start=k=>times[k]+q*(times[k+1]-times[k]);
     assert.ok(Math.abs(cut.start-start(0))<1/sr);
-    assert.ok(Math.abs(answer.start-start(4))<1/sr);
-    assert.ok(Math.abs(r.events.at(-1).end-r.events.at(-1).start-.32)<1/sr);
+    const answerBeat=[3.5,3,3.25][r.variant];
+    assert.ok(Math.abs(answer.start-(times[3]+(answerBeat-3)*(times[4]-times[3])))<1/sr);
+    assert.ok(scratch.end-scratch.start>=.9);
+    assert.ok(flare.end-flare.start>.6);
+    const final=r.events.at(-1);
+    assert.ok(Math.abs(final.end-final.start-.96)<.03);
+    assert.ok(final.strokes.length>=2);
     const loops=r.events.slice(4,-1);
     assert.equal(loops.length,4);
     assert.ok(loops.every((e,i)=>e.kind==='loop'&&e.end===r.events[5+i].start));
@@ -68,7 +73,7 @@ test('Un aller-retour chirp, une réponse au fader, puis un double flare. Les bo
     const first=span(diff,sr,loops[0]),tail=span(diff,sr,loops.at(-1));
     for(let i=Math.round(sr*.025);i<tail.length-.035*sr;i++)assert.ok(Math.abs(first[i]-tail[i])<.0005);
     // Fermeture chirp au retournement. Contrôler le son et non les libellés.
-    const hand=span(diff,sr,scratch),turn=Math.round(.46*hand.length);
+    const hand=span(diff,sr,scratch),turn=Math.round(.46*scratch.strokes[0][1]*sr);
     assert.ok(rms(hand.slice(turn-30,turn+30))<.03*rms(hand));
     const fader=span(diff,sr,answer);
     assert.ok(rms(fader.slice(.286*fader.length,.31*fader.length))<.06*rms(fader));
@@ -124,4 +129,26 @@ test('Une syllabe parasitée est remplacée sans toucher au calage ni au seuil d
   assert.ok(result.events.every(e=>Math.abs(e.src-2)<.01));
   assert.equal(result.events.at(-1).end,4);
   assert.ok(clickRate(result.L,result.R,sr)<=1.2);
+});
+test('Les scratchs longs occupent plusieurs temps audibles de 87 à 180 BPM sans déplacer le départ',()=>{
+  for(const bpm of [87,120,157,180]){
+    const x=sample(12000,16,60/bpm),r=renderVocalDj(x);
+    assert.ok(r.ok,r.why);
+    const scratches=r.events.filter(e=>e.kind==='scratch'),wet=r.L.map((v,i)=>v-x.L[i]);
+    assert.equal(scratches.length,3);
+    const total=scratches.reduce((sum,e)=>sum+e.end-e.start,0);
+    assert.ok(total>=6.8*60/bpm);
+    for(const e of scratches){
+      const size=e.end-e.start;
+      assert.ok(size>1.91*60/bpm&&size<3.12*60/bpm);
+      assert.ok(e.strokes.length>=(size>.87?2:1));
+      assert.ok(Math.abs(e.strokes.at(-1)[1]-size)<1/x.sr);
+      // Une durée affichée plus longue avec une queue muette serait un échec.
+      for(let k=0;k<4;k++){
+        const a=Math.round((e.start+size*k/4)*x.sr),b=Math.round((e.start+size*(k+1)/4)*x.sr);
+        assert.ok(rms(wet.subarray(a,b))>.018,[bpm,e.technique,k]);
+      }
+    }
+    assert.equal(r.events.at(-1).end,x.L.length/x.sr);
+  }
 });

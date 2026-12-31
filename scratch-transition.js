@@ -3,21 +3,21 @@
 import {estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
 import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
 import {structureBoundary} from './music-structure.js?v=2612292400';
-import {harmony} from './engine.js?v=2612312400';
+import {harmony} from './engine.js?v=2612312401';
 import {entryGrid} from './dj-entry.js?v=2612312300';
 
 export function finishState(saved){
-  const [count,variant]=String(saved??'').split(',').map(Number);
-  return {regular:[0,1,2].includes(count)&&saved?count:null,variant:[0,1,2].includes(variant)?variant:-1};
+  const [count,variant,relay]=String(saved??'').split(',').map(Number);
+  return {...(relay===1?{relay:true}:{}),regular:[0,1,2].includes(count)&&saved?count:null,variant:[0,1,2].includes(variant)?variant:-1};
 }
 
 // Une préparation, une suppression ou un déplacement ne valent pas une écoute.
 export function heardFinish(state,sc,now){
   if(!state||!sc?.res||sc.kind!=='mix'||!sc.plan||sc.plan.ultra||sc.res.finishHeard)return false;
-  const first=sc.plan.scratch?sc.plan.effects[0].end:Math.min(1,sc.plan.T);
+  const first=sc.plan.scratch?(sc.plan.effects.find(e=>e.kind==='scratch')||sc.plan.effects[0]).end:Math.min(1,sc.plan.T);
   if(!(now>=sc.tClip+first))return false;
   sc.res.finishHeard=true;
-  if(sc.plan.scratch){state.regular=0;state.variant=sc.plan.variant}
+  if(sc.plan.scratch){state.regular=0;state.variant=sc.plan.variant;state.relay=!!sc.plan.relay}
   else state.regular=Math.min(2,(state.regular??0)+1);
   return true;
 }
@@ -70,7 +70,7 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wo
     if(t<end-4.8||t<minStart)break;
     const bar=db.findLastIndex(d=>Math.abs(d-t)<.025);
     if(bar<0)continue;
-    for(const n of [8,4]){
+    for(const n of grand?[16,8,4]:[8,4]){
       if(k<n)continue;
       const slice=beats.slice(k-n,k+1),start=slice[0],step=(t-start)/n;
       if(!(start>=Math.max(minStart,a.audible?.start??0)&&step>=.245&&step<=.92)||
@@ -83,8 +83,13 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wo
       const attack=b.perBar?.activity?.[intro]??.5;
       const bass=b.perBar?.lowActivity?.[intro]??.5;
       if(activity<.12||Math.max(attack,bass)<.16)continue;
-      const bars=n===8&&beats===g.beats?2:1;
-      const local=bars===2?localPhraseHarmony(a,b,bar-bars,intro,bars,relation.k):null;
+      const bars=beats===g.beats?n/4:1;
+      // Sur quatre mesures, vérifier aussi les temps forts intérieurs. Une
+      // pulsation double ou une rupture d'arrangement impose la forme courte.
+      if(n===16&&(bars!==4||bar<4||start<8||step>.76||g.confidence<.7||
+        [0,1,2,3].some(i=>Math.abs(db[bar-4+i]-slice[4*i])>.033||
+          (a.perBar?.activity?.[bar-4+i]??.5)<.2)))continue;
+      const local=bars>=2?localPhraseHarmony(a,b,bar-2,intro,2,relation.k):null;
       // Sur les réponses dissonantes, raccourcir la partie tenue du son.
       // L'absence de chroma exploitable n'est pas assimilée à un conflit.
       const percussive=key.tier==='clash'||(local!=null&&local.score<.60);
@@ -93,17 +98,24 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wo
       // masquée : préférer alors la seule mesure après cette relance.
       const boundary=i=>Math.max(a.perBar?.phraseStrength?.[i]??0,structureBoundary(a,i));
       const begins=boundary(bar-bars),ends=boundary(bar);
-      const interrupted=bars===2&&boundary(bar-1)>.48;
+      const interrupted=bars>=2&&boundary(bar-1)>.48||
+        bars===4&&Math.max(boundary(bar-2),boundary(bar-3))>.58;
       const score=.35*activity+.35*attack+.15*bass+.15*g.confidence+
         (grand?.04:0)-.5*Math.abs(relation.gap);
-      if(!(score>=.60)||interrupted)continue;
+      const ready=state.regular===2&&!percussive&&g.confidence>=.8&&b.grid.confidence>=.75&&
+        Math.max(attack,bass)>=.46&&activity>=.46&&Math.abs(relation.gap)<.04&&key.score>=.85;
+      if(!(score>=(ready?.575:.60))||interrupted)continue;
       // Une frontière plus forte une mesure avant la fin ne suffit pas
       // à sacrifier la dernière mesure lorsqu'elle reste exploitable.
-      const rank=score+.18*ends+.12*begins+.09*(n===8)-.06*(end-t)/step;
+      const rank=score+.18*ends+.12*begins+(n===16?.22:n===8?.09:0)-.06*(end-t)/step;
       if(rank<=top)continue;
       top=rank;
       const variant=state.variant<0?(attack>.68?1:0):(state.variant+1)%3;
-      choice={start,end:t,beats:slice,entry,variant,bBeat,anchors:pulse.anchors,
+      // Le relais chanté est réservé à deux grilles de même métrique
+      // et à des tonalités compatibles. Jamais deux relais chantés de suite.
+      const relay=n===16&&!state.relay&&relation.k===1&&Math.abs(relation.gap)<=.065&&
+        key.score>=.85&&b.grid.confidence>=.7&&b.grid.tempoStatus!=='uncertain';
+      choice={start,end:t,beats:slice,entry,variant,bBeat,anchors:pulse.anchors,relay,bar,
         percussive,minStart:Math.max(minStart,a.audible?.start??0),maxEnd:end};
     }
   }
@@ -114,6 +126,36 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wo
       w.end-w.at>.065&&w.end-w.at<.9).map(w=>[w.at,w.end]);
   }
   return choice;
+}
+
+// Repérer deux mesures consécutives du chant de B dans la fenêtre déjà
+// séparée. Ne demander A que si cette prise est réellement exploitable.
+export function relayBars(a,b,p,voice,sr){
+  if(!p.relay||!voice?.L?.length||!voice.R||!Number.isFinite(voice.offset))return [];
+  const db=b.grid.downbeats||[],beats=b.grid.beats||[],out=[],offset=voice.offset;
+  const energy=(lo,hi)=>{
+    const start=Math.round(lo*sr),end=Math.round(hi*sr);
+    let sum=0;
+    for(let i=start;i<end;i+=4)sum+=voice.L[i]**2+voice.R[i]**2;
+    return Math.sqrt(2*sum/Math.max(1,end-start));
+  };
+  for(let j=0;j+2<db.length;j++){
+    const t=db[j]-offset;
+    if(t<.04||db[j+2]-offset>voice.L.length/sr-.08)continue;
+    const k=beats.findIndex(q=>Math.abs(q-db[j])<.032);
+    if(k<0||k+8>=beats.length)continue;
+    const grid=beats.slice(k,k+9).map(q=>q-offset);
+    if(Math.abs(grid[4]+offset-db[j+1])>.032||Math.abs(grid[8]+offset-db[j+2])>.032||
+      grid.some((q,i)=>!Number.isFinite(q)||q<0||i&&Math.abs((q-grid[i-1])/(p.beats[4+i]-p.beats[3+i])-1)>.09))continue;
+    const harmony=localPhraseHarmony(a,b,p.bar-3,j,2);
+    if(harmony&&harmony.score<.55)continue;
+    const levels=grid.slice(1).map((end,i)=>energy(grid[i],end)),peak=Math.max(...levels);
+    if(!(peak>.006)||levels.filter(v=>v>=.18*peak).length<5||Math.max(...levels.slice(0,2))<.2*peak)continue;
+    const chorus=!!voice.chorus&&grid[0]>=voice.chorus[0]-.05&&grid[8]<=voice.chorus[1]+.05;
+    const score=(chorus?3:0)+(harmony?.score??.6)+levels.reduce((s,v)=>s+v,0)/(8*peak);
+    out.push({grid,chorus,score});
+  }
+  return out.sort((x,y)=>y.score-x.score).slice(0,3);
 }
 
 function channel(buf,k){return buf.getChannelData(Math.min(k,buf.numberOfChannels-1))}
@@ -207,7 +249,7 @@ function arrivalGain(A,B,tail,end,off,stop,bBeat,gainA,gainB){
   return Math.max(1,Math.min(gain,PEAK_CEILING/peak));
 }
 
-export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB,voice){
+export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB,voice,outgoing=null,bars=[]){
   if(!voice?.L?.length||voice.L.length!==voice.R?.length||!Number.isFinite(voice.offset)||voice.offset<0)return null;
   const sr=ctx.sampleRate;
   if(!proposal||A.sampleRate!==sr||B.sampleRate!==sr)return null;
@@ -221,10 +263,20 @@ export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB
   const L=excerpt(A,0,start,end,gainA),R=excerpt(A,1,start,end,gainA);
   const vL=voice.L.slice(),vR=voice.R.slice();
   const bBeat=proposal.bBeat??times.at(-1)/(times.length-1);
-  const result=await worker.call({op:'scratchOut',sr,times,variant:proposal.variant,L,R,vL,vR,
+  const transfer=[L.buffer,R.buffer,vL.buffer,vR.buffer];
+  let relay=null;
+  if(proposal.relay&&outgoing&&bars.length){
+    const from=start-Math.round(outgoing.offset*sr),to=from+L.length;
+    if(from>=0&&to<=outgoing.L.length&&to<=outgoing.R.length){
+      const aL=outgoing.L.slice(from,to),aR=outgoing.R.slice(from,to);
+      if(gainA!==1)for(let k=0;k<aL.length;k++){aL[k]*=gainA;aR[k]*=gainA}
+      relay={aL,aR,bars};transfer.push(aL.buffer,aR.buffer);
+    }
+  }
+  const result=await worker.call({op:'scratchOut',relay,sr,times,variant:proposal.variant,L,R,vL,vR,
     bBeat,percussive:proposal.percussive,
     words:proposal.words?.map(([a,b])=>[a-start/sr,b-start/sr])},
-    [L.buffer,R.buffer,vL.buffer,vR.buffer]);
+    transfer);
   if(!result.rendered||!result.events?.length||
     result.events.some(e=>e.source!=='B'||e.stem!=='vocals')||result.L.length!==end-start||result.R.length!==end-start)return null;
   // Le WAV et le lecteur emploient exactement le même raccord, y compris
@@ -240,7 +292,7 @@ export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB
       dest[length+j-off]=src[j]*gainB*gain*Math.min(1,(j-off)/(.0015*sr));
     }
   }
-  const plan={scratch:true,vocalOnly:true,vocalOffset:voice.offset,entryGain,technique:'scratch-out',clipStart:start/sr,exit:{time:start/sr},entry:{time:off/sr},
+  const plan={scratch:true,vocalOnly:true,relay:result.relay||null,vocalOffset:voice.offset,entryGain,technique:'scratch-out',clipStart:start/sr,exit:{time:start/sr},entry:{time:off/sr},
     T:buffer.length/sr,Lo:length/sr,inputSpan:(stop-off)/sr,beatSec:times.at(-1)/(times.length-1),
     beats:times.length-1,bBeat,percussive:!!proposal.percussive,phaseShift:offset/sr,variant:result.variant,effects:result.events.map(e=>({...e,type:'scratchAction'}))};
   return {plan,buffer,resume:stop/sr};
@@ -248,10 +300,24 @@ export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB
 
 export function scratchPosition(plan,dt){
   if(dt>=plan.Lo)return {va:0,vb:1,bPos:plan.entry.time+dt-plan.Lo,phase:'Entrée directe'};
+  const cut=plan.relay?.cut;
+  if(cut&&dt>=cut[0]&&dt<cut[1])return {va:0,vb:0,bPos:plan.entry.time,phase:'Coupure'};
   const e=plan.effects.find(x=>x.start<=dt&&dt<x.end),b=e?.source==='B';
-  return {va:1,vb:b?1:0,bPos:(b?plan.vocalOffset:plan.entry.time)+(b?(e.src??0)+(e.kind==='scratch'?0:dt-e.start):0),
+  let moved=e?dt-e.start:0;
+  if(e?.kind==='scratch'){
+    const stroke=e.strokes?.find(([start,end])=>moved>=start&&moved<end);
+    if(stroke){
+      const [start,end,turn,distance]=stroke,q=(moved-start)/(end-start);
+      const u=q<turn?q/turn:(1-q)/(1-turn);
+      moved=distance*u*u*(3-2*u);
+    }else moved=0;
+  }else if(e?.kind==='vocal'){
+    const k=Math.max(0,Math.min(7,e.dest.findLastIndex(t=>t<=dt)));
+    moved=e.grid[k]-e.src+(dt-e.dest[k])*(e.grid[k+1]-e.grid[k])/(e.dest[k+1]-e.dest[k]);
+  }
+  return {va:cut&&dt>=cut[0]?0:1,vb:b?1:0,bPos:b?plan.vocalOffset+(e.src??0)+moved:plan.entry.time,
     phase:e?scratchLabel(e):'Cuts · Boucle · Scratch'};
 }
-const vocalLabels={'punch-in':'Punch-in',transformer:'Cut transformer',chirp:'Chirp scratch',
+const vocalLabels={chorus:'Refrain',relay:'Relais vocal','punch-in':'Punch-in',transformer:'Cut transformer',chirp:'Chirp scratch',
   'one-click flare':'Flare scratch','double flare':'Double flare',roll:'Boucle resserrée'};
 export const scratchLabel=e=>vocalLabels[e.technique]||'Voix';

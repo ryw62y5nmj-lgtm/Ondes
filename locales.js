@@ -21,6 +21,11 @@ Boucle resserrée|Tightening loop|Bucle cada vez más corto|Сужение пе�
 Cuts + boucle|Cuts + loop|Cortes + bucle|Срезы и петля|切换与循环|カットとループ|컷과 루프|تقطيع وحلقة|कट और लूप
 Cuts · Boucle · Scratch|Cuts · Loop · Scratch|Cortes · Bucle · Scratch|Срезы · Петля · Скретч|切换 · 循环 · 搓碟|カット・ループ・スクラッチ|컷 · 루프 · 스크래치|تقطيع · حلقة · سكراتش|कट · लूप · स्क्रैच
 Entrée directe|Direct start|Entrada directa|Прямой вход|直接切入|直接スタート|바로 시작|دخول مباشر|सीधी शुरुआत
+Sortie sur 16 temps|16-beat outro|Salida en 16 tiempos|Выход за 16 долей|16 拍收尾|16拍のアウトロ|16박 아웃트로|نهاية على 16 نبضة|16 बीट का समापन
+Coupure|Break|Corte|Пауза|停顿|ブレイク|브레이크|فاصل|विराम
+Refrain|Chorus|Estribillo|Припев|副歌|サビ|후렴|اللازمة|मुखड़ा
+Relais vocal|Vocal swap|Relevo vocal|Смена вокала|人声交接|ボーカル交代|보컬 전환|تبديل الغناء|आवाज़ की अदला-बदली
+La voix du titre suivant prend le relais avant la coupure et le départ en boucle.|The next vocal takes over before a break and a looped start.|Entra la voz del siguiente tema antes del corte y el inicio en bucle.|Вступает голос следующей песни, затем пауза и зацикленное начало.|下一首歌的人声接入，短暂停顿后循环起拍。|次の曲のボーカルが入り、ブレイク後にループで始まります。|다음 곡 보컬로 바뀐 뒤 브레이크를 거쳐 루프로 시작합니다.|يدخل غناء الأغنية التالية قبل الفاصل والبداية المتكررة.|अगली आवाज़ आती है, फिर विराम के बाद लूप शुरू होता है।
 Sortie sur 8 temps|8-beat outro|Salida en 8 tiempos|Выход за 8 долей|8 拍收尾|8拍のアウトロ|8박 아웃트로|نهاية على 8 نبضات|8 बीट में समापन
 Sortie sur 4 temps|4-beat outro|Salida en 4 tiempos|Выход за 4 доли|4 拍收尾|4拍のアウトロ|4박 아웃트로|نهاية على 4 نبضات|4 बीट में समापन
 Avec GrandMix, les cuts, boucles et scratchs utilisent uniquement la voix du titre suivant, graves coupés.|With GrandMix, cuts, loops and scratches use only the next track’s vocals with the lows filtered out.|Con GrandMix, los cortes, bucles y scratches solo usan la voz del siguiente tema, sin graves.|В GrandMix для катов, петель и скретчей используется только вокал следующего трека без низких частот.|GrandMix 仅使用下一首歌滤去低频的人声来做切音、循环和搓碟。|GrandMix のカット、ループ、スクラッチには、次の曲の低域をカットしたボーカルだけを使用します。|GrandMix에서는 다음 곡에서 저음을 제거한 보컬만 컷, 루프, 스크래치에 사용합니다.|يستخدم GrandMix صوت المغني من الأغنية التالية فقط بعد إزالة الترددات المنخفضة للقطع والتكرار والخدش.|GrandMix में कट, लूप और स्क्रैच सिर्फ़ अगले ट्रैक की आवाज़ पर लगते हैं, बास हटाकर।

@@ -21,10 +21,11 @@ const rms=(src,from,to)=>{
 // Contrôler la présence de chaque partie là où on va l'entendre. Une
 // basse muette dans l'intro peut être très forte à la fin du même extrait.
 export function remixProfile(stems,sample,times,sr){
-  const level={},active={},attack=[];
+  const level={},active={},attack=[],perBeat={};
   for(const role of ['drums','bass','other']){
     const stem=stems?.[role];
     const energy=times.slice(1).map((t,i)=>rms(stem,sample(times[i]),sample(t)));
+    perBeat[role]=energy;
     level[role]=Math.sqrt(energy.reduce((n,x)=>n+x*x,0)/energy.length)||0;
     active[role]=energy.filter(v=>v>Math.max(.001,level[role]*.15)).length/energy.length;
     if(role==='drums')for(const t of times.slice(0,-1)){
@@ -33,7 +34,31 @@ export function remixProfile(stems,sample,times,sr){
       attack.push(hit>.004&&hit>1.3*tail?hit:0);
     }
   }
-  return {level,active,attack};
+  return {level,active,attack,perBeat};
+}
+
+// Fermer le fondu avant une vraie frappe plutôt que rogner son attaque.
+// Garder le début de la phrase de A intact et chercher d'abord un premier
+// temps de mesure, puis un troisième temps quand le préambule est court.
+function swapEntry(times,b,limit){
+  const n=times.length-1,active=(role,i)=>b.perBeat[role][i]>=Math.max(.001,b.level[role]*.25);
+  // Réserver au moins un temps d'annonce avant le départ d'AutoMix.
+  const grid=[4,8,2,6].filter(i=>i+2<=n&&times[i+1]<=limit+.025);
+  const usable=grid.filter(i=>active('drums',i));
+  const hit=usable.find(i=>b.attack[i]>0)??usable[0];
+  if(hit==null)return null;
+  const ramp=(i,length)=>{
+    // L'alignement mesuré admet jusqu'à 20 ms de décalage. Ouvrir à
+    // fond 24 ms avant le repère protège aussi les frappes en avance.
+    const end=times[i]-.024;
+    return [end-Math.min(.14,length*(times[i]-times[i-1])),end];
+  };
+  const drums=ramp(hit,.2);
+  // Laisser d'abord la batterie de B répondre à la basse de A. La basse
+  // de B doit être présente sur le temps choisi et pas seulement ailleurs.
+  const next=times.findIndex((t,i)=>i>hit&&i%4===0&&i+2<=n&&active('bass',i));
+  const low=next>=0?next:active('bass',hit)?hit:-1;
+  return {drums,bass:low>=0?ramp(low,.13):null};
 }
 
 export function chooseRemix({beats,until,occupied=[],a,b,eligible,history=[],recentEntries=[],section,entrySection,
@@ -45,7 +70,9 @@ export function chooseRemix({beats,until,occupied=[],a,b,eligible,history=[],rec
   const free=(i,j)=>!occupied.some(([s,e])=>s<times[j]+.04&&e>times[i]-.04);
   const ok=r=>a.level[r]>.0015&&b.level[r]>=Math.max(.002,a.level[r]*.2)&&
     b.level[r]<=a.level[r]*4&&b.active[r]>=.45&&a.active[r]>=.3;
-  const drums=eligible.includes('drums')&&ok('drums'),groove=drums&&eligible.includes('groove')&&ok('bass');
+  const shape=vocalOnly&&b.perBeat,entry=shape?swapEntry(times,b,downbeatLimit):null;
+  const drums=eligible.includes('drums')&&ok('drums')&&(!shape||!!entry);
+  const groove=drums&&eligible.includes('groove')&&ok('bass')&&(!shape||!!entry.bass);
   const lead=eligible.includes('melody')&&ok('other')&&harmony>=.58&&!wide;
   const hook=section==='chorus'||section==='drop',lift=entrySection==='drop'||entrySection==='chorus';
   const recent=history.slice(-8),scores={},detail={};
@@ -103,13 +130,26 @@ export function chooseRemix({beats,until,occupied=[],a,b,eligible,history=[],rec
     choices.find(v=>family(v)!==last.at(-1))??choices[0];
   if(!id)return null;
   const [label,variant]=techniques[id];
+  if(entry&&(id==='drumSwap'||id==='grooveSwap')){
+    const {drums}=entry,bass=id==='grooveSwap'?entry.bass:null;
+    return {id,label,variant,start:drums[0],drums,bass};
+  }
   return {id,label,variant,start:0,...detail[id]};
 }
 
 // Les rampes finissent sur l'attaque pour laisser passer son début. Au tout
 // premier temps la montée très courte ne déborde pas sur le morceau natif.
-export function remixMix(p,t,release){
+export function remixMix(p,t,release,role){
   if(t<p.start||t>=p.end)return 0;
+  if(p.drums){
+    const low=role==='bass'&&p.bass;
+    const [start,end]=low||p.drums;
+    if(low&&p.bassRelease){
+      const [a,b]=p.bassRelease;
+      release=1-smooth((t-a)/(b-a));
+    }
+    return smooth((t-start)/(end-start))*release;
+  }
   const edge=p.id==='melodySwitch'?.095:p.id==='grooveSwap'?.024:.008;
   let mix=smooth((t-p.start)/edge);
   const points=p.switches;

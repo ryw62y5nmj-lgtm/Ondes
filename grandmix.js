@@ -1,5 +1,5 @@
 import {recoveryRender} from './grandmix-local.js?v=2612312300';
-import {chooseRemix,remixProfile,remixMix,rollDrums} from './grandmix-remix.js?v=2612312400';
+import {chooseRemix,remixProfile,remixMix,rollDrums} from './grandmix-remix.js?v=2612312401';
 import {tempoRelation,separationBudget} from './intelligence-v4.js';
 import {structureSectionAt} from './music-structure.js?v=2612292400';
 import {chooseDjEntry,renderDjEntry,entryGrid} from './dj-entry.js?v=2612312300';
@@ -135,6 +135,24 @@ export function drumRelay(plan,role='drums'){
   }
   points.push([end,0]);
   return {start,end,points};
+}
+// Pendant le balayage, la basse de B arrive d'abord sur le canal A.
+// La rendre au canal natif une fois son filtre ouvert évite de réintroduire
+// la basse de A à mi-fondu pendant plusieurs mesures.
+function bassHandoff(plan,W,end){
+  if(!plan.spectralSweep||!Array.isArray(plan.automation))return null;
+  const curves=new Map(plan.automation.map(x=>[x.target,x.points]));
+  const cutoff=curves.get('B.hpfHz'),gain=curves.get('B.gain');
+  if(!cutoff?.length||!gain?.length)return null;
+  const factor=plan.aRate?.rA??1;
+  for(let i=1;i<W.beatT.length;i++){
+    const t=W.beatT[i],mapped=(W.w0+t-plan.exit.time)/factor;
+    if(t>end+.001)break;
+    if(mapped<=0||automationAt(cutoff,mapped)>45||automationAt(gain,mapped)<.85)continue;
+    const finish=Math.min(end,t)-.024,start=finish-Math.min(.25,.5*(t-W.beatT[i-1]));
+    if(start>0&&automationAt(cutoff,(W.w0+start-plan.exit.time)/factor)<=45)return [start,finish];
+  }
+  return null;
 }
 export function grandMixHandoffEnd(plan){
   const rate=plan.aRate?.rA??1,relay=drumRelay(plan);
@@ -363,7 +381,12 @@ export function gmCut(gm,t){let c=0;for(const x of gm.cuts){if(t<=x.t0||t>=x.t1)
 // quatre temps environ, la basse et la batterie restent plus précisément calées.
 const roleFade=(gm,r)=>r==='other'?clamp(gm.beat*2,0.48,1.25):r==='bass'?clamp(gm.beat,0.24,0.65):clamp(gm.beat*0.65,0.16,0.42);
 function originalWeight(gm,t){
-  if(gm.remix)return 1-remixMix(gm.remix,t,releaseAmount(gm,t));
+  if(gm.remix){
+    const p=gm.remix,release=releaseAmount(gm,t),take=remixMix(p,t,release);
+    // Le contrôle final ne doit réinjecter A qu'une fois les deux
+    // échanges terminés, y compris si la basse reste un peu plus tard.
+    return 1-(p.bass?Math.max(take,remixMix(p,t,release,'bass')):take);
+  }
   if(gm.vocalRelay)return 1-vocalRelayAmount(gm,t);
   if(gm.v===2){
     const m=gm.melodyRelease;
@@ -389,13 +412,15 @@ export function gmGains(gm,t){
   const g={A:{vocals:1,other:0,drums:0,bass:0},D:gm.donors.map(()=>({other:0,drums:0,bass:0})),o:0,hp:0,cut:0};
   if(gm.remix){
     const p=gm.remix;
-    const take=gm.localDrums?smoothstep((t-p.start)/.01)*smoothstep((p.end-t)/.025):1-originalWeight(gm,t);
+    const release=gm.localDrums?1:releaseAmount(gm,t);
+    const take=gm.localDrums?smoothstep((t-p.start)/.01)*smoothstep((p.end-t)/.025):remixMix(p,t,release);
     // Avant le drop, passer progressivement du master à la voix isolée.
     // Sur le premier temps, rendre la mélodie et la basse de A avec la batterie B.
     const solo=p.id==='acapellaDrop'?take*smoothstep((p.drop-t)/.009):0;
     g.cut=solo;
     for(const r of ROLES){
-      const amount=gm.melodyRelease.roles.includes(r)?take-solo:0;
+      const fader=r==='bass'&&p.bass?remixMix(p,t,release,r):take;
+      const amount=gm.melodyRelease.roles.includes(r)?fader-solo:0;
       g.D[0][r]=amount;
       g.A[r]=1-amount-solo;
     }
@@ -1391,6 +1416,7 @@ async function buildGrandMixAttempt(o){
           setVariant(remix.variant);
           const m=gm.melodyRelease;
           remix.end=Math.min(W.T,m.t+m.duration);
+          if(remix.bass)remix.bassRelease=bassHandoff(o.incomingPlan,W,remix.end);
           gm.remix=remix;
           gm.cuts=remix.drop?[{t0:remix.start,t1:remix.drop,kind:'acapella'}]:[];
           log('GrandMix · '+remix.label+' · '+rolesTxt(stages,0));

@@ -66,7 +66,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612312400'){
+export function createEngine(url='engine-worker.js?v=2612312401'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -845,15 +845,61 @@ export function chooseSweepProfile(tech,seed,stats={},recent=[],context={}){
   };
   return SWEEP_PROFILES.map((_,i)=>i).sort((a,b)=>rank(a)-rank(b))[0];
 }
-export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,beat=.5,{preSec=3,dropTime=null,preferredSwap=null}={}){
+// Caler les passages de bande sur des mesures communes, y compris si B est
+// compté à moitié ou au double du tempo. Une mesure de A ne suffit pas si
+// l’étirement de B ne l’amène pas réellement sur son propre premier temps.
+function sweepLandmarks(a,b,c,shape){
+  if(c.N<6||![a,b].every(t=>t.grid.confidence>=.7&&t.grid.tempoStatus!=='unknown'))return null;
+  const boundary=(x,i)=>Math.max(structureBoundary(x,i),clamp(x.perBar?.phraseStrength?.[i]||0));
+  const begins=(x,i,labels)=>{
+    const s=structureSectionAt(x,i);
+    return s?.startBar===i&&s.confidence>=.7&&labels.includes(s.label);
+  };
+  const cues={};
+  let bassScore=-Infinity,midScore=-Infinity;
+  for(let n=1;n<c.N;n++){
+    const i=c.e+n,j=c.f+n/c.tempo.k;
+    if(!Number.isInteger(j))continue;
+    const time=(a.grid.downbeats[i]-c.t0)/(c.aRate?.rA??1);
+    const target=b.grid.downbeats[j]-b.grid.downbeats[c.f],q=time/c.Lo;
+    if(!(q>=.34&&q<=.83&&target>0&&Math.abs(integrate(c.rm,time)-target)<=.04))continue;
+    const phraseA=boundary(a,i),phraseB=boundary(b,j);
+    // Une section reste un indice, pas une détection de paroles. Réduire
+    // le temps passé dans les médiums si un couplet ou un refrain commence.
+    if(q<=.47&&(begins(b,j,['verse','chorus'])||begins(a,i,['break','outro']))){
+      const score=phraseA+phraseB-Math.abs(q-shape.mid);
+      if(score>midScore){midScore=score;cues.mid=time}
+    }
+    if(q<.66)continue;
+    const lowA=a.perBar?.lowActivity,lowB=b.perBar?.lowActivity;
+    const before=lowA?.[i-1],after=lowB?.[j];
+    if(after<.12||b.perBar?.barLUFS?.[j]<-48)continue;
+    // Favoriser le retour du grave de B ou la fin de celui de A. La
+    // proximité du profil tempère les changements quand les indices manquent.
+    const fall=clamp((before??0)-(lowA?.[i]??before??0));
+    const rise=clamp((after??0)-(lowB?.[j-1]??after??0));
+    const score=.40*phraseB+.32*phraseA+.28*rise+.20*fall+.20*(after??.5)
+      -2.2*Math.abs(q-(shape.pivot+.1));
+    if(score>bassScore){bassScore=score;cues.bass=time}
+  }
+  return cues.bass||cues.mid?cues:null;
+}
+export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,beat=.5,{preSec=3,dropTime=null,preferredSwap=null,cues=null}={}){
   const shape=SWEEP_PROFILES[Math.abs(profile)%SWEEP_PROFILES.length]||SWEEP_PROFILES[0];
   const smooth=q=>{q=clamp(q,0,1);return q*q*(3-2*q)};
   const P=Math.max(0,preSec),prep=Math.min(P,shape.prep),startHz=9000;
   // Une fréquence commune, une seule division spectrale. Les faders
   // ouvrent B tôt et terminent A tard : ils ne refont pas le partage EQ.
-  const pivot=clamp((preferredSwap??dropTime??L*shape.pivot)/L,.55,.72);
-  const endLow=Math.min(.87,pivot+.15);
-  const anchors=[[0,startHz],[shape.high,2600],[Math.min(shape.mid,pivot-.08),650],[pivot,150],[endLow,55],[1,25]];
+  const bass=cues?.bass>0?clamp(cues.bass/L,.66,.83):null;
+  const mid=cues?.mid>0?clamp(cues.mid/L,.34,.47):null;
+  // Le pivot classique à 150 Hz précède le vrai relais du grave. Ancrer
+  // 70 Hz sur l’attaque et garder la même courbe continue pour A et B.
+  const pivot=bass?clamp(bass-.10,.55,.72):clamp((preferredSwap??dropTime??L*shape.pivot)/L,.55,.72);
+  const high=mid?mid-clamp(4*beat/L,.10,.16):shape.high;
+  const anchors=[[0,startHz],[high,2600],[mid||Math.min(shape.mid,pivot-.08),650],[pivot,150]];
+  if(bass)anchors.push([bass,70],[bass+.05,55]);
+  else anchors.push([Math.min(.87,pivot+.15),55]);
+  anchors.push([1,25]);
   const hz=q=>{let i=1;while(i<anchors.length-1&&q>anchors[i][0])i++;
     const [a,x]=anchors[i-1],[b,y]=anchors[i],v=clamp((q-a)/(b-a),0,1);
     // Monotone cubic in log Hz. Adjacent bands share a slope at each anchor.
@@ -1343,7 +1389,11 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
     if(fixed){
       extra.sweepProfile=chooseSweepProfile(tech,seed,opts.profileStats,opts.recentProfiles,{clash:H.tier==='clash',calmB:!!F&&F.calmB>.3});extra.dominanceProfile=extra.sweepProfile%3;
       extra.sweepProfileName=SWEEP_PROFILES[extra.sweepProfile].name;
-      lead=applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat,{preSec:c.aRate?.P??0,dropTime:doubleDrop?.time});
+      if(opts.vocalOnly&&sync&&c.mode!=='echo'){
+        const cues=sweepLandmarks(a,b,c,SWEEP_PROFILES[extra.sweepProfile]);
+        if(cues)extra.sweepCues=cues;
+      }
+      lead=applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat,{preSec:c.aRate?.P??0,dropTime:doubleDrop?.time,cues:extra.sweepCues});
       extra.bands=false;extra.spectralSweep=true;
       delete extra.vox;delete extra.dynZone;delete extra.refSwitch;delete extra.allowBassOverlap;delete extra.cuts;
     }
@@ -1986,7 +2036,7 @@ export function energyRecoveryVariant(p){
   const effects=[...p.effects.filter(e=>e.type==='tempoBack'),{type:'bass',start:swap-half,end:swap+half}];
   let lead=null;
   if(p.fixedAutoMix){
-    lead=applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{preSec:p.preSec});
+    lead=applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{preSec:p.preSec,cues:p.sweepCues});
     for(const g of p.djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type});
   }
   return {...p,energyRecovery:true,djEntry:null,crossedSweep:false,technique:p.technique||'filter-blend',automation,bands:!p.fixedAutoMix,bandsHz:BANDS_HZ,
@@ -2018,8 +2068,12 @@ export function adaptRecoveryEnergy(p,aL,aR,offset,bL,bR,sr){
     return {...o,points:weights.map((q,i)=>Pt(L*i/n,Math.sqrt(a?1-q:q)))};
   });
   const effects=p.effects.map(e=>e.type==='bass'?{...e,start:swap-half,end:swap+half}:e);
-  const lead=p.fixedAutoMix?applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{preSec:p.preSec,preferredSwap:clamp(swap+L*.06,L*.55,L*.72)}):p.lead;
-  return {...p,automation,effects,lead,
+  // Un creux mesuré après calage prime sur les indices de l’analyse.
+  const preferredSwap=clamp(swap+L*.06,L*.55,L*.72);
+  const conflict=p.sweepCues?.bass!=null&&Math.abs(p.sweepCues.bass-(preferredSwap+L*.10))>L*.10;
+  const cues=conflict?(p.sweepCues.mid?{mid:p.sweepCues.mid}:null):p.sweepCues;
+  const lead=p.fixedAutoMix?applyFixedSweep(automation,effects,L,p.technique,p.sweepProfile??0,true,beat,{preSec:p.preSec,preferredSwap,cues}):p.lead;
+  return {...p,automation,effects,lead,...(p.sweepCues?{sweepCues:cues}:{}),
     explanation:[...p.explanation,'Le transfert des fréquences suit le niveau mesuré sur les deux titres calés.']};
 }
 // Un défaut de qualité de niveau n'annule pas un calage réellement vérifié.

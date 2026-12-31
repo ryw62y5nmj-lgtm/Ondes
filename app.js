@@ -1,8 +1,8 @@
-import {incomingVoice} from './vocal-source.js?v=2612312400';
-import {finishState,heardFinish,scratchProposal,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312400';
+import {incomingVoice,outgoingVoice} from './vocal-source.js?v=2612312401';
+import {finishState,heardFinish,scratchProposal,relayBars,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312401';
 import {readWordCues} from './ultra-wordplay.js?v=2612292500';
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
-import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312400';
+import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312401';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
@@ -14,10 +14,10 @@ import {SITE} from './config.js?v=2612201806';
 import {STRUCTURE_VERSION,detectMusicStructure} from './music-structure.js?v=2612292400';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612292400';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312400';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312401';
 import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612312300';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312400';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312400';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312401';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312401';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -58,7 +58,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612312400');
+  const worker=createEngine('engine-worker.js?v=2612312401');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -103,7 +103,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312400'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312401'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -269,7 +269,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612312400');
+  const meter=createEngine('engine-worker.js?v=2612312401');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -788,7 +788,7 @@ async function startTrack(i,pos=0,opts={}){
       }
       const gm=gmOn()&&restoreGrandMix(opts.mix.grandMixPrepared,P.sched);
       status(gm?'GrandMix et AutoMix conservés · lecture continue':'Mix préparé conservé · lecture continue');
-      if(gmOn()&&!gm&&!opts.mix.grandMixPrepared&&!opts.mix.vocalFallback)void queuePrep(gen,async signal=>{const worker=preparationEngine(gen,signal);try{await prepareGrandMix('mix conservé',signal,worker,{localOnly:true})}finally{worker.close()}});
+      if(gmOn()&&!gm&&!opts.mix.grandMixPrepared)void queuePrep(gen,async signal=>{const worker=preparationEngine(gen,signal);try{await prepareGrandMix('mix conservé',signal,worker,{localOnly:true})}finally{worker.close()}});
       return
     }
   }
@@ -813,13 +813,13 @@ function proposeFinish(i,j,minStart=0){
   return scratchProposal(S.tracks[i].analysis,S.tracks[j].analysis,S.previewFinishes||S.finishes,{minStart,grand:gmOn(),wordCues:S.tracks[i].wordCues});
 }
 
-// Une seule fenêtre vocale de B. Réserver le temps du fondu de secours et
+// Une fenêtre de B, puis celle de A pour un relais vérifié. Réserver du temps et
 // annuler la requête si la lecture ou la session qui l'a demandée disparaît.
 async function vocalFinish(i,j,A,B,c,proposal,remaining,{gen,signal,worker,deferStems}){
-  const owner=cacheUid(),track=S.tracks[j],control=new AbortController();
+  const owner=cacheUid(),track=S.tracks[j],current=S.tracks[i],control=new AbortController(),deadline=Date.now()+remaining*1000;
   const cancel=()=>control.abort();
   const cancelled=()=>control.signal.aborted||signal?.aborted||gen!==P.gen||
-    !gmOn()||cacheUid()!==owner||S.tracks[j]!==track;
+    !gmOn()||cacheUid()!==owner||S.tracks[j]!==track||S.tracks[i]!==current;
   if(!owner||cancelled())return null;
   signal?.addEventListener('abort',cancel,{once:true});
   const timer=setTimeout(cancel,remaining*1000);
@@ -827,9 +827,26 @@ async function vocalFinish(i,j,A,B,c,proposal,remaining,{gen,signal,worker,defer
     const stopped=new Promise(resolve=>control.signal.addEventListener('abort',()=>resolve(null),{once:true}));
     const separate=advancedSepFor('GrandMix',cancelled,control.signal,cloudQual());
     const voice=await Promise.race([stopped,incomingVoice({buffer:B.buffer,analysis:B.analysis,
-      wordCues:track.wordCues,separate,cancelled,remaining})]);
+      wordCues:track.wordCues,preferChorus:!!proposal.relay,separate,cancelled,remaining})]);
     if(!voice||cancelled())return null;
-    const res=await buildScratchTransition(c,worker,A.buffer,B.buffer,proposal,normGain(A.analysis),normGain(B.analysis),voice);
+    const bars=proposal.relay?relayBars(A.analysis,B.analysis,proposal,voice,c.sampleRate):[];
+    const left=(deadline-Date.now())/1000-4;
+    let outgoing=null;
+    if(bars.length&&left>=6){
+      // Si A tarde, B est déjà prêt pour la sortie scratch classique.
+      const optional=new AbortController(),abort=()=>optional.abort();
+      control.signal.addEventListener('abort',abort,{once:true});
+      const limit=setTimeout(abort,left*1000);
+      try{
+        const expired=new Promise(resolve=>optional.signal.addEventListener('abort',()=>resolve(null),{once:true}));
+        const stale=()=>optional.signal.aborted||cancelled();
+        outgoing=await Promise.race([expired,outgoingVoice({buffer:A.buffer,proposal,
+          separate:advancedSepFor('GrandMix',stale,optional.signal,cloudQual()),cancelled:stale,remaining:left})]);
+      }catch{outgoing=null}
+      finally{clearTimeout(limit);control.signal.removeEventListener('abort',abort)}
+    }
+    if(cancelled())return null;
+    const res=await buildScratchTransition(c,worker,A.buffer,B.buffer,proposal,normGain(A.analysis),normGain(B.analysis),voice,outgoing,bars);
     if(!res||cancelled()||(deferStems&&res.plan.clipStart<=curPos()+.35))return null;
     res.grandMixPrepared={kind:'vocal',owner,i,j};
     return res;
@@ -847,7 +864,7 @@ async function buildMix(i,j,planOpts={},buildOpts={}){
   if(S.finishes&&worker?.call&&!buildOpts.skipAdvanced){
     const proposal=proposeFinish(i,j,buildOpts.deferStems?curPos()+.8:0);
     if(proposal){
-      const remaining=buildOpts.deferStems?Math.min(50,proposal.start-curPos()-32):40;
+      const remaining=buildOpts.deferStems?Math.min(proposal.relay?70:50,proposal.start-curPos()-32):40;
       if(remaining>=1)try{
         voiceAttempted=true;
         const res=await vocalFinish(i,j,A,B,c,proposal,remaining,buildOpts);
@@ -925,8 +942,8 @@ async function prepareNextRun(o,gen,signal,worker){
       if(gen!==P.gen||signal.aborted)return;
       S.mix=null;showNone('Transition prête trop tard pour ce titre : enchaînement sans mélange.','Sans mix');prepLog('→ trop tard : enchaînement sans mélange');await scheduleGapless(j,gen,{trimTail:true});if(gen===P.gen&&!o.skipAdvanced){if(ultraOn())await prepareUltraMix(gen,signal,worker);else await prepareGrandMix('sans transition',signal,worker)};
     }else if(r.res.plan.scratch){status(uiPhrase('Cuts · Boucle · Scratch'));renderAll();return}
-    else{status('Prochain mix prêt');prepLog('→ mix prêt ('+r.res.plan.technique+')');if(r.res.vocalFallback)return;
-      if(o.skipAdvanced||r.res.plan.continuity){await enrichLocalMix(gen,signal,worker)}else await enrichPreparedMix(r.res,gen,signal,worker)}
+    else{status('Prochain mix prêt');prepLog('→ mix prêt ('+r.res.plan.technique+')');
+      if(r.res.vocalFallback||o.skipAdvanced||r.res.plan.continuity){await enrichLocalMix(gen,signal,worker)}else await enrichPreparedMix(r.res,gen,signal,worker)}
   }catch(e){if(gen!==P.gen)return;(e&&e.attemptLog?console.warn:console.error)(e);if(gen===P.gen){
     S.mix=null;if(await scheduleContinuityBackup(i,j,gen,signal,inten)){await enrichLocalMix(gen,signal,worker);return;}
     if(gen!==P.gen||signal.aborted)return;const refused=!!e.attemptLog;if(refused)recordAttempts(i,j,e.attemptLog);
@@ -982,7 +999,7 @@ function recordAutoMix(sc,now){
     const state=P.preview?(S.previewFinishes??={...S.finishes}):(S.previewFinishes||S.finishes);
     if(heardFinish(state,sc,now)&&!P.preview){
       S.finishes=state;S.previewFinishes=null;
-      ls('dj-finishes',state.regular+','+state.variant);
+      ls('dj-finishes',state.regular+','+state.variant+(state.relay?',1':''));
     }
   }
   const entry=sc?.plan?.djEntry,res=sc?.res;
@@ -1859,7 +1876,7 @@ async function tryMix(){
   const approved=S.mix,prepared=approved?.res?.grandMixPrepared;
   if(approved?.res.plan?.scratch&&(!prepared||(gmOn()&&prepared.owner===cacheUid()))&&!approved.res.finishHeard&&approved.i===i&&approved.j===S.nextIdx&&
      ready(approved.j)&&mixAllowed(i,approved.j)&&!ultraOn()){
-    return startTrack(i,Math.max(0,approved.res.plan.clipStart-2),{mix:approved.res,j:approved.j,keepNext:true,preview:true});
+    return startTrack(i,Math.max(0,approved.res.plan.clipStart-4*(approved.res.plan.beatSec||.5)),{mix:approved.res,j:approved.j,keepNext:true,preview:true});
   }
   // Seul le premier aperçu reprend le son encore inédit. Déplacer le
   // curseur garde toujours le rendu programmé, sans relancer de calcul.
@@ -1879,7 +1896,7 @@ async function tryMix(){
     S.loading=false;
     if(r.none){status('Transition impossible : '+r.none,true);renderAll();return}
     S.nextIdx=j;
-    const lead=r.res.plan.scratch?2:gmOn()?clamp(12*(r.res.plan.beatSec||.5)+3.5,8,16):8;
+    const lead=r.res.plan.scratch?4*(r.res.plan.beatSec||.5):gmOn()?clamp(12*(r.res.plan.beatSec||.5)+3.5,8,16):8;
     startTrack(i,Math.max(0,(r.res.plan.clipStart??r.res.plan.exit.time)-lead),{mix:r.res,j,keepNext:true,preview:true});
   }catch(e){if(gen===P.gen){S.loading=false;console.error(e);status((e&&e.attemptLog?'Transition refusée : ':'Lecture impossible. ')+(e.message||'Réessaie.'),true);renderAll()}}finally{worker.close()}})
 }
@@ -1953,7 +1970,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312400')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312401')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,vocalOnly:true,...history,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})
@@ -1989,8 +2006,10 @@ function renderMix(){
   }
   if(m.res.plan.scratch){
     const p=m.res.plan;
-    resetPlanView(uiPhrase('Cuts · Boucle · Scratch'),uiPhrase('Avec GrandMix, les cuts, boucles et scratchs utilisent uniquement la voix du titre suivant, graves coupés.'));
-    $('overlapDuration').textContent=uiPhrase(p.beats===8?'Sortie sur 8 temps':'Sortie sur 4 temps');
+    resetPlanView(uiPhrase(p.relay?'Relais vocal':'Cuts · Boucle · Scratch'),p.relay?
+      uiPhrase('La voix du titre suivant prend le relais avant la coupure et le départ en boucle.'):
+      uiPhrase('Avec GrandMix, les cuts, boucles et scratchs utilisent uniquement la voix du titre suivant, graves coupés.'));
+    $('overlapDuration').textContent=uiPhrase(p.beats===16?'Sortie sur 16 temps':p.beats===8?'Sortie sur 8 temps':'Sortie sur 4 temps');
     $('loopCount').textContent=String(p.effects.filter(e=>e.kind==='loop').length);
     $('graphLabel').textContent=uiPhrase('Cuts · Boucle · Scratch');
     $('exportClip').disabled=!DL;
@@ -2159,7 +2178,7 @@ function paintGraph(g,plan,w,h,d){
       g.fillStyle=side==='A'?'#76ddf8':'#ffa56f';
       g.fillRect(x(a),h*(side==='A'?.26:.76),x(b)-x(a),h*.17);
     };
-    block(0,plan.Lo,'A');
+    block(0,plan.relay?.cut[0]??plan.Lo,'A');
     for(const e of plan.effects)block(e.start,e.end,'B');
     block(plan.Lo,plan.T,'B');return;
   }

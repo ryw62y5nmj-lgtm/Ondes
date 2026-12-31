@@ -5,17 +5,25 @@ const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
 
 // Les sections et le spectre servent à choisir l'extrait à séparer.
 // Ils ne permettent pas, à eux seuls, de conclure à la présence de chant.
-function voiceWindow(a,wordCues,duration){
+function voiceWindow(a,wordCues,duration,preferChorus){
   const first=Math.max(0,a?.audible?.start??0),end=Math.min(duration,a?.audible?.end??duration);
   if(!(end-first>=14))return null;
   const grid=a?.grid,db=grid?.downbeats||[],per=a?.perBar;
   const span=Math.min(end-first,grid?.beatBPM>0?clamp(8*240/grid.beatBPM,14,21):18);
+  const sections=Array.isArray(a?.structure?.sections)?a.structure.sections.filter(Boolean):[];
+  if(preferChorus){
+    // Ces bornes sont en secondes dans le titre. L'analyse fournit aussi des
+    // indices de mesure, qui ne sont pas des positions dans le tampon audio.
+    const chorus=sections.filter(s=>s.label==='chorus'&&Number.isFinite(s.confidence)&&s.confidence>=.65&&
+      Number.isFinite(s.start)&&Number.isFinite(s.end)&&s.start>=0&&Math.min(end,s.end)-Math.max(first,s.start)>=1)
+      .sort((a,b)=>a.start-b.start)[0];
+    if(chorus)return {start:clamp(chorus.start-.5,first,end-span),span,chorus};
+  }
   const last=Math.min(end-span,first+Math.min(52,(end-first)*.4));
   const starts=new Set([first]);
   const add=t=>{if(Number.isFinite(t))starts.add(clamp(t,first,last))};
   const words=(Array.isArray(wordCues)?wordCues:[]).filter(w=>Number.isFinite(w?.at)&&w.at>=first&&w.at<=last+span);
   if(words.length)add(words[0].at-1);
-  const sections=a?.structure?.sections??[];
   for(const s of sections)if(s.confidence>=.6&&s.start<=last+span)add(s.start-.5);
   const bars=[];
   for(let i=0;i<db.length&&db[i]<last+span;i++){
@@ -97,13 +105,15 @@ function isolated(stems,L,R,sr){
   return !filteredCopy(L,stems.vocals.L,sr)&&!filteredCopy(R,stems.vocals.R,sr);
 }
 
-export async function incomingVoice({buffer,analysis,wordCues,separate,cancelled=()=>false,remaining=120}={}){
+function validRequest(buffer,separate,cancelled,remaining){
   const sr=buffer?.sampleRate,n=buffer?.length;
-  if(typeof separate!=='function'||!Number.isInteger(sr)||sr<4000||sr>192000||
-    !Number.isSafeInteger(n)||n<14*sr||!(buffer.numberOfChannels>=1)||!(remaining>=1)||cancelled())return null;
-  const window=voiceWindow(analysis,wordCues,n/sr);
-  if(!window)return null;
-  const count=Math.floor(window.span*sr),start=Math.min(n-count,Math.round(window.start*sr));
+  return typeof separate==='function'&&Number.isInteger(sr)&&sr>=4000&&sr<=192000&&
+    Number.isSafeInteger(n)&&n>=14*sr&&buffer.numberOfChannels>=1&&typeof buffer.getChannelData==='function'&&
+    remaining>=1&&!cancelled();
+}
+
+async function separateWindow(buffer,start,count,separate,cancelled,remaining,accept){
+  const sr=buffer.sampleRate;
   // Garder le tampon original et les pistes éventuellement en cache intacts,
   // même si le worker de rendu transfère ses deux canaux.
   const L=buffer.getChannelData(0).slice(start,start+count);
@@ -113,6 +123,63 @@ export async function incomingVoice({buffer,analysis,wordCues,separate,cancelled
   if(!(power>count*1e-8)||!Number.isFinite(power)||cancelled())return null;
   let stems;
   try{stems=await separate(L,R,sr,Math.min(120,remaining))}catch{return null}
-  if(cancelled()||!isolated(stems,L,R,sr))return null;
+  if(cancelled()||!isolated(stems,L,R,sr)||(accept&&!accept(stems,L,R)))return null;
   return {L:stems.vocals.L.slice(),R:stems.vocals.R.slice(),offset:start/sr};
+}
+
+export async function incomingVoice({buffer,analysis,wordCues,preferChorus=false,separate,cancelled=()=>false,remaining=120}={}){
+  if(!validRequest(buffer,separate,cancelled,remaining))return null;
+  const sr=buffer.sampleRate,n=buffer.length,window=voiceWindow(analysis,wordCues,n/sr,preferChorus);
+  if(!window)return null;
+  const count=Math.floor(window.span*sr),start=Math.min(n-count,Math.round(window.start*sr));
+  const voice=await separateWindow(buffer,start,count,separate,cancelled,remaining);
+  if(voice&&window.chorus)voice.chorus=[Math.max(0,window.chorus.start-voice.offset),
+    Math.min(count/sr,window.chorus.end-voice.offset)];
+  return voice;
+}
+
+// Vérifier le passage exact du relais. Un couplet actif dix secondes avant
+// une outro instrumentale ne justifie pas d'enlever la voix sur cette outro.
+function audibleRelay({vocals:v,drums,bass,other},L,R,sr,lo,hi){
+  const hop=Math.round(.05*sr),frames=hi-lo;
+  let active=0,bed=0,master=0,voice=0,cross=0,error=0;
+  for(let i=lo;i<hi;i+=hop){
+    const stop=Math.min(i+hop,hi),n=stop-i;
+    let m=0,w=0,a=0;
+    for(let k=i;k<stop;k++){
+      const l=v.L[k],r=v.R[k];
+      m+=L[k]**2+R[k]**2;
+      w+=l*l+r*r;
+      a+=(L[k]-l)**2+(R[k]-r)**2;
+      cross+=l*L[k]+r*R[k];
+      error+=(L[k]-l-drums.L[k]-bass.L[k]-other.L[k])**2+
+        (R[k]-r-drums.R[k]-bass.R[k]-other.R[k])**2;
+    }
+    if(w>=Math.max(2*n*.006**2,.025*m))active+=n;
+    if(a>=Math.max(2*n*.006**2,.04*m))bed+=n;
+    master+=m;voice+=w;
+  }
+  return active>=Math.max(.15*sr,.12*frames)&&bed>=.5*frames&&
+    error<=master*.001&&cross*cross<.995*master*voice;
+}
+
+export async function outgoingVoice({buffer,proposal,separate,cancelled=()=>false,remaining=120}={}){
+  if(!validRequest(buffer,separate,cancelled,remaining))return null;
+  const sr=buffer.sampleRate,n=buffer.length;
+  if(!Number.isFinite(proposal?.start)||!Number.isFinite(proposal.end))return null;
+  const lo=Math.round(proposal.start*sr),hi=Math.round(proposal.end*sr);
+  if(lo<0||hi>n||hi-lo<.15*sr)return null;
+  const margin=Math.ceil(.1*sr),left=Math.max(0,lo-margin),right=Math.min(n,hi+margin);
+  const count=Math.min(n,Math.max(16*sr,right-left));
+  if(count>18*sr)return null;
+  // Sur quatre mesures, le chant de B occupe les deux mesures centrales.
+  const grid=proposal.beats;
+  const from=grid?.length===17?Math.round(grid[4]*sr):lo;
+  const to=grid?.length===17?Math.round(grid[12]*sr):hi;
+  if(!(from>=lo&&to<=hi&&to-from>=.15*sr))return null;
+  // Centrer les gestes, puis décaler la prise entière si le morceau finit
+  // avant la fin de la fenêtre. Aucune extrapolation au-delà du fichier.
+  const start=clamp(Math.round((left+right-count)/2),0,n-count);
+  return separateWindow(buffer,start,count,separate,cancelled,remaining,
+    (stems,L,R)=>audibleRelay(stems,L,R,sr,from-start,to-start));
 }
