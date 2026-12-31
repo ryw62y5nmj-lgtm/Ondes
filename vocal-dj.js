@@ -216,7 +216,7 @@ function gesture(e,cue,v,disc,sr){
   return out;
 }
 
-export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,words,bBeat,relay}={}){
+export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,words,bBeat,relay,returnToA=false}={}){
   if(!Number.isInteger(sr)||sr<4000||sr>192000||![0,1,2].includes(variant)||
      ![L,R,vL,vR].every(x=>x instanceof Float32Array)||L.length!==R.length||
      vL.length!==vR.length||vL.length<.28*sr||vL.length>30*sr)return fail('voix séparée indisponible');
@@ -231,7 +231,7 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   const band=x=>zpf(zpf(x,'highpass',265,sr),'lowpass',Math.min(3900,sr*.4),sr,1);
   const mid={L:band(L),R:band(R)};
   const originalClicks=clickRate(L,R,sr);
-  if(relay&&times.length===17){
+  if(relay&&!returnToA&&times.length===17){
     const swap=prepareRelay(base,v,sr,level,times,relay);
     if(swap){
       const plan=phrase(times,sr,variant,mid,null,false,bBeat,true);
@@ -249,13 +249,13 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   // rendu est refusé, sans nouvelle séparation ni assouplissement des seuils.
   let result;
   for(const cue of cues){
-    result=renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks);
+    result=renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,null,returnToA);
     if(result.ok)break;
   }
   return result;
 }
 
-function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swap){
+function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swap,returnToA=false){
   const {L,R}=base;
   // Filtrage anti-repliement avant le balayage, seulement pour la tête mobile.
   const from=Math.max(0,cue.at-Math.round(.015*sr));
@@ -290,11 +290,17 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swa
   }
   if(swap)events.push({source:'B',stem:'vocals',kind:'vocal',technique:swap.chorus?'chorus':'relay',
     start:swap.start/sr,end:swap.stop/sr,src:swap.grid[0],grid:swap.grid,dest:swap.dest});
-  out.L[L.length-1]=out.R[L.length-1]=0;
-  for(let i=1;i<.008*sr;i++){
-    const j=L.length-1-i,g=smooth(i/(.008*sr));
-    out.L[j]*=g;out.R[j]*=g;
-  }
+  // Avant AutoMix, rendre la main au signal natif de A sur le dernier
+  // mouvement, sans le fondu au silence réservé au départ direct de B.
+  const release=Math.round((returnToA?.036:.008)*sr);
+  const releaseEnd=()=>{
+    for(let i=0;i<release;i++){
+      const j=L.length-1-i,g=smooth(i/release);
+      out.L[j]=out.L[j]*g+(returnToA?L[j]*(1-g):0);
+      out.R[j]=out.R[j]*g+(returnToA?R[j]*(1-g):0);
+    }
+  };
+  releaseEnd();
   const peak=estimatedTruePeak(out.L,out.R);
   if(!Number.isFinite(peak))return fail('signal non fini');
   if(peak>PEAK_CEILING){
@@ -306,6 +312,7 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swa
       const j=from+i,t=smooth(i/lead);
       out.L[j]=L[j]+t*(out.L[j]-L[j]);out.R[j]=R[j]+t*(out.R[j]-R[j]);
     }
+    if(returnToA)releaseEnd();
     if(reduction<.66||estimatedTruePeak(out.L,out.R)>PEAK_CEILING+1e-6)return fail('crête excessive');
   }
   if(clickRate(out.L,out.R,sr)-originalClicks>1.2)return fail('craquements ajoutés');

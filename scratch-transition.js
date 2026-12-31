@@ -3,22 +3,27 @@
 import {estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
 import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
 import {structureBoundary} from './music-structure.js?v=2612292400';
-import {harmony} from './engine.js?v=2612312401';
+import {harmony} from './engine.js?v=2612312402';
 import {entryGrid} from './dj-entry.js?v=2612312300';
 
 export function finishState(saved){
-  const [count,variant,relay]=String(saved??'').split(',').map(Number);
-  return {...(relay===1?{relay:true}:{}),regular:[0,1,2].includes(count)&&saved?count:null,variant:[0,1,2].includes(variant)?variant:-1};
+  const [count,variant,relay,run]=String(saved??'').split(',').map(Number);
+  return {...(count===0&&saved?{streak:run===2?2:1}:{}),...(relay===1?{relay:true}:{}),regular:[0,1,2].includes(count)&&saved?count:null,variant:[0,1,2].includes(variant)?variant:-1};
 }
 
 // Une préparation, une suppression ou un déplacement ne valent pas une écoute.
 export function heardFinish(state,sc,now){
   if(!state||!sc?.res||sc.kind!=='mix'||!sc.plan||sc.plan.ultra||sc.res.finishHeard)return false;
+  // Un préambule effectivement entendu compte aussi, même si le fondu
+  // qui le suit est un AutoMix classique. Un déplacement n'est pas une écoute.
+  const lead=sc.res.grandMixPrepared?.gm?.vocalLead;
   const first=sc.plan.scratch?(sc.plan.effects.find(e=>e.kind==='scratch')||sc.plan.effects[0]).end:Math.min(1,sc.plan.T);
   if(!(now>=sc.tClip+first))return false;
   sc.res.finishHeard=true;
-  if(sc.plan.scratch){state.regular=0;state.variant=sc.plan.variant;state.relay=!!sc.plan.relay}
-  else state.regular=Math.min(2,(state.regular??0)+1);
+  if(sc.plan.scratch||lead&&sc.res.leadPlayed){
+    state.streak=state.regular===0?2:1;
+    state.regular=0;state.variant=sc.plan.scratch?sc.plan.variant:lead.variant;state.relay=!!sc.plan.relay;
+  }else{state.streak=0;state.regular=Math.min(2,(state.regular??0)+1)}
   return true;
 }
 
@@ -51,7 +56,7 @@ function incomingPulse(grid,entry){
 }
 
 export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wordCues}={}){
-  if(!a||!b||!state||state.regular===0||ultra||a.profile?.speech||b.profile?.speech)return null;
+  if(!a||!b||!state||(state.regular===0&&(!grand||state.streak!==1||state.relay))||ultra||a.profile?.speech||b.profile?.speech)return null;
   const g=a.grid,entry=b.audible?.start??0;
   if(!(g?.confidence>=.56)||g.tempoStatus==='unknown'||b.fadeIn?.end-entry>2||
      !(b.durationSec-entry>=3)||!(b.grid?.confidence>=.4)||b.grid.tempoStatus==='unknown')return null;
@@ -102,9 +107,12 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wo
         bars===4&&Math.max(boundary(bar-2),boundary(bar-3))>.58;
       const score=.35*activity+.35*attack+.15*bass+.15*g.confidence+
         (grand?.04:0)-.5*Math.abs(relation.gap);
-      const ready=state.regular===2&&!percussive&&g.confidence>=.8&&b.grid.confidence>=.75&&
-        Math.max(attack,bass)>=.46&&activity>=.46&&Math.abs(relation.gap)<.04&&key.score>=.85;
-      if(!(score>=(ready?.575:.60))||interrupted)continue;
+      // La basse et le nombre d'attaques de la toute première mesure de B
+      // ne prédisent pas seuls la qualité d'un scratch pris dans son refrain.
+      const steady=grand&&n>=8&&g.confidence>=.7&&b.grid.confidence>=.6&&
+        activity>=.45&&Math.max(attack,bass)>=.36&&Math.abs(relation.gap)<=.10;
+      const threshold=steady?(state.regular===0?.56:.49):.60;
+      if(!(score>=threshold)||interrupted||state.regular===0&&(!steady||percussive))continue;
       // Une frontière plus forte une mesure avant la fin ne suffit pas
       // à sacrifier la dernière mesure lorsqu'elle reste exploitable.
       const rank=score+.18*ends+.12*begins+(n===16?.22:n===8?.09:0)-.06*(end-t)/step;
@@ -321,3 +329,73 @@ export function scratchPosition(plan,dt){
 const vocalLabels={chorus:'Refrain',relay:'Relais vocal','punch-in':'Punch-in',transformer:'Cut transformer',chirp:'Chirp scratch',
   'one-click flare':'Flare scratch','double flare':'Double flare',roll:'Boucle resserrée'};
 export const scratchLabel=e=>vocalLabels[e.technique]||'Voix';
+
+// Si une entrée directe de B couperait son introduction ou exigerait un
+// saut de tempo, seul le geste vocal suit A, juste avant le fondu validé.
+// Aucun déplacement de l'entrée de B, aucune déformation de la piste A.
+export function vocalLeadProposal(a,b,plan,state,wordCues,earliest=0){
+  const grid=a?.grid,stop=plan?.clipStart??plan?.exit?.time;
+  if(!state||!plan?.vocalOnly||!Number.isFinite(stop)||plan.scratch||plan.ultra||
+      state.regular===0&&(state.streak!==1||state.relay)||
+      a.profile?.speech||b.profile?.speech||!(b.durationSec>=14)||
+      !(grid?.confidence>=.64)||grid.tempoStatus==='unknown')return null;
+  const beats=entryGrid(grid),db=grid.downbeats||[];
+  const startMin=Math.max(earliest,a.audible?.start??0,stop-10);
+  let choice=null,top=-Infinity;
+  for(let k=beats.length-1;k>=4;k--){
+    const end=beats[k];
+    if(end>stop)continue;
+    if(end<stop-4)break;
+    const bar=db.findLastIndex(d=>Math.abs(d-end)<.032);
+    if(bar<1)continue;
+    for(const n of [8,4]){
+      if(k<n)continue;
+      const slice=beats.slice(k-n,k+1),start=slice[0],step=(end-start)/n;
+      if(!(start>=startMin&&step>=.245&&step<=.92)||stop-end>5*step||
+          slice.some((t,i)=>!Number.isFinite(t)||i&&Math.abs(t-slice[i-1]-step)>.14*step))continue;
+      const two=n===8&&beats===grid.beats,first=bar-(two?2:1);
+      const boundary=i=>Math.max(a.perBar?.phraseStrength?.[i]??0,structureBoundary(a,i));
+      if(first<0||two&&boundary(bar-1)>.48||Math.abs(db[first]-start)>.04)continue;
+      const energy=Math.min(a.perBar?.activity?.[first]??.5,a.perBar?.activity?.[bar-1]??.5);
+      if(energy<.45||a.perBar?.barLUFS?.[bar-1]<-45)continue;
+      const words=Array.isArray(wordCues)?wordCues.filter(w=>w.at<end&&w.end>start&&w.end>w.at)
+        .map(w=>[w.at-start,w.end-start]):[];
+      const occupancy=words.reduce((s,[x,y])=>s+Math.min(y,end-start)-Math.max(0,x),0)/(end-start);
+      if(occupancy>.42)continue;
+      const score=energy+.25*(n===8)+.12*boundary(bar)-.08*(stop-end)/step-occupancy;
+      if(score<=top)continue;
+      top=score;
+      choice={lead:true,start,end,stop,beats:slice,words,variant:(state.variant+1)%3,
+        percussive:harmony(a,b).score<.6};
+    }
+  }
+  return choice;
+}
+
+export async function buildVocalLead(ctx,worker,A,B,p,gain,voice){
+  const sr=ctx.sampleRate,start=Math.round(p.start*sr),end=Math.round(p.end*sr),stop=Math.round(p.stop*sr);
+  if(!voice?.L?.length||voice.L.length!==voice.R?.length||A.sampleRate!==sr||
+     start<0||stop>A.length||stop<end||end<=start)return null;
+  const times=p.beats.map(t=>(Math.round(t*sr)-start)/sr);
+  const L=excerpt(A,0,start,end,gain),R=excerpt(A,1,start,end,gain);
+  const vL=voice.L.slice(),vR=voice.R.slice();
+  const r=await worker.call({op:'scratchOut',returnToA:true,sr,times,L,R,vL,vR,words:p.words,
+    percussive:p.percussive,variant:p.variant},[L.buffer,R.buffer,vL.buffer,vR.buffer]);
+  if(!r.rendered||!r.events?.some(e=>e.kind==='scratch')||r.L.length!==end-start||r.R.length!==end-start||
+     r.events.some(e=>e.source!=='B'||e.stem!=='vocals'||!(e.start>=0&&e.start<e.end&&e.end<=times.at(-1))))return null;
+  const buffer=ctx.createBuffer(2,stop-start,sr);
+  for(let c=0;c<2;c++){
+    const dst=channel(buffer,c);
+    dst.set(c?r.R:r.L);
+    if(stop>end)dst.set(excerpt(A,c,end,stop,gain),end-start);
+  }
+  const T=(stop-start)/sr,gestureStart=r.events[0].start,gestureEnd=times.at(-1);
+  const gm={v:2,recovery:true,integrated:true,localPerformance:true,placement:'before',
+    w0:0,w1:T,T,beatT:times,beat:gestureEnd/(times.length-1),autoStart:T,cuts:[],
+    gestureStart,gestureEnd,displayStart:start/sr,displayEnd:stop/sr,
+    gestureSourceStart:start/sr+gestureStart,gestureSourceEnd:end/sr,
+    stages:r.events.map(e=>({t0:e.start,t1:e.end,src:{other:'A',drums:'A',bass:'A',vocals:0}})),
+    donors:[{name:B.name,roles:['vocals']}],vocalLead:{events:r.events,variant:r.variant,offset:voice.offset}};
+  return {kind:'integrated',gm,metrics:{events:r.events.length},buffer,gainApplied:true,
+    start:start/sr,clipT0:0,audibleOffset:-T,endOffset:0};
+}

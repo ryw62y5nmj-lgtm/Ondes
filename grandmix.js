@@ -479,6 +479,11 @@ export function gmGains(gm,t){
 }
 // texte de l'étape en cours (affichage)
 export function gmScene(gm,t){
+  if(gm.vocalLead){
+    const fx=gm.vocalLead.events.find(e=>e.start<=t&&t<e.end);
+    return fx?.kind==='scratch'?'Scratch · Voix B':fx?.kind==='loop'?'Boucle resserrée · Voix B':
+      fx?'Cut · Voix B':'Morceau original';
+  }
   if(gm.remix){
     const p=gm.remix;
     if(t<p.start)return 'Morceau original';
@@ -733,8 +738,12 @@ async function localEntry({engine,a,b,plan,donor,entry,beatT,downbeats,until,L,R
   let stop=times.length-1;
   while(stop>=4&&!downbeats?.some(t=>Math.abs(t-times[stop])<.025))stop--;
   const bar=stop>=4?times.slice(0,stop+1):times;
-  const size=bar.length>=9&&bar.at(-1)-bar.at(-9)<=5.6?8:4;
-  const drums=stop>=4&&sr===bsr&&!history.slice(-2).includes('drumSwap')&&
+  // Un Drum Swap est le seul repli instrumental autorisé en mode vocal.
+  // Changer de mesure plutôt que le bannir après une première réussite.
+  const repeatSwap=plan?.vocalOnly&&plan.align&&history.slice(-2).includes('drumSwap');
+  if(repeatSwap&&starts.length>1)starts.push(starts.shift());
+  const size=!(repeatSwap&&history.at(-1)==='drumSwap')&&bar.length>=9&&bar.at(-1)-bar.at(-9)<=5.6?8:4;
+  const drums=stop>=4&&sr===bsr&&(repeatSwap||!history.slice(-2).includes('drumSwap'))&&
     [a,b].every(t=>t?.grid?.confidence>=.65&&trusted(t))&&grandMixTempoAllowed(tempoFit(a,b,plan),plan);
   const places=bar.slice(-9);
   const index=(track,t)=>Math.max(0,nearestIdx(track?.grid?.downbeats||[],t));
@@ -746,7 +755,9 @@ async function localEntry({engine,a,b,plan,donor,entry,beatT,downbeats,until,L,R
     exitBar:Math.max(0,index(a,plan?.exit?.time||0)-size/4)});
   // Quand un échange a déjà occupé l'une des deux dernières entrées,
   // préférer les deux gestes distincts avant de proposer leur combinaison.
-  if(plan?.vocalOnly&&!drums)return {ok:false,why:'aucun échange de batterie disponible'};
+  if(plan?.vocalOnly&&!drums)return {ok:false,why:stop<4?'préambule sans mesure complète':
+    ![a,b].every(t=>t?.grid?.confidence>=.65&&trusted(t))?'grille de batterie incertaine':
+    !grandMixTempoAllowed(tempoFit(a,b,plan),plan)?'tempo incompatible':'aucun échange de batterie disponible'};
   const families=plan?.vocalOnly?[]:protect?['cuts']:[...LOCAL_GM_PATTERNS].sort((x,y)=>{
     const rank=f=>4*Number(f===history.at(-1))+2*Number(f===history.at(-2))+
       Number(f==='combo'&&history.slice(-2).includes('drumSwap'))-.5*Number(f===preferred?.family);
@@ -755,7 +766,7 @@ async function localEntry({engine,a,b,plan,donor,entry,beatT,downbeats,until,L,R
   const variant=preferred?.variant??((recentEntryVariant??-1)+1)%3;
   // Au plus deux recherches d'isolation. Si les deux échouent, reprendre
   // les attaques de B sans filtrage sur une fenêtre déjà décodée.
-  const attempts=starts.map((start,i)=>({start,swap:drums&&i<2,drumsOnly:drums&&i===0&&starts.length>1}));
+  const attempts=starts.map((start,i)=>({start,swap:drums&&(i<2||plan?.vocalOnly),drumsOnly:drums&&i===0&&starts.length>1}));
   if(attempts[0]?.drumsOnly)attempts.push({start:starts[0],swap:false});
   let result;
   for(const {start,swap,drumsOnly} of attempts){
