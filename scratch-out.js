@@ -5,28 +5,64 @@ import {estimatedTruePeak,PEAK_CEILING,strongOnsets,zpf} from './dsp.js?v=261229
 const fail=why=>({ok:false,why});
 const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
 function smooth(t){t=clamp(t,0,1);return t*t*(3-2*t)}
-// Quatre échanges (départ, durée en temps), une boucle qui se resserre,
-// puis le dernier retour de main sur le départ de B.
-const phrases={
-  8:[
-    {calls:[[1,.5],[2.5,.75],[4,.5],[5,.75]],loop:6,steps:[.5,.5,.25,.25]},
-    {calls:[[.5,.5],[1.5,.5],[3,.5],[4.5,.75]],loop:5.5,steps:[.5,.5,.5,.25,.25]},
-    {calls:[[1.5,.5],[2,.75],[3.5,.5],[4.5,.5]],loop:6,steps:[.5,.25,.25,.25,.25]}
-  ],
-  4:[
-    {calls:[[.5,.25],[1,.5],[1.5,.25],[2,.5]],loop:2.5,steps:[.5,.25,.25]},
-    {calls:[[.25,.25],[.75,.5],[1.25,.25],[1.75,.5]],loop:2.25,steps:[.5,.5,.25]},
-    {calls:[[.5,.25],[.75,.5],[1.5,.25],[2,.5]],loop:2.5,steps:[.5,.25,.25]}
-  ]
-};
+// Une seule question/réponse, reprise au même endroit dans la mesure
+// suivante. Sur quatre temps, les deux réponses se suivent à un temps d'écart.
+// Le premier appui et l'espace avant le rappel restent à la platine A.
+const figures={8:[1,.5,.75],4:[.5,.75,1]};
 function score(beats,variant,percussive){
-  const {calls,loop,steps}=phrases[beats][variant];
-  // En cas d'accords éloignés, ne citer que l'attaque de B entre deux retours de A.
-  const events=calls.map(([q,d],i)=>({q,d:percussive&&i%2===0 ? .25 : d,kind:i%2?'scratch':'cut'}));
-  let pos=loop;
-  for(const d of steps){events.push({q:pos,d,kind:'loop'});pos+=d}
+  const events=[],step=beats===8?4:1;
+  let pos=beats===8?6:2.5;
+  const q=figures[beats][variant],cut=beats===8&&!percussive?.5:.25;
+  const hand=beats===8?.5:.25;
+  // Enchaîner la prise et la réponse sans réintroduire un bout de mot
+  // entre elles. Si un seul quart de temps reste avant la boucle, le jouer
+  // en entier dans le retour de main, sur les deux réponses.
+  const gap=pos-(q+step+cut+hand);
+  for(const offset of [0,step]){
+    events.push({q:q+offset,d:cut,kind:'cut'});
+    events.push({q:q+offset+cut,d:hand+(gap===.25?.25:0),kind:'scratch'});
+  }
+  for(const d of beats===8?[.5,.5,.25,.25]:[.5,.25,.25]){
+    events.push({q:pos,d,kind:'loop'});pos+=d;
+  }
   events.push({q:pos,d:beats-pos,kind:'scratch'});
   return events;
+}
+
+// Évaluer les deux emplacements ensemble. Une tenue dans le médium
+// (parole, chant, instrument) coûte plus cher à masquer qu'un bref accent.
+// L'historique ne départage que des écarts de niveau peu perceptibles.
+function placeFigure(a,sr,times,preferred,percussive,words){
+  const beats=times.length-1,at=clock(times,sr,a.L.length,score(beats,0,false));
+  const mid=x=>zpf(zpf(x,'highpass',260,sr),'lowpass',Math.min(3400,sr*.4),sr);
+  const band={L:mid(a.L),R:mid(a.R)};
+  const levels=Array.from({length:beats*4},(_,i)=>{
+    const start=at(i/4),end=at((i+1)/4),split=Math.round((start+end)/2);
+    return .65*Math.min(rms(band,start,split),rms(band,split,end))+.35*rms(band,start,end);
+  });
+  const costs=figures[beats].map((_,v)=>{
+    const events=score(beats,v,percussive);
+    // Seules les frontières entre le son direct et le motif peuvent
+    // couper un mot en deux. Ignorer les jointures internes du motif.
+    if(words?.length){
+      for(let i=0;i<events.length;i++){
+        const {q,d}=events[i];
+        const edges=[];
+        if(!i||events[i-1].q+events[i-1].d<q)edges.push(q);
+        if(events[i+1]?.q>q+d)edges.push(q+d);
+        if(edges.some(pos=>{
+          const t=at(pos)/sr;
+          return words.some(([start,end])=>start+.025<t&&t<end-.025);
+        }))return Infinity;
+      }
+    }
+    const spans=events.slice(0,4).map(({q,d})=>
+      levels.slice(4*q,4*(q+d)).reduce((sum,x)=>sum+x,0)/(4*d));
+    return spans.reduce((s,x)=>s+x,0)/4+.6*Math.max(...spans);
+  });
+  const best=Math.min(...costs);
+  if(!Number.isFinite(best))return -1;
+  return costs[preferred]<=best*1.08+1e-6?preferred:costs.indexOf(best);
 }
 
 // Conserver tous les appuis de A tant qu'on le réentend. Sur la partie où
@@ -100,7 +136,7 @@ function scratch({x,at},n,sr,shape){
   return {L,R};
 }
 
-export function renderScratchOut({L,R,bL,bR,sr,times,variant=0,bBeat,entryLocked=false,percussive=false}={}){
+export function renderScratchOut({L,R,bL,bR,sr,times,variant=0,bBeat,autoPhrase=false,words,entryLocked=false,percussive=false}={}){
   if(!Number.isInteger(sr)||sr<4000||sr>192000||![0,1,2].includes(variant)||
       ![L,R,bL,bR].every(x=>x instanceof Float32Array)||L.length!==R.length||
       bL.length!==bR.length||bL.length<.09*sr)return fail('audio insuffisant');
@@ -121,7 +157,12 @@ export function renderScratchOut({L,R,bL,bR,sr,times,variant=0,bBeat,entryLocked
   const best=srcA.score>srcB.score?srcA:srcB;
   if(best.score<Math.max(.0005,level*.04))return fail('prise de scratch trop faible');
   const out={L:L.slice(),R:R.slice()},events=[],beats=times.length-1;
+  if(autoPhrase)variant=placeFigure(a,sr,times,variant,percussive,words);
+  if(variant<0)return fail('aucun emplacement sans couper un mot');
   const phrase=score(beats,variant,percussive);
+  // Conserver le même timbre sur les trois retours du disque. B intervient
+  // à la place de A seulement si la prise de A est trop faible.
+  const reply=srcA.score>=best.score*.44?srcA:srcB;
   const period=Number.isFinite(bBeat)&&bBeat>=.16&&bBeat<=1.6?bBeat:null;
   const sample=clock(times,sr,L.length,phrase,period);
   const attacks=strongOnsets(b.L,b.R,sr);
@@ -139,10 +180,9 @@ export function renderScratchOut({L,R,bL,bR,sr,times,variant=0,bBeat,entryLocked
     const span=sample(q+d)-first;
     const n=direct?Math.min(span,b.L.length-cue.at):span;
     if(kind==='loop'&&n<span)return fail('prise trop courte pour la boucle');
-    const preferred=i===3||(last&&percussive)?srcA:srcB;
-    const source=direct?cue:preferred.score>=best.score*.44?preferred:best;
+    const source=direct?cue:reply;
     const take=direct?{L:b.L.subarray(cue.at,cue.at+n),R:b.R.subarray(cue.at,cue.at+n)}:
-      scratch(source,n,sr,(variant+(last?2:i>>1))%3);
+      scratch(source,n,sr,last?2:0);
     const power=rms(take);
     if(!(power>1e-5))return fail('prise silencieuse');
     const local=.65*level+.35*clamp(rms(a,first,first+n),level*.65,level*1.35);

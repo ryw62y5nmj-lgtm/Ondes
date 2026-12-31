@@ -1,4 +1,4 @@
-import {finishState,heardFinish,scratchProposal,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312200';
+import {finishState,heardFinish,scratchProposal,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312300';
 import {readWordCues} from './ultra-wordplay.js?v=2612292500';
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
 import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312100';
@@ -13,10 +13,10 @@ import {SITE} from './config.js?v=2612201806';
 import {STRUCTURE_VERSION,detectMusicStructure} from './music-structure.js?v=2612292400';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612292400';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312200';
-import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612311800';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312200';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312200';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312300';
+import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612312300';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312300';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312300';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -57,7 +57,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612312200');
+  const worker=createEngine('engine-worker.js?v=2612312300');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -102,7 +102,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312200'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312300'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -268,7 +268,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612312200');
+  const meter=createEngine('engine-worker.js?v=2612312300');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -809,7 +809,7 @@ function onNativeEnded(src){
 
 function proposeFinish(i,j,minStart=0){
   if(!mixAllowed(i,j)||ultraOn()||![null,'','auto','off'].includes(ls('djFxMode')))return null;
-  return scratchProposal(S.tracks[i].analysis,S.tracks[j].analysis,S.previewFinishes||S.finishes,{minStart,grand:gmOn()});
+  return scratchProposal(S.tracks[i].analysis,S.tracks[j].analysis,S.previewFinishes||S.finishes,{minStart,grand:gmOn(),wordCues:S.tracks[i].wordCues});
 }
 
 /* Construit (sans programmer) la transition i → j. Retourne {res} ou {none:raison}. */
@@ -1914,7 +1914,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312200')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312300')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,...history,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})

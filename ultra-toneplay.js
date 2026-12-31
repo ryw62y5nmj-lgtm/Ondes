@@ -1,6 +1,6 @@
 // A short answer using the donor instrument already available in the worker.
 // Probe only measured cells with an actual vocal rest and a preceding call.
-import {pitchProbe} from './ultra-harmony.js?v=2612312200';
+import {pitchProbe} from './ultra-harmony.js?v=2612312300';
 
 function audibleVoice(voice, start, end) {
   let sum = 0;

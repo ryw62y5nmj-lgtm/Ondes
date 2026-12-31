@@ -24,7 +24,8 @@ test('Sortie DJ · les trois phrasés suivent les temps réels, sur une ou deux 
       assert.deepEqual(events.slice(0,4).map(e=>e.kind),['cut','scratch','cut','scratch']);
       assert.equal(events.at(-1).kind,'scratch');
       assert.equal(events.at(-1).end,input.L.length/sr);
-      assert.deepEqual(events.slice(0,4).map(e=>e.source),['B','B','B','A']);
+      assert.deepEqual(events.slice(0,4).map(e=>e.source),['B','A','B','A']);
+      assert.ok(events.filter(e=>e.kind==='scratch').every(e=>e.source==='A'&&e.src===events[1].src));
       const loops=events.slice(4,-1);
       assert.ok(loops.length>=3&&loops.every(e=>e.kind==='loop'&&e.src===events[0].src&&e.source==='B'));
       assert.ok(loops.at(-1).end-loops.at(-1).start<.6*(loops[0].end-loops[0].start));
@@ -152,9 +153,11 @@ test('Sortie DJ · attaque de B verrouillée, aucune deuxième frappe sur la rel
 test('Sortie DJ · en cas de tonalités éloignées, raccourcir les citations sans déplacer la boucle',()=>{
   const input=demo(),r=renderScratchOut({...input,percussive:true}),ref=renderScratchOut(input);
   assert.ok(r.ok,r.why);
-  assert.deepEqual(r.events.map(e=>e.start),ref.events.map(e=>e.start));
+  assert.deepEqual(r.events.slice(4).map(e=>e.start),ref.events.slice(4).map(e=>e.start));
   for(const i of [0,2]){
     const {start,end}=r.events[i];
+    assert.equal(start,ref.events[i].start);
+    assert.equal(end,r.events[i+1].start);
     assert.ok(Math.abs((end-start)*2-(ref.events[i].end-start))<2/input.sr);
   }
   const e=r.events[4],p=Math.round(input.sr*(e.end-.02));
