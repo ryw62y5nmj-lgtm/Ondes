@@ -156,7 +156,11 @@ html[data-skin] #view-lecture .v2-queue{display:flex;align-items:center;gap:8px;
 #view-lecture .ondes-player-links{flex-wrap:wrap}
 #view-lecture.no-track .ondes-player-links{order:-2}
 #view-lecture.no-track :is(.ondes-player-links button:not(#openLibrary),.v2-queue){display:none}
-#view-lecture #gmPanel{order:6}
+#view-lecture #gmPanel{order:6;min-width:0;overflow-wrap:anywhere}
+#gmPanel .gm-head{flex-wrap:wrap;row-gap:2px}
+#gmPanel .gm-head span{white-space:nowrap;font-variant-numeric:tabular-nums}
+#gmPanel .gm-row{grid-template-columns:max-content minmax(0,1.3fr) minmax(32px,1fr)}
+#gmPanel .gm-row span:first-child{white-space:nowrap}
 #view-lecture :is(#mixSummary,#liveMixInfo){order:7;overflow-wrap:anywhere}
 #view-lecture :is(#mixSummary,#liveMixInfo,.feedback-panel,.gm-panel){font-size:.87rem}
 

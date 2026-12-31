@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {planTransition,autoMixContractViolations,applyFixedSweep,SWEEP_PROFILES,chooseSweepProfile,sampleCurve} from '../engine.js';
 import {gesturePairKey,requiredGestureSequence} from '../dj-fx-plan.js';
 import {applyDjEffect} from '../effects.js';
-import {chooseLocalGmPattern,localGmAccent,LOCAL_GM_PATTERNS,gmOps} from '../grandmix.js';
+import {chooseLocalGmPattern,LOCAL_GM_PATTERNS,gmOps} from '../grandmix.js';
 const song=(id,bpm=120,key='8A')=>{
  const duration=180,beats=Array.from({length:Math.floor(duration*bpm/60)+1},(_,i)=>i*60/bpm),nb=Math.ceil(duration*bpm/240);
  return {id,durationSec:duration,audible:{start:0,end:duration},grid:{beatBPM:bpm,pulsesPerBar:4,confidence:.95,beats,downbeats:beats.filter((_,i)=>!(i%4)),tempoStatus:'stable'},key:{camelot:key,conf:.9},loudness:{integratedLUFS:-14},peak:.7,novelty:Array(nb).fill(.15),perBar:{barLUFS:Array(nb).fill(-14)},sections:[]};

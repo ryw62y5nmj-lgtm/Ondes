@@ -54,7 +54,7 @@ test('buildMix utilise exclusivement le DSP local en lecture et aperçu, même s
   let planned=false,built=false;
   const signal=new AbortController().signal;
   const s=vm.createContext({
-   S:{tracks:[{analysis:{},name:'A'},{analysis:{},name:'B'}],recentGesturePairs:[],recentTechniques:[],recentProfiles:[]},
+   GMS:{},S:{tracks:[{analysis:{},name:'A'},{analysis:{},name:'B'}],recentGesturePairs:[],recentTechniques:[],recentProfiles:[]},
    ensureCtx:()=>({}),getBuffer:async()=>({}),checkGeneration:()=>{},ultraOn:()=>false,gmOn:()=>gm,melodyPreviewOn:()=>false,cloudUrl:()=> 'https://modal.invalid',
    intensityFor:()=> 'equilibre',ls:()=>null,techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
    learnBias:()=>null,ctxOf:()=>null,learn:{enabled:false},profileStats:()=>null,
@@ -62,7 +62,7 @@ test('buildMix utilise exclusivement le DSP local en lecture et aperçu, même s
    buildBest:async(c,w,a,b,p,o)=>{built=true;assert.ok(!o.separate&&!o.stems&&!o.deferStems);assert.equal(o.requireAligned,true);assert.equal(o.requireMeasuredAlign,true);return {plan:{}}},
    stemSepFor:()=>{throw Error('AutoMix ne doit pas appeler le cloud')}
   });
-  vm.runInContext(section('async function buildMix(', 'const BUILD_MARGIN=')+';this.build=buildMix',s);
+  vm.runInContext(section('function mixHistory(', 'function clearPreviewHistory(')+section('async function buildMix(', 'const BUILD_MARGIN=')+';this.build=buildMix',s);
   const r=await s.build(0,1,{}, {deferStems,gen:1,signal,worker:{}});
   assert.ok(r.res&&planned&&built);
  }
@@ -185,7 +185,7 @@ test('buildMix conserve un mélange réel si la planification ou la vérificatio
   let backup=0,strict=0;
   const signal=new AbortController().signal;
   const s=vm.createContext({
-   S:{tracks:[{analysis:{},name:'A'},{analysis:{},name:'B'}],recentGesturePairs:[],recentTechniques:[],recentProfiles:[]},
+   GMS:{},S:{tracks:[{analysis:{},name:'A'},{analysis:{},name:'B'}],recentGesturePairs:[],recentTechniques:[],recentProfiles:[]},
    ensureCtx:()=>({}),getBuffer:async()=>({duration:180}),checkGeneration:()=>{},ultraOn:()=>false,gmOn:()=>false,melodyPreviewOn:()=>false,cloudUrl:()=>null,
    intensityFor:()=> 'equilibre',ls:()=>null,techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
    learnBias:()=>null,ctxOf:()=>null,learn:{enabled:false},profileStats:()=>null,curPos:()=>20,
@@ -193,7 +193,7 @@ test('buildMix conserve un mélange réel si la planification ou la vérificatio
    buildBest:async(c,w,a,b,p,o)=>{strict++;assert.equal(o.allowContinuity,true);throw Object.assign(Error('Calage résiduel excessif'),{attemptLog:[{passed:false}]})},
    buildContinuityMix:(c,a,b,o)=>{backup++;assert.ok(o.minStart>=20);return {buffer:{},plan:{continuity:'native',explanation:[]}}}
   });
-  vm.runInContext(section('async function buildMix(', 'const BUILD_MARGIN=')+';this.build=buildMix',s);
+  vm.runInContext(section('function mixHistory(', 'function clearPreviewHistory(')+section('async function buildMix(', 'const BUILD_MARGIN=')+';this.build=buildMix',s);
   const r=await s.build(0,1,{}, {deferStems:true,gen:1,signal,worker:{}});
   assert.equal(backup,1);assert.equal(strict,failure==='refused'?1:0);assert.equal(r.res.plan.continuity,'native');assert.ok(r.res.buffer);
  }
@@ -210,7 +210,7 @@ test('GrandMix mélodie privilégiée : conserve une annonce locale si le cloud 
    scheduleJoinedRecovery:()=>{GMS.sched=reserve;return true},buildGrandMixRecovery:async()=>{events.push('standalone');return {ok:true}},scheduleGrandMixRecovery:()=>{GMS.sched=reserve;return true},
    cloudUrl:()=> 'https://modal.invalid',cloudQual:()=> 'haute',grandMixHandoffEnd:()=>130,gmEstimateSec:()=>1,melodyPreviewOn:()=>true,
    advancedSepFor:()=>()=>{throw Error('no additional cloud call')},loadChroma:()=>{},saveChroma:()=>{},buildGrandMix:async o=>{assert.equal(o.incomingMelodyOnly,false);assert.equal(o.preferMelody,true);events.push('advanced');return {ok:false,why:'accord insuffisant'}},console});
-  vm.runInContext(section('async function prepareGrandMix(', 'function renderGm(').split('\n/*')[0]+';this.prepare=prepareGrandMix;',s);
+  vm.runInContext(section('function mixHistory(', 'function clearPreviewHistory(')+section('async function prepareGrandMix(', 'function renderGm(').split('\n/*')[0]+';this.prepare=prepareGrandMix;',s);
   await s.prepare('test',signal,{});
   assert.equal(GMS.sched,reserve);assert.equal(GMS.note,'Préparation du passage remixé…');
   assert.deepEqual(events,integrated==='ok'?['integrated','advanced']:['integrated','standalone','advanced']);
@@ -223,6 +223,20 @@ test('écouter la transition réutilise GrandMix intégré dès avant les cuts',
  vm.runInContext(section('async function tryMix(', '\n}')+'\n};this.tryMix=tryMix;',s);
  await s.tryMix();
  assert.equal(calls.length,1);assert.equal(calls[0][1],94);assert.equal(calls[0][2].mix,res);
+});
+test('Écouter à nouveau renouvelle une transition déjà entendue, même en lecture normale',async()=>{
+ for(const key of ['previewHeard','counted']){
+  const prepared={owner:'u',start:96,[key]:true},res={plan:{clipStart:100,grandMixIntegrated:true},buffer:{},grandMixPrepared:prepared};
+  const calls=[],fresh={plan:{clipStart:100,beatSec:.65}};
+  const s=vm.createContext({S:{cur:0,nextIdx:1,tracks:[{},{}],mix:{i:0,j:1,res}},P:{srcA:{},gen:1},
+    ready:()=>true,gmOn:()=>true,cacheUid:()=> 'u',startTrack:(...args)=>calls.push(args),chooseNext:()=>1,
+    setCycle(){},status(){},renderAll(){},advanceGeneration:()=>1,killSched(){},gmKill(){},queuePrep:(_,f)=>f({}),
+    preparationEngine:()=>({close(){}}),buildMix:async()=>({res:fresh}),checkGeneration(){},clamp:(x,a,b)=>Math.max(a,Math.min(x,b))});
+  vm.runInContext(section('async function tryMix(', '\n}')+'\n};this.tryMix=tryMix;',s);
+  await s.tryMix();
+  assert.equal(calls.length,1);assert.equal(calls[0][2].mix,fresh);assert.equal(calls[0][2].preview,true);
+  assert.ok(calls[0][1]<=100-12*.65-3);
+ }
 });
 test('UltraMix local A+C : aucune requête, B intact, horaire et gains préservés',async()=>{
  const h=ultraHarness(),{P,S}=h.env;

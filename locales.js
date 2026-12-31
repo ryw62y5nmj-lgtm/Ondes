@@ -14,6 +14,8 @@ Moteur local|Local engine|Motor local|Локальный движок|本地引�
 En lecture|Now playing|Sonando|Сейчас играет|正在播放|再生中|재생 중|قيد التشغيل|अभी चल रहा है
 Transition|Transition|Transición|Переход|过渡|トランジション|전환|الانتقال|ट्रांज़िशन
 À suivre|Up next|A continuación|Далее|下一首|次の曲|다음 곡|التالي|अगला
+Batterie estimée|Estimated drums|Batería estimada|Оценка ударных|估算鼓轨|推定ドラム|추정 드럼|إيقاع مقدّر|अनुमानित ड्रम
+Drum Swap · estimation locale|Drum Swap · local estimate|Drum Swap · estimación local|Drum Swap · локальная оценка|Drum Swap · 本地估算|Drum Swap · ローカル推定|Drum Swap · 기기 내 추정|Drum Swap · تقدير محلي|Drum Swap · स्थानीय अनुमान
 Cuts A/B|A/B cuts|Cortes A/B|Срезы A/B|A/B 切换|A/B カット|A/B 컷|تقطيع A/B|A/B कट
 Boucle resserrée|Tightening loop|Bucle cada vez más corto|Сужение петли|循环缩短|ループ短縮|루프 단축|حلقة تتقلص|सिमटता लूप
 Cuts + boucle|Cuts + loop|Cortes + bucle|Срезы и петля|切换与循环|カットとループ|컷과 루프|تقطيع وحلقة|कट और लूप
@@ -384,8 +386,6 @@ Privilégie la mélodie du titre suivant. Si elle ne convient pas, GrandMix choi
 Activé : une annonce du titre suivant sera préparée.|On · a teaser of the next track will be prepared.|Activado · se preparará un anticipo de la siguiente pista.|Включено · будет подготовлен анонс следующего трека.|已开启 · 将准备下一首预告。|オン · 次の曲の予告を準備します。|켜짐 · 다음 곡 예고를 준비합니다.|مفعّل · سيُحضَّر تمهيد للمقطع التالي.|चालू · अगले ट्रैक की झलक तैयार होगी।
 Cuts rythmiques|Rhythmic cuts|Cortes rítmicos|Ритмические срезы|节奏切分|リズムカット|리듬 컷|تقطيعات إيقاعية|रिदमिक कट
 annonce de GrandMix|GrandMix teaser|anticipo de GrandMix|анонс GrandMix|GrandMix 预告|GrandMix 予告|GrandMix 예고|تمهيد GrandMix|GrandMix की झलक
-extraits rythmiques filtrés|filtered rhythmic clips|fragmentos rítmicos filtrados|ритмические фрагменты с фильтром|滤波节奏片段|フィルター処理したリズム素材|필터링한 리듬 샘플|مقاطع إيقاعية مُرشّحة|फ़िल्टर किए रिदमिक अंश
-touches sonores filtrées|filtered accents|acentos filtrados|акценты с фильтром|滤波点缀|フィルターをかけたアクセント|필터링한 악센트|لمسات صوتية مُرشّحة|फ़िल्टर किए अंश
 mélange A/B|A/B mix|mezcla A/B|микс A/B|A/B 混音|A/B ミックス|A/B 믹스|مزج A/B|A/B मिक्स
 Serveur Ondes injoignable. Vérifie ta connexion puis recharge la page.|Ondes is unreachable. Check your connection and reload.|Ondes no responde. Comprueba tu conexión y recarga.|Сервер Ondes недоступен. Проверьте подключение и обновите страницу.|无法连接 Ondes。请检查网络并刷新。|Ondes に接続できません。通信を確認し再読み込みしてください。|Ondes에 연결할 수 없습니다. 연결을 확인하고 새로고침하세요.|تعذر الاتصال بـ Ondes. تحقق من اتصالك وأعد التحميل.|Ondes से कनेक्ट नहीं हुआ। कनेक्शन जाँचकर फिर लोड करें।
 Avis explicites insuffisants.|More ratings needed.|Se necesitan más valoraciones.|Недостаточно оценок.|需要更多评价。|評価が足りません。|평가가 더 필요합니다.|نحتاج إلى تقييمات أكثر.|और रेटिंग चाहिए।

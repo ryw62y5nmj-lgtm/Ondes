@@ -1,11 +1,12 @@
 // Courtes phrases déjà sélectionnées par le moteur, côté worker uniquement.
 // Estimation percussive prudente : le signal tonal reste sur sa platine.
 import {makeFFT} from './analysis.js?v=2612292400';
+import {estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
 
 // Les deux bandes n'ont pas besoin de culminer simultanément (kick / clap).
 // Exiger au moins trois impacts et un motif qui se répète. Le calage entre
 // les deux titres, plus précis, reste contrôlé séparément par GrandMix.
-function impacts(low,high,step){
+function impacts(low,high,step,beats){
   const lo=Math.max(...low),hi=Math.max(...high);
   if(!(Math.min(lo,hi)>.0005*Math.max(lo,hi)))return null;
   const env=low.map((x,i)=>Math.max(x/lo,high[i]/hi));
@@ -18,6 +19,27 @@ function impacts(low,high,step){
     hits.push(i);
   }
   if(hits.length<3||hits.filter(i=>high[i]>=.05*hi).length<2||!hits.some(i=>low[i]>=.12*lo))return null;
+  // Le swing et les doubles croches ne suivent pas forcément une période
+  // uniforme. Si la grille est mesurée, rechercher les appuis sur les
+  // temps et garder aussi les contretemps voisins (sans les quantifier).
+  if(beats){
+    const anchors=new Set(),matched=[];
+    let total=0,kept=0;
+    for(const i of hits){
+      total+=env[i];
+      // Le centre de la trame f vaut (f-1)*hop et non f*hop.
+      const t=(i-1)*step;
+      for(let j=1;j<beats.length;j++){
+        const q=(beats[j]-beats[j-1])/4,k=Math.round((t-beats[j-1])/q);
+        if(k<0||k>4||Math.abs(t-beats[j-1]-k*q)>Math.min(.036,.31*q))continue;
+        if(k===0||k===4)anchors.add(k===0?j-1:j);
+        matched.push(i);kept+=env[i];break;
+      }
+    }
+    anchors.delete(beats.length-1);
+    if(anchors.size>=Math.max(3,(beats.length-1)/2)&&kept>=.7*total&&
+        matched.some(i=>low[i]>=.12*lo)&&matched.filter(i=>high[i]>=.05*hi).length>=2)return matched;
+  }
   // Mesurer plusieurs intervalles à la fois pour ne pas accumuler
   // l'erreur d'arrondi des trames STFT sur la dernière frappe.
   for(let a=0;a<Math.min(3,hits.length-2);a++)for(let b=hits.length-1;b>a+1;b--){
@@ -35,7 +57,7 @@ function impacts(low,high,step){
   return null;
 }
 
-export function isolatedDrums(L,R,sr){
+export function isolatedDrums(L,R,sr,beats){
   const len=L?.length;
   if(!Number.isFinite(sr)||sr<8000||sr>96000||len!==R?.length||!Number.isInteger(len)||len<sr||len>sr*8)return null;
   const n=2**Math.round(Math.log2(.046*sr)),half=n/2,hop=n/4,step=hop/sr;
@@ -97,7 +119,7 @@ export function isolatedDrums(L,R,sr){
   // cymbale, ni les fuites graves de syllabes isolées avec un kick.
   const sum=x=>x.reduce((s,p)=>s+p,0);
   if(!(retained>.05*total&&sum(low)>.025*total&&sum(high)>.002*total))return null;
-  const hits=impacts(low,high,step);
+  const hits=impacts(low,high,step,beats);
   if(!hits)return null;
   const outL=new Float32Array(len),outR=new Float32Array(len);
   let h=0;
@@ -123,25 +145,82 @@ export function isolatedDrums(L,R,sr){
   return {L:outL,R:outR};
 }
 
-// Les transitoires restent à leur hauteur d'origine. Changer de temps
-// à mi-distance entre deux attaques, avec une courte jonction stéréo.
-export function localDrumSwap({L,R,bL,bR,sr,bsr,beats,source}){
-  if(sr!==bsr||![5,9].includes(beats?.length)||source?.length!==beats.length)return null;
-  const valid=(grid,n)=>grid[0]>=0&&grid.at(-1)*sr<=n+1&&grid.every((t,i)=>Number.isFinite(t)&&
-    (!i||t-grid[i-1]>.23&&t-grid[i-1]<1.1));
-  if(!valid(beats,Math.min(L.length,R.length))||!valid(source,Math.min(bL.length,bR.length)))return null;
-  const start=Math.round(beats[0]*sr),end=Math.round(beats.at(-1)*sr);
-  const target=beats.map(t=>Math.round(t*sr)-start),input=source.map(t=>Math.round(t*sr));
-  if(target.some((t,k)=>k&&Math.abs((input[k]-input[k-1])/(t-target[k-1])-1)>.14))return null;
-  const n=end-start;
-  // Conserver du contexte de chaque côté pour le masque spectral.
-  const part=(x,y,i,j)=>{
-    const origin=Math.max(0,i-Math.round(.16*sr)),stop=j+Math.round(.16*sr);
-    const drums=isolatedDrums(x.subarray(origin,stop),y.subarray(origin,stop),sr);
-    return drums&&{...drums,origin};
+// Présélection de la mesure de B dans le worker, sans FFT sur le titre
+// entier. Mesurer la montée d'énergie stéréo (kick) et sa dérivée (caisse
+// claire, charleston). Le classement ne remplace jamais le contrôle PCM.
+function drumCandidates(bL,bR,sr,target,source,donorBeats,donorDownbeats){
+  const n=target.length,scores=new Map(),options=[],length=Math.min(bL.length,bR.length);
+  const energy=(at,stop)=>{
+    let sum=0,air=0;
+    for(let i=at;i<stop;i++){
+      sum+=bL[i]**2+bR[i]**2;
+      if(i>at)air+=(bL[i]-bL[i-1])**2+(bR[i]-bR[i-1])**2;
+    }
+    return [sum/(stop-at),air/(stop-at)];
   };
-  const A=part(L,R,start,end);if(!A)return null;
-  const B=part(bL,bR,input[0],input.at(-1));if(!B)return null;
+  const attack=i=>{
+    if(scores.has(i))return scores.get(i);
+    const w=Math.round(.07*sr);
+    const [p,h]=energy(Math.max(0,i-Math.round(.012*sr)),i+w);
+    const [q,g]=energy(i+w,i+2*w);
+    const rise=(x,y)=>Math.min(3,Math.max(0,Math.log2((x+1e-6)/(y+1e-6))));
+    const score=rise(p,q)+rise(h,g);
+    scores.set(i,score);
+    return score;
+  };
+  const add=beats=>{
+    if(beats?.length!==n)return;
+    const input=Array.from(beats,t=>Math.round(t*sr));
+    if(input[0]<0||input.at(-1)>length||input.some((t,k)=>!Number.isFinite(t)||
+      k&&(t-input[k-1]<=.23*sr||t-input[k-1]>=1.1*sr||
+      Math.abs((t-input[k-1])/(target[k]-target[k-1])-1)>.14)))return;
+    if(options.some(o=>o.input[0]===input[0]))return;
+    const onset=input.slice(0,-1).map(attack);
+    const score=onset.reduce((s,x)=>s+x+(x>.7?2:0),0)+.5*onset[0];
+    options.push({input,score});
+  };
+  add(source);
+  if(donorBeats?.length>=n&&donorDownbeats?.length){
+    for(const t of donorDownbeats){
+      const j=donorBeats.findIndex(s=>Math.abs(s-t)<.025);
+      if(j>=0)add(donorBeats.slice(j,j+n));
+    }
+  }
+  return options.sort((a,b)=>b.score-a.score);
+}
+
+function drumPart(L,R,sr,grid){
+  const origin=Math.max(0,grid[0]-Math.round(.16*sr)),stop=grid.at(-1)+Math.round(.16*sr);
+  const drums=isolatedDrums(L.subarray(origin,stop),R.subarray(origin,stop),sr,grid.map(t=>(t-origin)/sr));
+  return drums&&{...drums,origin};
+}
+
+export function localDrumSwap({L,R,bL,bR,sr,bsr,beats,source,donorBeats,donorDownbeats}){
+  if(sr!==bsr||!Number.isFinite(sr)||sr<8000||sr>96000||![5,9].includes(beats?.length)||
+     !L?.length||!R?.length||!bL?.length||!bR?.length||beats[0]<0||
+     Math.round(beats.at(-1)*sr)>Math.min(L.length,R.length)||beats.some((t,i)=>!Number.isFinite(t)||
+       i&&(t-beats[i-1]<=.23||t-beats[i-1]>=1.1)))return null;
+  const adaptive=donorDownbeats?.length&&donorBeats?.length;
+  // Au plus trois isolations de B. Si deux mesures échouent, chercher
+  // une seule mesure fiable qui finit au même point de sortie de A.
+  for(const size of adaptive&&beats.length===9?[9,5]:[beats.length]){
+    const grid=Array.from(beats.slice(-size),t=>Math.round(t*sr));
+    const candidates=drumCandidates(bL,bR,sr,grid,source,donorBeats,donorDownbeats);
+    if(!candidates.length)continue;
+    const A=drumPart(L,R,sr,grid);
+    if(!A)continue;
+    for(const {input} of candidates.slice(0,size===beats.length?2:1)){
+      const B=drumPart(bL,bR,sr,input);
+      if(!B)continue;
+      const swap=renderSwap(L,R,sr,grid,input,A,B);
+      if(swap)return {...swap,sourceStart:input[0]/sr};
+    }
+  }
+  return null;
+}
+
+function renderSwap(L,R,sr,grid,input,A,B){
+  const start=grid[0],end=grid.at(-1),n=end-start,target=grid.map(t=>t-start);
   const onset=(d,at)=>{
     const centre=at-d.origin,r=Math.round(sr*.042),block=Math.round(.004*sr);
     let peak=.0001,pos=null;
@@ -153,26 +232,38 @@ export function localDrumSwap({L,R,bL,bR,sr,bsr,beats,source}){
     }
     return pos;
   };
-  let pairs=0;
+  let pairs=0,barPairs=0;
   for(let k=0;k<target.length-1;k++){
+    if(k%4===0){
+      if(k&&barPairs<2)return null;
+      barPairs=0;
+    }
     const a=onset(A,target[k]+start),b=onset(B,input[k]);
     if(a==null||b==null)continue;
     if(Math.abs(a-b)>.020)return null;
-    pairs++;
+    pairs++;barPairs++;
   }
-  if(pairs<Math.max(3,(target.length-1)/2))return null;
+  if(barPairs<2||pairs<Math.max(3,(target.length-1)/2))return null;
   const mix={L:L.slice(start,end),R:R.slice(start,end)};
   const edge=Math.round(.006*sr),smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
   let pa=0,pb=0;
   for(const c of ['L','R']){
     const x=A[c].subarray(start-A.origin,end-A.origin),y=B[c],out=mix[c];
     for(let k=0;k<target.length-1;k++){
-      const lo=target[k],hi=target[k+1],mid=(hi+lo)>>1;
-      const a=input[k]-B.origin-lo,b=input[k+1]-B.origin-hi;
-      for(let i=lo;i<hi;i++){
-        const w=smooth((i-mid+edge)/(2*edge));
-        const v=(1-w)*(y[i+a]??0)+w*(y[i+b]??0);
-        out[i]=v;pa+=x[i]**2;pb+=v*v;
+      // Recaler aussi les contretemps. Un raccord au milieu du temps
+      // dupliquait ou avalait le charleston à la croche si les BPM différaient.
+      // Les attaques sont lues à leur hauteur d'origine, sans rééchantillonnage.
+      const step=target[k+1]-target[k],srcStep=input[k+1]-input[k];
+      const parts=step>=.44*sr?4:2;
+      for(let j=0;j<parts;j++){
+        const lo=target[k]+Math.round(j*step/parts),hi=target[k]+Math.round((j+1)*step/parts),mid=(hi+lo)>>1;
+        const a=input[k]+Math.round(j*srcStep/parts)-B.origin-lo;
+        const b=input[k]+Math.round((j+1)*srcStep/parts)-B.origin-hi;
+        for(let i=lo;i<hi;i++){
+          const w=smooth((i-mid+edge)/(2*edge));
+          const v=(1-w)*(y[i+a]??0)+w*(y[i+b]??0);
+          out[i]=v;pa+=x[i]**2;pb+=v*v;
+        }
       }
     }
   }
@@ -192,6 +283,7 @@ export function localDrumSwap({L,R,bL,bR,sr,bsr,beats,source}){
     const change=10*Math.log10((q+1e-12)/(p+1e-12));
     original+=p;bump=Math.max(bump,change);hole=Math.min(hole,change);
   }
-  if(!(peak<.90&&bump<=3&&hole>=-4&&delta>.002*original))return null;
+  if(!(peak<=PEAK_CEILING&&bump<=3&&hole>=-4&&delta>.002*original&&
+       estimatedTruePeak(mix.L,mix.R)<=PEAK_CEILING))return null;
   return {mix,start,end,pairs,bump,hole,deltaDb:10*Math.log10(delta/original)};
 }
