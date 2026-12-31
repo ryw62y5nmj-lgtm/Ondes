@@ -1,0 +1,138 @@
+// Final autonome sur la grille mesurée de A. Les cuts citent l'entrée de B.
+// Chaque scratch déplace une seule tête de lecture stéréo sur un son capturé.
+import {estimatedTruePeak,PEAK_CEILING,zpf} from './dsp.js?v=2612292400';
+
+const fail=why=>({ok:false,why});
+const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
+function smooth(t){t=clamp(t,0,1);return t*t*(3-2*t)}
+// Quatre échanges (départ, durée en temps), une boucle qui se resserre,
+// puis le dernier retour de main sur le départ de B.
+const phrases={
+  8:[
+    {calls:[[1,.5],[2.5,.75],[4,.7],[5,.75]],loop:6,steps:[.5,.5,.25,.25]},
+    {calls:[[.5,.5],[1.5,.5],[3,.45],[4.5,.75]],loop:5.5,steps:[.75,.375,.375]},
+    {calls:[[1.5,.375],[2,.75],[3.5,.5],[4.5,.5]],loop:6,steps:[.5,.25,.25,.25]}
+  ],
+  4:[
+    {calls:[[.5,.375],[1,.375],[1.5,.25],[2,.375]],loop:2.5,steps:[.5,.25,.25]},
+    {calls:[[.25,.25],[.75,.375],[1.25,.375],[1.75,.5]],loop:2.25,steps:[.5,.25,.25]},
+    {calls:[[.5,.25],[.75,.5],[1.5,.375],[2,.5]],loop:2.5,steps:[.5,.25,.25]}
+  ]
+};
+function score(beats,variant){
+  const {calls,loop,steps}=phrases[beats][variant];
+  const events=calls.map(([q,d],i)=>({q,d,kind:i%2?'scratch':'cut'}));
+  let pos=loop;
+  for(const d of steps){events.push({q:pos,d,kind:'loop'});pos+=d}
+  events.push({q:pos,d:beats-pos,kind:'scratch'});
+  return events;
+}
+function rms({L,R},from=0,to=L.length){
+  let sum=0;
+  for(let i=from;i<to;i++)sum+=L[i]*L[i]+R[i]*R[i];
+  return Math.sqrt(sum/(2*(to-from)));
+}
+
+// Pour le cut, prendre la première attaque franche. Pour le disque, préférer
+// une syllabe ou une frappe qui porte encore après 50 ms de déplacement.
+function pickCue(x,sr,sustain){
+  const step=Math.round(.008*sr),n=x.L.length;
+  const levels=[];
+  for(let i=0;i+step<=n;i+=step)levels.push(rms(x,i,i+step));
+  let best=0,start=0;
+  for(let i=0;i+8<levels.length;i++){
+    const attack=(levels[i]+levels[i+1]+levels[i+2])/3;
+    const tail=(levels[i+4]+levels[i+6]+levels[i+8])/3;
+    const score=sustain?Math.sqrt(attack*tail)+.24*attack:attack+.15*tail;
+    if(score>best){best=score;start=i}
+  }
+  if(!sustain)for(let i=0;i<start;i++){
+    if((levels[i]+levels[i+1]+levels[i+2])/3>best*.62){start=i;break}
+  }
+  return {x,score:best,at:Math.max(1,start*step-Math.round(.003*sr))};
+}
+function scratchCue({L,R},sr){
+  // La pointe de vitesse ne dépasse pas 2,1×. Atténuer avant rééchantillonnage
+  // le haut du spectre qui se replierait et éviter de faire glisser le sub.
+  const prepare=x=>zpf(zpf(x.subarray(0,2*sr),'highpass',115,sr,1),'lowpass',sr*.205,sr);
+  return pickCue({L:prepare(L),R:prepare(R)},sr,true);
+}
+function cubic(x,pos){
+  const i=Math.floor(pos),t=pos-i,a=x[i-1],b=x[i],c=x[i+1],d=x[i+2];
+  return b+.5*t*((c-a)+t*((2*a-5*b+4*c-d)+t*(-a+3*b-3*c+d)));
+}
+function scratch({x,at},n,sr,shape){
+  const L=new Float32Array(n),R=new Float32Array(n);
+  const strokes=shape===0?[0,.5,1]:shape===1?[0,.4,1]:[0,.25,.5,.75,1];
+  for(let j=0;j<strokes.length-1;j+=2){
+    const first=Math.round(strokes[j]*n),turn=Math.round(strokes[j+1]*n),last=Math.round(strokes[j+2]*n);
+    const reach=Math.min(x.L.length-at-3,Math.round(.183*sr),1.37*Math.min(turn-first,last-turn));
+    for(let i=first;i<last;i++){
+      const forward=i<turn,d=forward?turn-first:last-turn;
+      const t=forward?(i-first)/d:(last-i)/d;
+      const pos=at+reach*smooth(t),speed=6*t*(1-t)*reach/d;
+      // Fermer au point mort et, sur le chirp, juste avant le changement de sens.
+      const gate=smooth(speed/.31)*(shape===1?1-smooth((t-.72)/.13):1);
+      L[i]=gate*cubic(x.L,pos);R[i]=gate*cubic(x.R,pos);
+    }
+  }
+  return {L,R};
+}
+
+export function renderScratchOut({L,R,bL,bR,sr,times,variant=0}={}){
+  if(!Number.isInteger(sr)||sr<4000||sr>192000||![0,1,2].includes(variant)||
+      ![L,R,bL,bR].every(x=>x instanceof Float32Array)||L.length!==R.length||
+      bL.length!==bR.length||bL.length<.09*sr)return fail('audio insuffisant');
+  if(!(Array.isArray(times)||ArrayBuffer.isView(times))||![5,9].includes(times.length)||times[0]!==0||
+      Math.abs(times.at(-1)*sr-L.length)>1.01)return fail('grille incomplète');
+  for(let k=1;k<times.length;k++){
+    const d=times[k]-times[k-1];
+    if(!Number.isFinite(times[k])||!(d>=.16&&d<=1.6))return fail('temps non valide');
+  }
+  const a={L,R},b={L:bL.subarray(0,2*sr),R:bR.subarray(0,2*sr)};
+  const level=rms(a),cue=pickCue(b,sr,false);
+  if(!Number.isFinite(level+rms(b))||level<.0001||cue.score<Math.max(.0005,level*.035))
+    return fail('aucune attaque exploitable');
+  const srcA=scratchCue(a,sr),srcB=scratchCue(b,sr);
+  const best=srcA.score>srcB.score?srcA:srcB;
+  if(best.score<Math.max(.0005,level*.04))return fail('prise de scratch trop faible');
+  const out={L:L.slice(),R:R.slice()},events=[],beats=times.length-1;
+  const sample=q=>{
+    if(q===beats)return L.length;
+    const k=Math.floor(q);
+    return Math.round(sr*(times[k]+(q-k)*(times[k+1]-times[k])));
+  };
+  const phrase=score(beats,variant);
+  for(let i=0;i<phrase.length;i++){
+    const {kind,q,d}=phrase[i],first=sample(q),last=i===phrase.length-1;
+    const direct=kind!=='scratch';
+    const span=sample(q+d)-first;
+    const n=direct?Math.min(span,b.L.length-cue.at):span;
+    if(kind==='loop'&&n<span)return fail('prise trop courte pour la boucle');
+    const preferred=i===3?srcA:srcB;
+    const source=direct?cue:preferred.score>=best.score*.44?preferred:best;
+    const take=direct?{L:b.L.subarray(cue.at,cue.at+n),R:b.R.subarray(cue.at,cue.at+n)}:
+      scratch(source,n,sr,(variant+(last?2:i>>1))%3);
+    const power=rms(take);
+    if(!(power>1e-5))return fail('prise silencieuse');
+    const target=.65*level+.35*clamp(rms(a,first,first+n),level*.65,level*1.35);
+    const gain=Math.min(1.95,target*(direct?1:.91)/power,
+      (PEAK_CEILING-.003)/estimatedTruePeak(take.L,take.R));
+    if(gain*power<.12*level)return fail('réponse inaudible');
+    // Une source à la fois sur les deux canaux. Le dernier geste se referme
+    // directement sur le silence, sans laisser repasser A avant le départ de B.
+    const linkedIn=events.at(-1)?.end===first/sr;
+    const linkedOut=last||sample(phrase[i+1].q)===first+n;
+    const edge=Math.max(2,Math.min(.004*sr,n/5));
+    for(let k=0;k<n;k++){
+      const up=smooth(k/edge),down=smooth((n-1-k)/edge);
+      const wet=up*down*gain,dry=(linkedIn?0:1-up)+(linkedOut?0:1-down);
+      out.L[first+k]=dry*L[first+k]+wet*take.L[k];
+      out.R[first+k]=dry*R[first+k]+wet*take.R[k];
+    }
+    events.push({kind,start:first/sr,end:(first+n)/sr,source:source===srcA?'A':'B',src:source.at/sr});
+  }
+  out.L[L.length-1]=out.R[R.length-1]=0;
+  if(!(estimatedTruePeak(out.L,out.R)<=PEAK_CEILING+1e-6))return fail('crête trop haute');
+  return {ok:true,...out,events,variant};
+}
