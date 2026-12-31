@@ -37,7 +37,7 @@ export function remixProfile(stems,sample,times,sr){
 }
 
 export function chooseRemix({beats,until,occupied=[],a,b,eligible,history=[],recentEntries=[],section,entrySection,
-  vocal=false,preferMelody=false,energy=.5,bassBias=0,harmony=0,wide=false,downbeatLimit=Infinity}){
+  vocal=false,vocalOnly=false,preferMelody=false,energy=.5,bassBias=0,harmony=0,wide=false,downbeatLimit=Infinity}){
   if(!a||!b||!Number.isFinite(until)||!Array.isArray(beats)||beats[0]!==0)return null;
   const times=beats.filter(t=>t<=until+.001),n=times.length-1;
   if(n<4||times.some((t,k)=>!Number.isFinite(t)||k&&(t-times[k-1]<.2||t-times[k-1]>1.6||
@@ -93,7 +93,8 @@ export function chooseRemix({beats,until,occupied=[],a,b,eligible,history=[],rec
       if(id===v)scores[id]-=(swap?2.45:3.1)*(1-(recent.length-1-i)/9);
     });
   }
-  const choices=Object.keys(scores).sort((x,y)=>scores[y]-scores[x]);
+  // Classer les échanges continus entre eux quand les gestes sont réservés à la voix.
+  const choices=Object.keys(scores).filter(id=>!vocalOnly||['drumSwap','grooveSwap','melodySwitch'].includes(id)).sort((x,y)=>scores[y]-scores[x]);
   // Les cuts et les boucles locaux comptent aussi quand une piste séparée
   // redevient disponible. Avec deux choix, préserver au moins l'alternance.
   const family=id=>id==='beatJuggling'?'cuts':id==='loopRoll'?'loop':id;

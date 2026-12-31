@@ -1,5 +1,5 @@
 import {recoveryRender} from './grandmix-local.js?v=2612312300';
-import {chooseRemix,remixProfile,remixMix,rollDrums} from './grandmix-remix.js?v=2612312000';
+import {chooseRemix,remixProfile,remixMix,rollDrums} from './grandmix-remix.js?v=2612312400';
 import {tempoRelation,separationBudget} from './intelligence-v4.js';
 import {structureSectionAt} from './music-structure.js?v=2612292400';
 import {chooseDjEntry,renderDjEntry,entryGrid} from './dj-entry.js?v=2612312300';
@@ -721,7 +721,8 @@ async function localEntry({engine,a,b,plan,donor,entry,beatT,downbeats,until,L,R
     exitBar:Math.max(0,index(a,plan?.exit?.time||0)-size/4)});
   // Quand un échange a déjà occupé l'une des deux dernières entrées,
   // préférer les deux gestes distincts avant de proposer leur combinaison.
-  const families=protect?['cuts']:[...LOCAL_GM_PATTERNS].sort((x,y)=>{
+  if(plan?.vocalOnly&&!drums)return {ok:false,why:'aucun échange de batterie disponible'};
+  const families=plan?.vocalOnly?[]:protect?['cuts']:[...LOCAL_GM_PATTERNS].sort((x,y)=>{
     const rank=f=>4*Number(f===history.at(-1))+2*Number(f===history.at(-2))+
       Number(f==='combo'&&history.slice(-2).includes('drumSwap'))-.5*Number(f===preferred?.family);
     return rank(x)-rank(y);
@@ -733,6 +734,7 @@ async function localEntry({engine,a,b,plan,donor,entry,beatT,downbeats,until,L,R
   if(attempts[0]?.drumsOnly)attempts.push({start:starts[0],swap:false});
   let result;
   for(const {start,swap,drumsOnly} of attempts){
+    if(plan?.vocalOnly&&!swap)continue;
     if(cancelled())return {ok:false,why:'préparation remplacée'};
     const j0=Math.floor(start*bsr),j1=Math.floor(Math.min(last,start+14)*bsr);
     const relative=grid=>Array.from(grid||[]).filter(t=>t>=j0/bsr&&t<j1/bsr-.06).map(t=>t-j0/bsr);
@@ -742,7 +744,7 @@ async function localEntry({engine,a,b,plan,donor,entry,beatT,downbeats,until,L,R
     const l=L.slice(),r=R.slice();
     result=await engine.call({op:'gmRecovery',sr,bsr,L:l,R:r,bL,bR,joined,until,beatT:places,donorBeats,
       distantKey:plan?.harmony?.tier==='clash',
-      donorDownbeats,drumWindow,drumsOnly,families,variant,playbackGain,gainB:(plan?.gains?.B??1)/playbackGain},[l.buffer,r.buffer,bL.buffer,bR.buffer]);
+      donorDownbeats,drumWindow,drumsOnly:drumsOnly||!!plan?.vocalOnly,families,variant,playbackGain,gainB:(plan?.gains?.B??1)/playbackGain},[l.buffer,r.buffer,bL.buffer,bR.buffer]);
     if(result.recoveryOk??result.ok)return {...result,ok:true,sourceStart:j0/bsr+result.sourceStart};
   }
   return {ok:false,why:result?.why||'aucune mesure utilisable'};
@@ -1242,8 +1244,9 @@ async function buildGrandMixAttempt(o){
   const release=W.overlapOnly?releaseEnd-fadeTime:entry-W.w0;
   if(release<=0)return {ok:false,why:'aucun préambule avant le titre suivant'};
   const relayClock=drumRelay(o.incomingPlan),relayStart=relayClock?o.incomingPlan.exit.time-W.w0+relayClock.start*(o.incomingPlan.aRate?.rA??1):release;
-  const vocalPlan=o.recoverVariants&&!o.incomingMelodyOnly?vocalRelayPlan(W,o.originalGrid||aa.grid,o.incomingPlan.exit.time,relayStart,o.recentPatterns||[]):null;
+  const vocalPlan=!o.incomingPlan.vocalOnly&&o.recoverVariants&&!o.incomingMelodyOnly?vocalRelayPlan(W,o.originalGrid||aa.grid,o.incomingPlan.exit.time,relayStart,o.recentPatterns||[]):null;
   const {stages,cuts}=incomingStage(W,rhythmOnly?'drums':true,release);
+  if(o.incomingPlan.vocalOnly)cuts.length=0;
   const minCut=cuts.length?Math.min(...cuts.map(x=>x.t0)):0,oT0=Math.min(-0.85,minCut-0.08),m=Math.max(GM.marginSec,-oT0+0.15);
   const gm={v:2,mathematicalScore:v3,roleScores:roles,dominanceProfile:o.incomingPlan.dominanceProfile,overlapOnly:W.overlapOnly,T:W.T,beat:W.beat,bar:W.bar,nb:W.nb,w0:W.w0,w1:W.w1,stages,cuts,oT0,
     melodyRelease:{donor:0,roles:rhythmOnly?['drums']:['other'],t:release,duration:fadeTime,bar:(o.incomingPlan.barSec??W.bar)*(o.incomingPlan.aRate?.rA??1)},
@@ -1284,7 +1287,7 @@ async function buildGrandMixAttempt(o){
     delete gm.melodyRelease.relay;
     if(GM_VARIANTS[variant].includes('drums'))rhythmicRelay();
     else if(Number.isInteger(o.incomingPlan.dominanceProfile)||Array.isArray(o.recentRemixes))rhythmicRelay('melody');
-    if(o.rhythmPriority&&variant!=='vocalRelay'&&GM_VARIANTS[variant].includes('drums')){
+    if(!o.incomingPlan.vocalOnly&&o.rhythmPriority&&variant!=='vocalRelay'&&GM_VARIANTS[variant].includes('drums')){
       // Cut only the incoming layer, keeping A intact before the handoff.
       const k=W.beatT.findLastIndex((t,i)=>i%4===0&&t<Math.min(release,entry-W.w0)-W.beat*.5);
       if(k>=4){
@@ -1296,6 +1299,7 @@ async function buildGrandMixAttempt(o){
       gm.vocalRelay=vocalPlan;gm.pattern=vocalPlan.id;
       gm.cuts=[{t0:vocalPlan.start,t1:vocalPlan.downbeat,kind:'vocal-relay'}];
     }
+    if(o.incomingPlan.vocalOnly)gm.cuts=[];
     if(DS[0]){DS[0].roles=[...GM_VARIANTS[variant]];gm.donors[0].roles=DS[0].roles;}
   };
   for(const [i,c] of donors.entries()){
@@ -1380,7 +1384,7 @@ async function buildGrandMixAttempt(o){
         const factor=o.incomingPlan.aRate?.rA??1,offset=o.incomingPlan.exit.time-W.w0;
         const occupied=(o.incomingPlan.djSequence||[]).map(g=>[offset+factor*g.start,offset+factor*(g.start+g.duration)]);
         const incomingBar=nearestIdx(next.analysis.grid.downbeats,anchor.t);
-        const remix=chooseRemix({beats,until,a,b,vocal,occupied,eligible:eligibleVariants,history:o.recentRemixes,recentEntries:o.recentEntries,
+        const remix=chooseRemix({beats,until,a,b,vocal,vocalOnly:o.incomingPlan.vocalOnly,occupied,eligible:eligibleVariants,history:o.recentRemixes,recentEntries:o.recentEntries,
           energy:clamp(aa.perBar?.activity?.[W.startBar]??.5,0,1),section:W.section,entrySection:mixSectionAt(next.analysis,incomingBar)?.label,
           downbeatLimit:offset,preferMelody:o.preferMelody,harmony:h.score,bassBias:preference('bass'),wide:wideTempo});
         if(remix){
@@ -1407,7 +1411,7 @@ async function buildGrandMixAttempt(o){
     const needed=gm.vocalRelay||gm.remix?.drop?['vocals',...gm.melodyRelease.roles]:gm.melodyRelease.roles;
     const AS=cut(separatedA,s0,s1,needed);
     const tr=[];for(const s of [AS,...DD.filter(Boolean)])for(const v of Object.values(s))tr.push(v.L.buffer,v.R.buffer);
-    const djEntry=k===0&&!gm.remix&&!gm.vocalRelay&&!W.overlapOnly&&AS.drums?grandMixEntry({
+    const djEntry=!o.incomingPlan.vocalOnly&&k===0&&!gm.remix&&!gm.vocalRelay&&!W.overlapOnly&&AS.drums?grandMixEntry({
       a:aa,b:next.analysis,plan:o.incomingPlan,aligned:grandMixAlignmentOk(gm.donors[0].align),
       sourceA:W.w0,sourceB:anchor.t,recentEntries:o.recentEntries,recentEntryVariant:o.recentEntryVariant,seed:o.seed,beatT:W.beatT,
       until:Math.min(release,gm.melodyRelease.t,edges[k+1]-.02,...gm.cuts.map(c=>c.t0))

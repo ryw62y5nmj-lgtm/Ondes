@@ -1,8 +1,9 @@
 // Choix automatique du raccord court. La grille de A commande tous les gestes.
 // Après le dernier scratch, B démarre à sa vitesse native, sans balayage AutoMix.
+import {estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
 import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
 import {structureBoundary} from './music-structure.js?v=2612292400';
-import {harmony} from './engine.js?v=2612312300';
+import {harmony} from './engine.js?v=2612312400';
 import {entryGrid} from './dj-entry.js?v=2612312300';
 
 export function finishState(saved){
@@ -186,7 +187,28 @@ function findEntry(buf,p,sr){
   return {off:Math.max(from,at-hop),locked:true};
 }
 
-export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB){
+// Mesurer le niveau du relais sans jamais envoyer le mix de B au moteur de gestes.
+function arrivalGain(A,B,tail,end,off,stop,bBeat,gainA,gainB){
+  function level(buf,i,j,gain){
+    let sum=0;
+    for(let c=0;c<2;c++){
+      const data=channel(buf,c);
+      for(let k=i;k<j;k++)sum+=data[k]*data[k];
+    }
+    return gain*Math.sqrt(sum/(2*(j-i)));
+  }
+  const a=level(A,tail,end,gainA),b=level(B,off,Math.min(stop,off+Math.round(bBeat*B.sampleRate)),gainB);
+  if(!(a>.001&&b>.001))return 1;
+  const delta=20*Math.log10(a/b);
+  if(Math.abs(delta)<4)return 1;
+  const gain=10**(Math.max(-3,Math.min(3,delta))/20);
+  if(gain<=1)return gain;
+  const peak=gainB*estimatedTruePeak(channel(B,0).subarray(off,stop),channel(B,1).subarray(off,stop));
+  return Math.max(1,Math.min(gain,PEAK_CEILING/peak));
+}
+
+export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB,voice){
+  if(!voice?.L?.length||voice.L.length!==voice.R?.length||!Number.isFinite(voice.offset)||voice.offset<0)return null;
   const sr=ctx.sampleRate;
   if(!proposal||A.sampleRate!==sr||B.sampleRate!==sr)return null;
   const cue=findEntry(B,proposal,sr);
@@ -197,17 +219,19 @@ export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB
   if(off<0||stop>=B.length||start<0||end>A.length||end<=start)return null;
   const times=proposal.beats.map(t=>(Math.round(t*sr)+offset-start)/sr);
   const L=excerpt(A,0,start,end,gainA),R=excerpt(A,1,start,end,gainA);
-  const bL=excerpt(B,0,off,stop,gainB),bR=excerpt(B,1,off,stop,gainB);
+  const vL=voice.L.slice(),vR=voice.R.slice();
   const bBeat=proposal.bBeat??times.at(-1)/(times.length-1);
-  const result=await worker.call({op:'scratchOut',sr,times,variant:proposal.variant,L,R,bL,bR,
-    autoPhrase:true,entryLocked:cue.locked,bBeat,percussive:proposal.percussive,
+  const result=await worker.call({op:'scratchOut',sr,times,variant:proposal.variant,L,R,vL,vR,
+    bBeat,percussive:proposal.percussive,
     words:proposal.words?.map(([a,b])=>[a-start/sr,b-start/sr])},
-    [L.buffer,R.buffer,bL.buffer,bR.buffer]);
-  if(!result.rendered||!result.events?.length||result.L.length!==end-start||result.R.length!==end-start)return null;
+    [L.buffer,R.buffer,vL.buffer,vR.buffer]);
+  if(!result.rendered||!result.events?.length||
+    result.events.some(e=>e.source!=='B'||e.stem!=='vocals')||result.L.length!==end-start||result.R.length!==end-start)return null;
   // Le WAV et le lecteur emploient exactement le même raccord, y compris
   // deux secondes de B. La lecture native reprend sur l'échantillon suivant.
   const length=end-start,buffer=ctx.createBuffer(2,length+stop-off,sr);
-  const release=Math.min(2*sr-1,Math.round(2*bBeat*sr)),entryGain=result.entryGain??1;
+  const release=Math.min(2*sr-1,Math.round(2*bBeat*sr));
+  const entryGain=arrivalGain(A,B,start+Math.round(times.at(-5)*sr),end,off,stop,bBeat,gainA,gainB);
   for(let c=0;c<2;c++){
     const dest=channel(buffer,c),src=channel(B,c);
     dest.set(c?result.R:result.L);
@@ -216,7 +240,7 @@ export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB
       dest[length+j-off]=src[j]*gainB*gain*Math.min(1,(j-off)/(.0015*sr));
     }
   }
-  const plan={scratch:true,technique:'scratch-out',clipStart:start/sr,exit:{time:start/sr},entry:{time:off/sr},
+  const plan={scratch:true,vocalOnly:true,vocalOffset:voice.offset,entryGain,technique:'scratch-out',clipStart:start/sr,exit:{time:start/sr},entry:{time:off/sr},
     T:buffer.length/sr,Lo:length/sr,inputSpan:(stop-off)/sr,beatSec:times.at(-1)/(times.length-1),
     beats:times.length-1,bBeat,percussive:!!proposal.percussive,phaseShift:offset/sr,variant:result.variant,effects:result.events.map(e=>({...e,type:'scratchAction'}))};
   return {plan,buffer,resume:stop/sr};
@@ -225,7 +249,9 @@ export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB
 export function scratchPosition(plan,dt){
   if(dt>=plan.Lo)return {va:0,vb:1,bPos:plan.entry.time+dt-plan.Lo,phase:'Entrée directe'};
   const e=plan.effects.find(x=>x.start<=dt&&dt<x.end),b=e?.source==='B';
-  return {va:b?0:1,vb:b?1:0,bPos:plan.entry.time+(b?(e.src??0)+(e.kind==='scratch'?0:dt-e.start):0),
+  return {va:1,vb:b?1:0,bPos:(b?plan.vocalOffset:plan.entry.time)+(b?(e.src??0)+(e.kind==='scratch'?0:dt-e.start):0),
     phase:e?scratchLabel(e):'Cuts · Boucle · Scratch'};
 }
-export const scratchLabel=e=>e.kind==='scratch'?'Scratch':e.kind==='loop'?'Boucle resserrée':'Cuts A/B';
+const vocalLabels={'punch-in':'Punch-in',transformer:'Cut transformer',chirp:'Chirp scratch',
+  'one-click flare':'Flare scratch','double flare':'Double flare',roll:'Boucle resserrée'};
+export const scratchLabel=e=>vocalLabels[e.technique]||'Voix';
