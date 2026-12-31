@@ -66,7 +66,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612311800'){
+export function createEngine(url='engine-worker.js?v=2612311900'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -908,6 +908,7 @@ export function autoMixContractViolations(p){
 }
 
 function autoMixIntro(entry){
+  if(entry?.family==='drumSwap')return 'Drum Swap · remplacement local des percussions estimées sur une mesure, puis relais AutoMix.';
   if(!entry)return 'Les aigus de A diminuent avant le mélange. Le point de séparation descend de 9 kHz à 25 Hz. A garde les fréquences inférieures, B reçoit les supérieures.';
   const intro=entry.distantKey?'Cuts brefs sur les attaques aiguës de B':entry.family==='cuts'?'Cuts alternés entre les platines':
     entry.family==='loop'?'Boucle de plus en plus courte':'Cuts alternés puis boucle de plus en plus courte';
@@ -1356,6 +1357,13 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       extra.djEntry=chooseDjEntry({mode:'auto',a,b,exitBar:c.e,entryBar:c.f,aligned,distantKey:H.tier==='clash',
         seed:entrySeed,recentEntries:opts.recentEntries,recentEntryVariant:opts.recentEntryVariant,
         beatTimes:entryTimes.slice(0,9).filter(t=>t<=c.Lo*.36)});
+      // AutoMix ne demande aucune piste cloud. L'essai remplace une entrée
+      // existante seulement si le worker valide les deux batteries locales.
+      if(extra.djEntry&&!extra.djEntry.distantKey&&opts.recentEntries?.length&&
+         !opts.recentEntries.slice(-2).includes('drumSwap')&&Math.abs(tm.gap)<.14&&
+         [a,b].every(t=>t.grid.confidence>=.75&&(!t.grid.tempoStatus||t.grid.tempoStatus==='stable'))&&
+         a.perBar?.activity?.[c.e]>=.52&&b.perBar?.activity?.[c.f]>=.56)
+        extra.djEntry.tryDrums=true;
     }
     // Espacer l'entrée et les deux gestes suivants avant le relais des graves.
     const sequence=entry=>{
