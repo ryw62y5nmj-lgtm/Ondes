@@ -1,8 +1,8 @@
 import {incomingVoice,outgoingVoice} from './vocal-source.js?v=2612312401';
-import {finishState,heardFinish,scratchProposal,vocalLeadProposal,buildVocalLead,relayBars,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312402';
+import {finishState,heardFinish,scratchProposal,vocalLeadProposal,buildVocalLead,relayBars,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312403';
 import {readWordCues} from './ultra-wordplay.js?v=2612292500';
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
-import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312402';
+import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312403';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
@@ -14,10 +14,10 @@ import {SITE} from './config.js?v=2612201806';
 import {STRUCTURE_VERSION,detectMusicStructure} from './music-structure.js?v=2612292400';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612292400';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312402';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312403';
 import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612312300';
 import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312402';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312402';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312403';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -58,7 +58,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612312402');
+  const worker=createEngine('engine-worker.js?v=2612312403');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -89,13 +89,30 @@ setInterval(()=>{if(S.playing||S.loading)diagnostic('heartbeat',{audioState:ctx?
 function status(t,bad=false){$('status').textContent=t;$('status').classList.toggle('error',bad)}
 const grid=x=>Math.round(x*ctx.sampleRate)/ctx.sampleRate; // instants et positions alignés sur la grille d'échantillons : pas d'interpolation fractionnaire
 // iOS / Safari : la session audio par défaut est « ambient », donc coupée par l'interrupteur silence ; « playback » la traite comme une lecture musicale.
-function resumeIfNeeded(){if(ctx&&!paused&&S.playing&&!document.hidden&&ctx.state!=='running'&&ctx.state!=='closed')ctx.resume().catch(()=>{})}
+// Le moteur audio peut passer à B alors que l'écran ne se redessine
+// plus. L'horloge audio reste la seule référence, même après une pause.
+function syncPlayback(sc=P.sched){
+  if(!sc||sc!==P.sched||!ctx||ctx.state!=='running'||paused||!S.playing||
+     !(ctx.currentTime>=sc.tSwap))return;
+  handoff();
+}
+let backgroundClock=null;
+function resumeIfNeeded(){
+  if(backgroundClock!==null){clearInterval(backgroundClock);backgroundClock=null}
+  if(document.hidden){
+    // Secours pour une fin de clip différée ou un enchaînement sans clip.
+    backgroundClock=setInterval(()=>syncPlayback(),1000);
+  }else if(ctx&&!paused&&S.playing&&ctx.state!=='running'&&ctx.state!=='closed'){
+    ctx.resume().then(()=>syncPlayback()).catch(()=>{});
+  }
+  syncPlayback();
+}
 document.addEventListener('visibilitychange',resumeIfNeeded);window.addEventListener('pageshow',resumeIfNeeded);
 function ensureCtx(){
   if(ctx)return ctx;
   try{if(navigator.audioSession&&navigator.audioSession.type!=='playback')navigator.audioSession.type='playback'}catch{}
   ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});
-  ctx.onstatechange=()=>{if(ctx.state!=='running'&&ctx.state!=='closed'&&!paused&&S.playing&&document.hidden)status('Lecture suspendue par le système · reprise à ton retour')};
+  ctx.onstatechange=()=>{if(ctx.state==='running')syncPlayback();else if(ctx.state!=='running'&&ctx.state!=='closed'&&!paused&&S.playing&&document.hidden)status('Lecture suspendue par le système · reprise à ton retour')};
   masterIn=ctx.createGain();
   // filet de sécurité seulement : seuil −0,3 dBFS, au-dessus de tout ce que produit Ondes (titres et clips plafonnés à −1 dBFS). L'ancien réglage (−1,5 dBFS, 2 ms / 80 ms)
   // agissait sur chaque crête des clips de transition et déformait l'onde des basses : une des causes des craquements.
@@ -103,7 +120,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312402'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312403'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -269,7 +286,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612312402');
+  const meter=createEngine('engine-worker.js?v=2612312403');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -804,6 +821,7 @@ async function startTrack(i,pos=0,opts={}){
 }
 async function ensureNextBuffer(){if(S.nextIdx>=0)try{await getBuffer(S.nextIdx)}catch{}}
 function onNativeEnded(src){
+  if(src===P.srcA&&P.sched){syncPlayback();return}
   if(src!==P.srcA||P.sched||S.loading)return;
   diagnostic('ended');const j=S.nextIdx>=0&&ready(S.nextIdx)?S.nextIdx:chooseNext();if(j>=0){S.history.push(S.cur);startTrack(j,0);return}S.playing=false;advanceGeneration('ended');stopAll();S.mix=null;S.nextIdx=-1;evictBuffers();status('Mix terminé.');renderAll();
 }
@@ -1840,6 +1858,8 @@ function scheduleMix(){
     const srcB=next.srcB=ctx.createBufferSource(),gB=next.gB=ctx.createGain();srcB.buffer=tb.buffer;gB.gain.value=normGain(tb.analysis);srcB.connect(gB);const gateB=next.gateB=ctx.createGain();gB.connect(gateB);gateB.connect(masterIn);
     const tSwap=next.tSwap=grid(tStart+res.buffer.length/sr);
     if(tStart<ctx.currentTime+0.05){discard();return false}
+    // Seul le clip encore programmé peut déclencher le prochain calcul.
+    clip.onended=()=>syncPlayback(next);
     clip.start(tStart);srcB.start(tSwap,res.resume);srcB.onended=()=>onNativeEnded(srcB);
     if(tStart>t+1.2)w.start(tStart-1,0,0.03);else w.start(t+0.05,0,0.03);w.onended=()=>{try{w.disconnect();z.disconnect()}catch{}};
   }catch(e){discard();diagnostic('schedule-error',{message:String(e.message||e).slice(0,120)});return false}
@@ -1861,6 +1881,7 @@ async function scheduleGapless(j,gen,o={}){
 }
 function handoff(){
   const sc=P.sched;if(!sc)return;
+  diagnostic('handoff',{hidden:document.hidden,delayMs:Math.round((ctx.currentTime-sc.tSwap)*1000)});
   if(GMS.sched&&ctx.currentTime>=GMS.sched.tG1)GMS.sched.finish();
   const old=P.srcA,oldGain=P.gainA,oldGate=P.gateA;advanceGeneration('handoff');
   ultraKill();
@@ -2014,7 +2035,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312402')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312403')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,vocalOnly:true,...history,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})
@@ -2428,7 +2449,7 @@ let lastDeck=0;
 let lastPaint=0;
 function frame(){
   requestAnimationFrame(frame);
-  if(ctx&&P.sched&&ctx.currentTime>=P.sched.tSwap+0.03)handoff();
+  syncPlayback();
   // affichage limité : 30 images/s pendant le mélange, 10 pendant la lecture, 4 à l'arrêt (moins de calcul, moins de chaleur)
   {const nowP=performance.now(),every=inMixSafe()?33:S.playing?100:250;if(nowP-lastPaint<every-4)return;lastPaint=nowP}
   const a=S.tracks[S.cur],sc=P.sched,inside=inMixSafe();

@@ -53,3 +53,39 @@ test('journal borné persistant: conserve la dernière étape après redémarrag
  const before=JSON.parse(store.get('diagnostics-v1'));assert.equal(before.length,80);assert.equal(before.at(-1).n,99);
  run();const after=JSON.parse(store.get('diagnostics-v1'));assert.equal(after.length,80);assert.equal(after.at(-1).event,'startup');assert.equal(after.at(-1).previous,'step');
 });
+
+test('Écran masqué · la fin audio lance une seule préparation B vers C sans image ni minuterie',()=>{
+  const listeners={},calls=[],timers=new Set();
+  const S={playing:true,cur:0,history:[],tracks:[{}, {buffer:{}},{}],
+    mix:{i:0,j:1,res:{plan:{scratch:true,clipStart:5,T:2},buffer:{length:200},resume:1}}};
+  const P={srcA:{},startedAt:0,startPos:0,baseGain:1,gainA:{gain:{cancelScheduledValues(){},setValueAtTime(){}}}};
+  const ctx={state:'running',currentTime:1,sampleRate:100,createBufferSource:()=>({connect(){},start(){}}),
+    createGain:()=>({gain:{},connect(){}})};
+  const document={hidden:true,addEventListener:(k,v)=>listeners[k]=v};
+  const x=vm.createContext({P,S,ctx,document,window:document,paused:false,grid:v=>v,masterIn:{},GMS:{},normGain:()=>1,
+    setInterval:f=>{timers.add(f);return f},clearInterval:f=>timers.delete(f),
+    killSched(){},clearTimeout(){},autoTimer:0,lastDone:null,advanceGeneration(){},diagnostic(){},renderLearn(){},
+    setCycle(){},ultraKill(){},recordAutoMix(){},gmKill(){},markPlayed(){},evictBuffers(){},renderAll(){},status(){},
+    prepareNext:o=>calls.push([S.cur,o.skipAdvanced])});
+  vm.runInContext(section('function syncPlayback(', 'function ensureCtx(')+section('function releaseFinishedMix(', '/* ---------- Choix')+
+    section('function scheduleMix(){','async function scheduleGapless')+section('function handoff(){','async function togglePlay'),x);
+  assert.ok(x.scheduleMix());
+  const first=P.sched,ended=first.srcClip.onended;
+  listeners.visibilitychange();listeners.visibilitychange();
+  assert.equal(timers.size,1);
+  ended();assert.equal(calls.length,0);
+  ctx.currentTime=first.tSwap;
+  ended();ended();
+  assert.equal(P.srcA,first.srcB);
+  assert.deepEqual(calls,[[1,undefined]]);
+  P.sched={kind:'gapless',j:2,tSwap:20,srcB:{},gB:{gain:{value:1}},resume:0};
+  ctx.currentTime=21;
+  ended();assert.equal(calls.length,1);
+  ctx.state='suspended';const tick=[...timers][0];
+  tick();assert.equal(calls.length,1);
+  ctx.state='running';tick();tick();
+  assert.deepEqual(calls,[[1,undefined],[2,undefined]]);
+  document.hidden=false;listeners.pageshow();
+  assert.equal(timers.size,0);
+  assert.equal(calls.length,2);
+});
