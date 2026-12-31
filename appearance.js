@@ -1,4 +1,4 @@
-import {scratchLabel} from './scratch-transition.js?v=2612312401';
+import {scratchLabel} from './scratch-transition.js?v=2612312402';
 import {createPaper4d} from './paper4d.js?v=2612272311';
 
 // Appearance is independent of audio permissions. Only the original optional
@@ -102,6 +102,10 @@ export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc
     if(plan&&Number.isFinite(plan[1])){
       const dt=plan[1]-now;
       const gesture=plan[0]==='UltraMix'&&dt<=0&&ultra.gestureLabelAt?.(-dt);
+      const vocalFx=plan[0]==='GrandMix'&&playing&&gm.gm?.vocalLead?.events.find(e=>{
+        const t=gm.sourceTime(now);return t>=e.start&&t<e.end;
+      });
+      if(vocalFx)stage=vocalFx.kind==='cut'?'cuts':vocalFx.kind;
       if(playing&&dt<=0){
         if(plan[0]==='AutoMix')stage=entryStage(sc.plan?.djEntry,-dt);
         if(plan[0]==='GrandMix'&&gm.gm?.djEntry)stage=entryStage(gm.gm.djEntry,gm.sourceTime(now)-gm.gm.w0);
@@ -111,7 +115,7 @@ export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc
       const activeRemix=remix&&position>=remix.start&&position<remix.end;
       if(activeRemix&&remix.roll&&position>=remix.roll[0]&&position<remix.roll.at(-1))stage='loop';
       if(activeRemix&&remix.switches&&position<remix.switches.at(-1))stage='cuts';
-      const action=gesture||(activeRemix&&(gm.gm.localDrums?'Batterie estimée':remix.label))||(stage==='drumSwap'?'Batterie estimée':stage==='cuts'?'Cuts A/B':stage==='loop'?'Boucle resserrée':'');
+      const action=(vocalFx&&scratchLabel(vocalFx))||gesture||(activeRemix&&(gm.gm.localDrums?'Batterie estimée':remix.label))||(stage==='drumSwap'?'Batterie estimée':stage==='cuts'?'Cuts A/B':stage==='loop'?'Boucle resserrée':'');
       caption=action?plan[0]+' · '+t(action):dt>0?t('{mode} dans {time}',{mode:plan[0],time:format(Math.ceil(dt))}):t('{mode} en cours',{mode:plan[0]});
     }else caption=t(!next?'Fin de file':!active?'Lecture originale':playing?'Préparation…':'Prêt à mixer');
   }else caption=t('Bibliothèque vide');

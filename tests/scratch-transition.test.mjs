@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {finishState,heardFinish,scratchProposal,buildScratchTransition,scratchPosition} from '../scratch-transition.js';
+import {finishState,heardFinish,scratchProposal,vocalLeadProposal,buildVocalLead,buildScratchTransition,scratchPosition} from '../scratch-transition.js';
 
 const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const section=(a,b)=>app.slice(app.indexOf(a),app.indexOf(b,app.indexOf(a)));
@@ -145,7 +145,7 @@ test('Lecture et aperçu · un seul rendu, aucun AutoMix sous les scratchs, repl
     cacheUid:()=> 'moi',advancedSepFor:()=>async()=>({}),incomingVoice:async opts=>{inputs.push(opts);return voiceFixture()},
     AbortController,setTimeout,clearTimeout,cloudQual:()=> 'fast',gmEstimateSec:()=>12,GMS:{},
     ls:key=>key==='djFxMode'?forcedMode:null,ensureCtx:()=>ctx,getBuffer:async i=>S.tracks[i].buffer,curPos:()=>0,
-    checkGeneration(){},normGain:()=>1,scratchProposal,buildScratchTransition,diagnostic:(event,info)=>diagnostics.push([event,info]),intensityFor:()=>1,
+    checkGeneration(){},normGain:()=>1,scratchProposal,vocalLeadProposal,buildVocalLead,buildScratchTransition,diagnostic:(event,info)=>diagnostics.push([event,info]),intensityFor:()=>1,
     ctxOf:()=>'',mixHistory:()=>({}),techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
     learnBias:()=>null,learn:{enabled:false},profileStats:()=>null,buildBest:async()=>{classic++;return {plan:{fixedAutoMix:true}}}});
   vm.runInContext(section('function proposeFinish(', 'async function scheduleContinuityBackup('),x);
@@ -325,4 +325,70 @@ test('Les BPM affichés utilisent la cible vérifiée, jamais une simple hypoth�
     assert.equal(env.deckTempos(q,1).b,98.4*.973);
   }
   assert.ok(!env.deckTempos(p,20).common);
+});
+
+test('GrandMix · deux scratchs possibles, puis une respiration, y compris après rechargement',()=>{
+  let state=finishState();
+  const heard=[];
+  for(let i=0;i<6;i++){
+    const p=scratchProposal(song(),song(),state,{grand:true});
+    heard.push(!!p);
+    const plan=p?{scratch:true,variant:p.variant,effects:[{kind:'scratch',end:1}]}:{T:3};
+    heardFinish(state,{kind:'mix',res:{},plan,tClip:0},2);
+    state=finishState([state.regular,state.variant,0,state.streak].join(','));
+  }
+  assert.deepEqual(heard,[true,true,false,true,true,false]);
+});
+
+test('GrandMix · de 120 à 95 BPM, scratch de B sur A avant le fondu, restitution exacte de A',async()=>{
+  const a=song(48),b=song(),plan={vocalOnly:true,clipStart:42.27};
+  b.grid.beatBPM=95;
+  b.grid.beats=b.grid.beats.map(t=>t*120/95);
+  b.grid.downbeats=b.grid.beats.filter((_,k)=>k%4===0);
+  assert.equal(scratchProposal(a,b,finishState(),{grand:true}),null);
+  const p=vocalLeadProposal(a,b,plan,finishState());
+  assert.deepEqual([p.start,p.end,p.beats.length],[38,42,9]);
+  assert.equal(vocalLeadProposal(a,b,plan,finishState(),[],41),null);
+  assert.equal(vocalLeadProposal(a,b,plan,finishState('0,1,0,2')),null);
+  assert.equal(vocalLeadProposal(a,b,plan,finishState(),[{at:30,end:44}]),null);
+  const A=clip(220,0,2,49),v=voiceFixture();
+  const r=await buildVocalLead(ctx,worker,A,{name:'B'},p,1,v);
+  assert.ok(r,result.why);
+  assert.ok(r.gm.vocalLead.events.some(e=>e.kind==='scratch'));
+  assert.ok(r.gm.vocalLead.events.every(e=>e.stem==='vocals'&&e.source==='B'));
+  for(let c=0;c<2;c++){
+    const out=r.buffer.getChannelData(c),dry=A.getChannelData(c).slice(38*sr,Math.round(plan.clipStart*sr));
+    assert.deepEqual(out.slice(4*sr-1),dry.slice(4*sr-1));
+    assert.ok(out.some((s,i)=>Math.abs(s-dry[i])>.04));
+  }
+  const state=finishState();
+  heardFinish(state,{kind:'mix',res:{grandMixPrepared:r,leadPlayed:true},plan:{T:4},tClip:44},46);
+  assert.equal(state.streak,1);
+});
+
+test('GrandMix · entrée directe refusée, une seule séparation de B et fondu intact',async()=>{
+  let forced=false,advanced=false,calls=0,classic=0,forcedMode=null;
+  const diagnostics=[],inputs=[];
+  const S={cur:0,nextIdx:1,tracks:[{analysis:song(48),buffer:clip(220,0,2,49)},{analysis:song(),buffer:clip(440)}],finishes:finishState()};
+  const x=vm.createContext({S,P:{gen:1},ctx,gmOn:()=>true,ultraOn:()=>advanced,mixAllowed:()=>!forced,cloudUrl:()=> 'https://test.invalid',
+    cacheUid:()=> 'moi',advancedSepFor:()=>async()=>({}),incomingVoice:async opts=>{inputs.push(opts);return voiceFixture()},
+    AbortController,setTimeout,clearTimeout,cloudQual:()=> 'fast',gmEstimateSec:()=>12,GMS:{},
+    ls:key=>key==='djFxMode'?forcedMode:null,ensureCtx:()=>ctx,getBuffer:async i=>S.tracks[i].buffer,curPos:()=>0,
+    checkGeneration(){},normGain:()=>1,scratchProposal,vocalLeadProposal,buildVocalLead,buildScratchTransition:async()=>null,diagnostic:(event,info)=>diagnostics.push([event,info]),intensityFor:()=>1,
+    ctxOf:()=>'',mixHistory:()=>({}),techniqueFor:()=>null,autoReasonFor:()=>null,lengthFor:()=>null,entryMode:()=>null,
+    learnBias:()=>null,learn:{enabled:false},profileStats:()=>null,buildBest:async()=>{classic++;return {plan:{vocalOnly:true,clipStart:null,exit:{time:42.27},fixedAutoMix:true}}}});
+  vm.runInContext(section('function proposeFinish(', 'async function scheduleContinuityBackup('),x);
+
+  const w={call(m,transfer){
+    if(m.op==='plan')return {plan:{ok:true,plans:[]}};
+    assert.equal(m.returnToA,true);calls++;return worker.call(m,transfer);
+  }};
+  const {res}=await x.buildMix(0,1,{},{worker:w,deferStems:true,gen:1,signal:new AbortController().signal});
+  assert.equal(inputs.length,1);
+  assert.equal(calls,1,JSON.stringify(diagnostics));
+  assert.equal(classic,1);
+  assert.equal(res.plan.exit.time,42.27);
+  assert.equal(res.grandMixPrepared.owner,'moi');
+  assert.equal(res.grandMixPrepared.start,38);
+  assert.ok(res.grandMixPrepared.gm.vocalLead);
 });

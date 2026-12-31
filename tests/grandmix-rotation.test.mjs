@@ -267,3 +267,12 @@ test('Dernière prise avant un saut et aperçu sans entrée nommée',()=>{
   assert.equal(x.mixHistory().recentEntries.join(','),'cuts');
   assert.equal(x.mixHistory().recentRemixes.length,0);
 });
+
+test('GrandMix · une batterie récente ne bloque plus le seul secours local aligné',async()=>{
+  const A=track('a',90,60),B=track('b',90.1,100),base=transition(A,B);
+  base.plan.vocalOnly=true;
+  const r=await buildJoinedGrandMixRecovery({engine,base,A,B,recentEntries:['drumSwap'],recentRemixes:['drumSwap']});
+  assert.ok(r.ok,r.why);
+  assert.equal(r.gm.remix.id,'drumSwap');
+  assert.ok(!r.gm.djEntry);
+});
