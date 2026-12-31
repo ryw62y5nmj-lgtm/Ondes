@@ -3,7 +3,7 @@
 import {estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
 import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
 import {structureBoundary} from './music-structure.js?v=2612292400';
-import {harmony} from './engine.js?v=2612312402';
+import {harmony} from './engine.js?v=2612312403';
 import {entryGrid} from './dj-entry.js?v=2612312300';
 
 export function finishState(saved){
@@ -317,8 +317,10 @@ export function scratchPosition(plan,dt){
     if(stroke){
       const [start,end,turn,distance]=stroke,q=(moved-start)/(end-start);
       const u=q<turn?q/turn:(1-q)/(1-turn);
-      moved=distance*u*u*(3-2*u);
+      moved=distance*u*(1+.42*(1-u));
     }else moved=0;
+  }else if(e?.retrigger&&moved>=e.retrigger){
+    moved-=e.retrigger;
   }else if(e?.kind==='vocal'){
     const k=Math.max(0,Math.min(7,e.dest.findLastIndex(t=>t<=dt)));
     moved=e.grid[k]-e.src+(dt-e.dest[k])*(e.grid[k+1]-e.grid[k])/(e.dest[k+1]-e.dest[k]);
@@ -373,13 +375,15 @@ export function vocalLeadProposal(a,b,plan,state,wordCues,earliest=0){
 }
 
 export async function buildVocalLead(ctx,worker,A,B,p,gain,voice){
-  const sr=ctx.sampleRate,start=Math.round(p.start*sr),end=Math.round(p.end*sr),stop=Math.round(p.stop*sr);
+  const sr=ctx.sampleRate,stop=Math.round(p.stop*sr);
+  const offset=phaseOffset(A,{...p,maxEnd:p.stop},sr);
+  const start=Math.round(p.start*sr)+offset,end=Math.round(p.end*sr)+offset;
   if(!voice?.L?.length||voice.L.length!==voice.R?.length||A.sampleRate!==sr||
      start<0||stop>A.length||stop<end||end<=start)return null;
-  const times=p.beats.map(t=>(Math.round(t*sr)-start)/sr);
+  const times=p.beats.map(t=>(Math.round(t*sr)+offset-start)/sr);
   const L=excerpt(A,0,start,end,gain),R=excerpt(A,1,start,end,gain);
   const vL=voice.L.slice(),vR=voice.R.slice();
-  const r=await worker.call({op:'scratchOut',returnToA:true,sr,times,L,R,vL,vR,words:p.words,
+  const r=await worker.call({op:'scratchOut',returnToA:true,sr,times,L,R,vL,vR,words:p.words?.map(([a,b])=>[a-offset/sr,b-offset/sr]),
     percussive:p.percussive,variant:p.variant},[L.buffer,R.buffer,vL.buffer,vR.buffer]);
   if(!r.rendered||!r.events?.some(e=>e.kind==='scratch')||r.L.length!==end-start||r.R.length!==end-start||
      r.events.some(e=>e.source!=='B'||e.stem!=='vocals'||!(e.start>=0&&e.start<e.end&&e.end<=times.at(-1))))return null;

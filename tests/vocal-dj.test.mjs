@@ -152,3 +152,32 @@ test('Les scratchs longs occupent plusieurs temps audibles de 87 à 180 BPM sans
     assert.equal(r.events.at(-1).end,x.L.length/x.sr);
   }
 });
+
+test('Attaques audibles · relance du cut et de chaque aller sur les subdivisions de A de 87 à 180 BPM',()=>{
+  for(const bpm of [87,100,120,129,131,157,180]){
+    const x=sample(16000,16,60/bpm),{sr,times}=x;
+    const r=renderVocalDj({...x,bBeat:60/bpm*1.07});
+    assert.ok(r.ok,r.why);
+    const audio=zpf(r.L.map((v,i)=>v-x.L[i]),'highpass',210,sr);
+    const check=t=>{
+      const i=Math.round(sr*t),h=sr*.001;
+      assert.ok([0,1,2,3,4,5].some(k=>rms(audio.subarray(i+k*h,i+(k+1)*h))>.018),
+        'attaque tardive à '+bpm+' BPM, position '+t);
+    };
+    const grid=times.slice(1).flatMap((t,i)=>Array.from({length:4},(_,j)=>times[i]+j*(t-times[i])/4));
+    for(const e of r.events){
+      check(e.start);
+      assert.ok(grid.some(t=>Math.abs(t-e.start)<1/sr));
+      for(const [a,b,turn] of e.strokes||[]){
+        check(e.start+a);
+        assert.ok(grid.some(t=>Math.abs(t-(e.start+a))<1/sr));
+        assert.ok(grid.some(t=>Math.abs(t-(e.start+a+(b-a)*turn))<1/sr));
+      }
+    }
+    const cut=r.events[2],second=cut.start+cut.retrigger;
+    assert.ok(grid.some(t=>Math.abs(t-second)<1/sr));
+    check(second);
+    const j=Math.round(second*sr);
+    assert.ok(rms(audio.subarray(j-.015*sr,j-.005*sr))<.006);
+  }
+});

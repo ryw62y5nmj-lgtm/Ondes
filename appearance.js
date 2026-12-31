@@ -1,4 +1,4 @@
-import {scratchLabel} from './scratch-transition.js?v=2612312402';
+import {scratchLabel} from './scratch-transition.js?v=2612312403';
 import {createPaper4d} from './paper4d.js?v=2612272311';
 
 // Appearance is independent of audio permissions. Only the original optional
