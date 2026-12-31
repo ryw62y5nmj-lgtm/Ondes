@@ -1,7 +1,7 @@
 // GrandMix local. Le seul matériau utilisé est le PCM décodé de la paire.
 // Tout le travail sur les échantillons se fait dans le worker.
 import {localDrumSwap} from './drum-local.js?v=2612312000';
-import {renderDjEntry} from './dj-entry.js?v=2612312200';
+import {renderDjEntry} from './dj-entry.js?v=2612312300';
 import {strongOnsets,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=2612292400';
 
 const db=r=>10*Math.log10(Math.max(1e-12,r));

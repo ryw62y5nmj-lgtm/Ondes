@@ -4,11 +4,6 @@ import {zpf} from './dsp.js?v=2612292400';
 import {structureSectionAt} from './music-structure.js?v=2612292400';
 
 const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(x,hi));
-function hash(s){
-  let h=2166136261;
-  for(const c of s)h=Math.imul(h^c.charCodeAt(0),16777619);
-  return h>>>0;
-}
 function usable(times){
   if(!Array.isArray(times)||times.length<5||!Number.isFinite(times[0])||times[0]<0)return false;
   const period=(times.at(-1)-times[0])/(times.length-1);
@@ -37,12 +32,13 @@ function reliablePulse(g){
 
 // Le plan est sérialisable pour le worker. Le dernier repère ferme la mesure.
 export function chooseDjEntry({a,b,exitBar=0,entryBar=0,aligned,beatTimes,recentEntries=[],recentEntryVariant,
-                               mode='auto',seed='',distantKey=false}={}){
+                               mode='auto',distantKey=false}={}){
   if(!aligned||!Array.isArray(beatTimes)||!usable(beatTimes.slice(0,5)))return null;
   if([a,b].some(t=>t?.grid?.tempoStatus==='unknown'||(t?.grid?.confidence??1)<.4))return null;
   const A=profile(a,exitBar),B=profile(b,entryBar);
   const history=Array.isArray(recentEntries)?recentEntries.slice(-5):[];
-  const key=[mode,seed,a?.id,b?.id,exitBar,entryBar,history.join('/')].join('|');
+  // Le dessin découle des accents et de la section, jamais du nom du titre.
+  const pattern=B.hook||B.pace<.42?2:B.drums||B.bass>A.bass+.12?0:1;
   // Une combinaison reprend les deux motifs. Éviter la même réponse que
   // le passage précédent, y compris si seules les coupures sont possibles.
   const previous=history.at(-1);
@@ -53,7 +49,7 @@ export function chooseDjEntry({a,b,exitBar=0,entryBar=0,aligned,beatTimes,recent
   if(distantKey&&mode==='auto'){
     if(!reliablePulse(a?.grid)||!reliablePulse(b?.grid))return null;
     const variant=previous==='cuts'&&Number.isInteger(recentEntryVariant)&&CUTS[recentEntryVariant]?
-      (recentEntryVariant+1)%3:variation('cuts',(hash([a.id,b.id].join('|'))+history.filter(x=>x==='cuts').length)%3);
+      (recentEntryVariant+1)%3:variation('cuts',(pattern+history.filter(x=>x==='cuts').length)%3);
     return {family:'cuts',variant,beatTimes:beatTimes.slice(0,5),start:beatTimes[0],end:beatTimes[4],
       loopStart:null,distantKey:true};
   }
@@ -66,14 +62,15 @@ export function chooseDjEntry({a,b,exitBar=0,entryBar=0,aligned,beatTimes,recent
   };
   if(beatTimes.length<9||!usable(beatTimes.slice(0,9)))delete scores.combo;
   for(const name of Object.keys(scores)){
-    scores[name]+=.62*hash(key+name)/4294967296;
-    history.forEach((prev,i)=>{if(prev===name)scores[name]-=i===history.length-1?6:.13*(i+1)});
+    if(history.at(-1)===name)scores[name]-=.85;
+    if(history.at(-2)===name)scores[name]-=.47;
   }
   const choices=Object.keys(scores).sort((x,y)=>scores[y]-scores[x]);
-  const family=choices.find(f=>!history.slice(-2).includes(f))??
-    choices.find(f=>f!==previous)??choices[0];
+  // Ne pas faire tourner un passage chanté en boucle simplement pour
+  // varier. Un début peu marqué reste une réponse brève.
+  const family=B.hook||B.pace<.34||distantKey?'cuts':choices[0];
   const grid=beatTimes.slice(0,family==='combo'?9:5);
-  return {family,variant:variation(family,hash(key+family+'-pattern')%3),beatTimes:grid,start:grid[0],end:grid.at(-1),
+  return {family,variant:variation(family,(pattern+['cuts','loop','combo'].indexOf(family))%3),beatTimes:grid,start:grid[0],end:grid.at(-1),
     loopStart:family==='cuts'?null:grid[family==='combo'?4:0]};
 }
 

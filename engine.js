@@ -8,8 +8,8 @@ import {musicalRoute,localEvidence,enhancementPolicy} from './musical-policy.js?
 import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612272000';
 import {stemGains,zpf,bufferTruePeak,PEAK_CEILING,spectralDeck,limit} from './dsp.js?v=2612292400';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
-import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612311800';
-import {chooseDjEntry,entryGrid} from './dj-entry.js?v=2612312200';
+import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612312300';
+import {chooseDjEntry,entryGrid} from './dj-entry.js?v=2612312300';
 import {applyDjEffect} from './effects.js?v=2612270400';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
@@ -66,7 +66,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612312200'){
+export function createEngine(url='engine-worker.js?v=2612312300'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -787,7 +787,7 @@ function techniqueOrder(a,b,tm,H,intensity,seed,opts){
     // pistes séparées attendues : relance et voix en avance passent en tête (c'est là qu'elles sont le plus réussies), en alternance :
     // celle qui vient d'être jouée laisse la place à l'autre (le passage rythmique « percussions seules » devient plus rare)
     const last=(opts.recentTechniques||[]).slice(-1)[0],boost=t=>['cut','brake','stem-drop'].includes(t)?-0.45:t==='vocal-over'?(opts.stemsLikely?0.04:-0.12):['filter-blend','bass-down','long-blend'].includes(t)?0.22:0;
-    const sc=t=>suitability(t,F,H)+0.12*hash(seed+':'+t)+boost(t);
+    const sc=t=>suitability(t,F,H)+(opts.fixedAutoMix?0:0.12*hash(seed+':'+t))+boost(t);
     list=pool.slice().sort((x,y)=>sc(y)-sc(x));
     if(!list.includes('bass-down')&&H.tier!=='clash')list.push('bass-down');
     return {list:[...new Set(list)],note,features:F};
@@ -841,7 +841,7 @@ export function chooseSweepProfile(tech,seed,stats={},recent=[],context={}){
     const x=stats['sweep|'+tech+'|'+i]||stats[tech+'|'+i%3]||{},raw=Number(x.n)||0,n=clamp(raw,0,40),ok=clamp(Number(x.ok)||0,0,Math.max(0,raw));
     const learn=(2+(raw>0?ok/raw*n:0))/(4+n);
     const musical=(context.clash&&[1,5].includes(i)?-.25:0)+(context.calmB&&[2,4].includes(i)?-.16:0);
-    return 3*f+(idx===last.length-1&&idx>=0?5:0)+(idx>=0?1.6*(idx+1)/last.length:0)-.5*learn+musical+hash(seed+':sweep:'+tech+':'+i)*.16;
+    return 3*f+(idx===last.length-1&&idx>=0?5:0)+(idx>=0?1.6*(idx+1)/last.length:0)-.5*learn+musical;
   };
   return SWEEP_PROFILES.map((_,i)=>i).sort((a,b)=>rank(a)-rank(b))[0];
 }
@@ -1137,7 +1137,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
               energyPenalty+=clamp(-db/10)/N;
             }
           }
-          const jitter=0.004*hash(seed+':'+tech+':'+e+':'+f+':'+N);
+          const jitter=fixed?0:0.004*hash(seed+':'+tech+':'+e+':'+f+':'+N);
           // relance : l'entrant repart en entier sur sa mesure f+N ; idéalement un début de section, nettement plus fort que ce qui précède
           let sDrop=null,dropRise=0;
           let aLive=1;
@@ -1376,6 +1376,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       const beatSec=entry&&entryTimes!==beatTimes?beat/2:beat;
       return planDjSequence({after:entry?entry.end+beatSec*.75:0,beatTimes:entry?entryTimes:beatTimes,required:fixed,
         mode:opts.djFxMode||'auto',intensity,technique:tech,align:aligned,Lo:c.Lo,beatSec,effects,seed:entrySeed,
+        source:a,sourceTime:c.t0,sourceRate,exitBar:c.e,
         route,recentPairs:opts.recentGesturePairs,sweepProfile:extra.sweepProfile,harmonicClash:H.tier==='clash',doubleDrop:dropGesture});
     };
     let djSequence=!fixed&&doubleDrop?[]:sequence(extra.djEntry);
@@ -2075,7 +2076,7 @@ export function buildContinuityMix(ctx,A,B,opts={}){
   // Le raccord natif peut commencer entre deux temps. L’indice zéro marque
   // le début du clip, les gestes utilisent les temps mesurés à partir de l’indice 1.
   if(beatTimes.length>=4&&beatTimes[0]>0)beatTimes.unshift(0);
-  const djSequence=planDjSequence({required:true,align:true,Lo:T,beatSec:beat,beatTimes:beatTimes.length>=4?beatTimes:undefined,seed,recentPairs:opts.recentGesturePairs,mode:opts.djFxMode||'auto'});
+  const djSequence=planDjSequence({required:true,align:true,source:a,sourceTime:exit,Lo:T,beatSec:beat,beatTimes:beatTimes.length>=4?beatTimes:undefined,seed,recentPairs:opts.recentGesturePairs,mode:opts.djFxMode||'auto'});
   for(const g of djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type,mode:g.mode});
   const gains={A:normGain(a),B:normGain(b)},hz=200,full=preSec+T;
   const cv=(side,target)=>sampleCurve(automation.find(x=>x.target===side+'.'+target).points,T,hz);

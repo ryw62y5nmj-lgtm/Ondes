@@ -1,8 +1,8 @@
-import {recoveryRender} from './grandmix-local.js?v=2612312200';
+import {recoveryRender} from './grandmix-local.js?v=2612312300';
 import {chooseRemix,remixProfile,remixMix,rollDrums} from './grandmix-remix.js?v=2612312000';
 import {tempoRelation,separationBudget} from './intelligence-v4.js';
 import {structureSectionAt} from './music-structure.js?v=2612292400';
-import {chooseDjEntry,renderDjEntry,entryGrid} from './dj-entry.js?v=2612312200';
+import {chooseDjEntry,renderDjEntry,entryGrid} from './dj-entry.js?v=2612312300';
 import {mathematicalScore,acousticCompatibility} from './mathematical-intelligence.js?v=2612262500';
 /* Ondes — GrandMix.
    Deux titres : la voix reste celle de A et B fournit soit la mélodie,
@@ -713,11 +713,15 @@ async function localEntry({engine,a,b,plan,donor,entry,beatT,downbeats,until,L,R
     [a,b].every(t=>t?.grid?.confidence>=.65&&trusted(t))&&grandMixTempoAllowed(tempoFit(a,b,plan),plan);
   const places=bar.slice(-9);
   const index=(track,t)=>Math.max(0,nearestIdx(track?.grid?.downbeats||[],t));
-  const preferred=chooseDjEntry({mode:'grand',a,b,aligned:true,seed,recentEntries:history,recentEntryVariant,
-    beatTimes:places,entryBar:index(b,entry),exitBar:index(a,plan?.exit?.time||0)});
+  const entryBar=index(b,entry),section=structureSectionAt(b,entryBar);
+  const protect=plan?.harmony?.tier==='clash'||(section?.confidence>=.65&&['verse','chorus'].includes(section.label))||
+    b.perBar?.activity?.[entryBar]<.34;
+  const preferred=chooseDjEntry({mode:'grand',a,b,aligned:true,distantKey:plan?.harmony?.tier==='clash',
+    recentEntries:history,recentEntryVariant,beatTimes:places,entryBar,
+    exitBar:Math.max(0,index(a,plan?.exit?.time||0)-size/4)});
   // Quand un échange a déjà occupé l'une des deux dernières entrées,
   // préférer les deux gestes distincts avant de proposer leur combinaison.
-  const families=[...LOCAL_GM_PATTERNS].sort((x,y)=>{
+  const families=protect?['cuts']:[...LOCAL_GM_PATTERNS].sort((x,y)=>{
     const rank=f=>4*Number(f===history.at(-1))+2*Number(f===history.at(-2))+
       Number(f==='combo'&&history.slice(-2).includes('drumSwap'))-.5*Number(f===preferred?.family);
     return rank(x)-rank(y);

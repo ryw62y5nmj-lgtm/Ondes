@@ -1,8 +1,9 @@
 // Choix automatique du raccord court. La grille de A commande tous les gestes.
 // Après le dernier scratch, B démarre à sa vitesse native, sans balayage AutoMix.
 import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
-import {harmony} from './engine.js?v=2612312200';
-import {entryGrid} from './dj-entry.js?v=2612312200';
+import {structureBoundary} from './music-structure.js?v=2612292400';
+import {harmony} from './engine.js?v=2612312300';
+import {entryGrid} from './dj-entry.js?v=2612312300';
 
 export function finishState(saved){
   const [count,variant]=String(saved??'').split(',').map(Number);
@@ -48,7 +49,7 @@ function incomingPulse(grid,entry){
   return {period,anchors};
 }
 
-export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false}={}){
+export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wordCues}={}){
   if(!a||!b||!state||state.regular===0||ultra||a.profile?.speech||b.profile?.speech)return null;
   const g=a.grid,entry=b.audible?.start??0;
   if(!(g?.confidence>=.56)||g.tempoStatus==='unknown'||b.fadeIn?.end-entry>2||
@@ -61,6 +62,7 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false}={
   const intro=Math.max(0,b.grid.downbeats?.findLastIndex(t=>t<=entry+.08)??0);
   // Dernière mesure encore jouée. Aucun tempo moyen reconstitué si des
   // temps manquent. Préférer quatre temps stables à huit temps irréguliers.
+  let choice=null,top=-Infinity;
   for(let k=beats.length-1;k>=4;k--){
     const t=beats[k];
     if(t>end)continue;
@@ -85,15 +87,32 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false}={
       // Sur les réponses dissonantes, raccourcir la partie tenue du son.
       // L'absence de chroma exploitable n'est pas assimilée à un conflit.
       const percussive=key.tier==='clash'||(local!=null&&local.score<.60);
+      // Ne pas faire naître une sortie DJ uniquement parce que deux fondus
+      // ont déjà été entendus. Une relance à l'intérieur du motif serait
+      // masquée : préférer alors la seule mesure après cette relance.
+      const boundary=i=>Math.max(a.perBar?.phraseStrength?.[i]??0,structureBoundary(a,i));
+      const begins=boundary(bar-bars),ends=boundary(bar);
+      const interrupted=bars===2&&boundary(bar-1)>.48;
       const score=.35*activity+.35*attack+.15*bass+.15*g.confidence+
-        (grand?.06:0)+.10*(state.regular??0)-.5*Math.abs(relation.gap);
-      if(!(score>=.61))continue;
+        (grand?.04:0)-.5*Math.abs(relation.gap);
+      if(!(score>=.60)||interrupted)continue;
+      // Une frontière plus forte une mesure avant la fin ne suffit pas
+      // à sacrifier la dernière mesure lorsqu'elle reste exploitable.
+      const rank=score+.18*ends+.12*begins+.09*(n===8)-.06*(end-t)/step;
+      if(rank<=top)continue;
+      top=rank;
       const variant=state.variant<0?(attack>.68?1:0):(state.variant+1)%3;
-      return {start,end:t,beats:slice,entry,variant,bBeat,anchors:pulse.anchors,
+      choice={start,end:t,beats:slice,entry,variant,bBeat,anchors:pulse.anchors,
         percussive,minStart:Math.max(minStart,a.audible?.start??0),maxEnd:end};
     }
   }
-  return null;
+  // Les balises synchronisées sont facultatives. Ne fournir au rendu que
+  // les bornes locales exploitables, jamais de texte ou d'identifiant.
+  if(choice&&Array.isArray(wordCues)){
+    choice.words=wordCues.filter(w=>w.at<choice.end+.05&&w.end>choice.start-.05&&
+      w.end-w.at>.065&&w.end-w.at<.9).map(w=>[w.at,w.end]);
+  }
+  return choice;
 }
 
 function channel(buf,k){return buf.getChannelData(Math.min(k,buf.numberOfChannels-1))}
@@ -181,7 +200,8 @@ export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB
   const bL=excerpt(B,0,off,stop,gainB),bR=excerpt(B,1,off,stop,gainB);
   const bBeat=proposal.bBeat??times.at(-1)/(times.length-1);
   const result=await worker.call({op:'scratchOut',sr,times,variant:proposal.variant,L,R,bL,bR,
-    entryLocked:cue.locked,bBeat,percussive:proposal.percussive},
+    autoPhrase:true,entryLocked:cue.locked,bBeat,percussive:proposal.percussive,
+    words:proposal.words?.map(([a,b])=>[a-start/sr,b-start/sr])},
     [L.buffer,R.buffer,bL.buffer,bR.buffer]);
   if(!result.rendered||!result.events?.length||result.L.length!==end-start||result.R.length!==end-start)return null;
   // Le WAV et le lecteur emploient exactement le même raccord, y compris

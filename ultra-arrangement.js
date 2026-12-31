@@ -1,6 +1,6 @@
 // One complete four-bar cell per step. A always supplies the lead voice.
 // A missing role means "retain A", never a gap in the arrangement.
-import {planUltraGestures,ultraVariation} from './dj-fx-plan.js?v=2612311800';
+import {planUltraGestures,ultraVariation} from './dj-fx-plan.js?v=2612312300';
 
 export const ULTRA_STYLES=Object.freeze({
  rhythm:'Reconstruction rythmique',bass:'Fusion des basses',mashup:'Mashup instrumental',
