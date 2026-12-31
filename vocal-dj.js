@@ -45,11 +45,11 @@ function voicing(voice,at,sr){
 
 // Repérer une attaque, un noyau voisé et une tenue suffisante pour deux
 // mouvements. Un claquement isolé ou la queue d'un kick ne suffisent pas.
-function syllable(v,sr,reference){
+function syllables(v,sr,reference){
   const h=Math.round(.008*sr),energy=[];
   for(let i=0;i+h<=v.L.length;i+=h)energy.push(rms(v,i,i+h));
   const peak=Math.max(...energy),peaks=[];
-  if(!(peak>Math.max(.001,reference*.09)))return null;
+  if(!(peak>Math.max(.001,reference*.09)))return [];
   for(let i=0;i+22<energy.length;i++){
     const attack=(energy[i]+energy[i+1]+energy[i+2])/3;
     if(attack<peak*.14)continue;
@@ -60,8 +60,7 @@ function syllable(v,sr,reference){
     if(body<Math.max(peak*.075,attack*.21))continue;
     peaks.push({i,score:Math.sqrt(body*attack)+.55*rise});
   }
-  const tried=[];
-  let best=null;
+  const tried=[],cues=[];
   for(const p of peaks.sort((a,b)=>b.score-a.score)){
     if(tried.length===16)break;
     if(tried.some(k=>Math.abs(k-p.i)<12))continue;
@@ -69,7 +68,6 @@ function syllable(v,sr,reference){
     const voiced=[1,6,11].map(k=>voicing(v,(p.i+k)*h,sr)).sort((a,b)=>a-b)[1];
     if(voiced<.37)continue;
     const score=p.score*(.6+.4*voiced);
-    if(best&&score<=best.score)continue;
     let start=p.i;
     while(start>0&&p.i-start<3&&energy[start-1]>.10*energy[p.i])start--;
     const at=Math.max(1,start*h-Math.round(.001*sr));
@@ -77,9 +75,16 @@ function syllable(v,sr,reference){
     for(let k=p.i+14;k+1<energy.length&&k*h<end;k++){
       if(Math.max(energy[k],energy[k+1])<.09*peak){end=k*h;break}
     }
-    best={at,end,score};
+    cues.push({at,end,score});
   }
-  return best;
+  cues.sort((a,b)=>b.score-a.score);
+  // Les prises de secours restent des attaques nettes, pas une fin de mot.
+  const selected=[];
+  for(const cue of cues){
+    if(cue.score<cues[0].score*.40||selected.length===4)break;
+    if(!selected.some(c=>Math.abs(c.at-cue.at)<.19*sr))selected.push(cue);
+  }
+  return selected;
 }
 
 // Les deux appels occupent les mêmes subdivisions. Choisir les espaces
@@ -180,16 +185,29 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
     return fail('grille incomplète');
   const base={L,R},level=rms(base);
   if(!Number.isFinite(level+rms({L:vL,R:vR}))||level<.0001)return fail('signal non exploitable');
-  const v={L:hp(vL,sr),R:hp(vR,sr)},cue=syllable(v,sr,level);
-  if(!cue)return fail('aucune syllabe exploitable');
-  // Filtrage anti-repliement avant le balayage, seulement pour la tête mobile.
-  const from=Math.max(0,cue.at-Math.round(.015*sr));
-  const prepare=x=>zpf(x.subarray(from,cue.end+Math.round(.015*sr)),'lowpass',sr*.205,sr);
-  const disc={L:prepare(v.L),R:prepare(v.R),from};
+  const v={L:hp(vL,sr),R:hp(vR,sr)},cues=syllables(v,sr,level);
+  if(!cues.length)return fail('aucune syllabe exploitable');
   const band=x=>zpf(zpf(x,'highpass',265,sr),'lowpass',Math.min(3900,sr*.4),sr,1);
   const mid={L:band(L),R:band(R)};
   const chosen=phrase(times,sr,variant,mid,words,percussive,bBeat);
   if(!chosen)return fail('phrase vocale déjà occupée');
+  // Un même calage pour toutes les prises. Ne changer de syllabe que si le
+  // rendu est refusé, sans nouvelle séparation ni assouplissement des seuils.
+  const originalClicks=clickRate(L,R,sr);
+  let result;
+  for(const cue of cues){
+    result=renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks);
+    if(result.ok)break;
+  }
+  return result;
+}
+
+function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks){
+  const {L,R}=base;
+  // Filtrage anti-repliement avant le balayage, seulement pour la tête mobile.
+  const from=Math.max(0,cue.at-Math.round(.015*sr));
+  const prepare=x=>zpf(x.subarray(from,cue.end+Math.round(.015*sr)),'lowpass',sr*.205,sr);
+  const disc={L:prepare(v.L),R:prepare(v.R),from};
   const out={L:L.slice(),R:R.slice()},events=[];
   let loopGain,begin,finish;
   for(const [index,e] of chosen.events.entries()){
@@ -234,6 +252,6 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
     }
     if(reduction<.66||estimatedTruePeak(out.L,out.R)>PEAK_CEILING+1e-6)return fail('crête excessive');
   }
-  if(clickRate(out.L,out.R,sr)-clickRate(L,R,sr)>1.2)return fail('craquements ajoutés');
+  if(clickRate(out.L,out.R,sr)-originalClicks>1.2)return fail('craquements ajoutés');
   return {ok:true,...out,events,variant:chosen.variant};
 }

@@ -111,3 +111,17 @@ test('Le limiteur conserve l’entrée de A et maîtrise les crêtes sur une pai
   assert.equal(r.L.at(-1),0);
   assert.ok(estimatedTruePeak(r.L,r.R)<=PEAK_CEILING+1e-6);
 });
+test('Une syllabe parasitée est remplacée sans toucher au calage ni au seuil de contrôle',()=>{
+  const sr=12000,times=[0,.5,1,1.5,2,2.5,3,3.5,4];
+  const L=Float32Array.from({length:4*sr},(_,i)=>.128*tone(54,i/sr));
+  const vowel=t=>Math.max(0,Math.min(t/.01,1,(.36-t)/.06))*(.1*tone(330,t)+.06*tone(660,t));
+  const bad=Float32Array.from({length:3*sr},(_,i)=>vowel(i/sr-1));
+  for(const k of [1.046,1.076,1.114,1.16])bad[Math.round(sr*k)]+=.45;
+  const render=vL=>renderVocalDj({L,R:L,vL,vR:vL,times,sr});
+  assert.equal(render(bad).why,'craquements ajoutés');
+  const backup=bad.map((x,i)=>x+.67*vowel(i/sr-2)),result=render(backup);
+  assert.ok(result.ok,result.why);
+  assert.ok(result.events.every(e=>Math.abs(e.src-2)<.01));
+  assert.equal(result.events.at(-1).end,4);
+  assert.ok(clickRate(result.L,result.R,sr)<=1.2);
+});
