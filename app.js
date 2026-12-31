@@ -1,4 +1,4 @@
-import {finishState,heardFinish,scratchProposal,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312100';
+import {finishState,heardFinish,scratchProposal,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2612312200';
 import {readWordCues} from './ultra-wordplay.js?v=2612292500';
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
 import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312100';
@@ -13,10 +13,10 @@ import {SITE} from './config.js?v=2612201806';
 import {STRUCTURE_VERSION,detectMusicStructure} from './music-structure.js?v=2612292400';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612292400';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312000';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312200';
 import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612311800';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312000';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312000';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312200';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312200';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -57,7 +57,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612312100');
+  const worker=createEngine('engine-worker.js?v=2612312200');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -102,7 +102,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312100'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312200'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -268,7 +268,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612312100');
+  const meter=createEngine('engine-worker.js?v=2612312200');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -1914,7 +1914,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312100')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312200')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,...history,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})
@@ -2307,6 +2307,21 @@ function deckInfo(){
 
 /* ---------- Boucle d'affichage ---------- */
 const rateAtT=(pts,t)=>{let r=pts[pts.length-1][1];for(let k=1;k<pts.length;k++)if(t<=pts[k][0]){const a=pts[k-1],b=pts[k];r=a[1]+(b[1]-a[1])*(t-a[0])/Math.max(1e-9,b[0]-a[0]);break}return r};
+// La vitesse de correction de B varie à l'intérieur d'une mesure. La
+// multiplier par le BPM moyen de tout le titre simule un décalage, même
+// lorsque la vérification des frappes a confirmé le tempo commun.
+function deckTempos(p,elapsed){
+  const v=p.verifier,waiting=elapsed<(p.bDelay||0);
+  const target=v?.tempo?.targetBPM;
+  if(!waiting&&elapsed<p.Lo&&p.align&&!p.continuity&&v?.passed&&v.align?.measured&&
+      Number.isFinite(v.align.maxResidualMs)&&v.align.maxResidualMs<=CONFIG.verify.maxAlignMs&&
+      Number.isFinite(target)&&target>0){
+    return {a:target,b:target/(p.tempo.k||1),common:true};
+  }
+  const aRate=elapsed<0&&p.preSec?rateAtT(leadRatePoints(p.preSec,p.aRate?.rA??1),elapsed+p.preSec):(p.aRate?.rA??1);
+  const bRate=!waiting&&p.align?rateAtT(p.rate.points,Math.max(0,elapsed-(p.bDelay||0)+(p.advanceSec||0))):1;
+  return {a:p.tempo.tA*aRate,b:p.tempo.tB*bRate,waiting};
+}
 let lastDeck=0;
 let lastPaint=0;
 function frame(){
@@ -2345,7 +2360,7 @@ function frame(){
   if(!a){displayClock({});const live=$('liveMixInfo');if(live&&live.textContent!==uiPhrase('Tempo de lecture : —'))live.textContent=uiPhrase('Tempo de lecture : —');for(const id of ['wave','waveB']){const c=$(id);c.getContext('2d').clearRect(0,0,c.width,c.height)}
     $('gainA').style.width='0%';$('gainB').style.width='0%';$('mixProgress').value=0;$('elapsed').textContent='0:00';$('duration').textContent='0:00';$('seek').value=0;
     for(const id of ['deckA','deckB']){$(id).style.setProperty('--level','0');$(id).style.setProperty('--rotation','0deg');$(id).classList.remove('disc-spinning')}return}
-  let pos=S.playing||paused?curPos():P.startPos||0,dt=0,va=S.playing||paused?1:0,vb=0,bPos=0,aTempo=bpmOf(a),bTempo=bpmOf(S.tracks[S.nextIdx]);
+  let pos=S.playing||paused?curPos():P.startPos||0,dt=0,va=S.playing||paused?1:0,vb=0,bPos=0,tempos;
   const m=S.mix,pl=m?.res.plan,nxt=S.tracks[S.nextIdx];
   if(inside&&sc.plan.scratch){
     const p=sc.plan;dt=ctx.currentTime-sc.tClip;
@@ -2359,12 +2374,11 @@ function frame(){
     const ia=Math.max(0,Math.min(sc.aG.length-1,Math.round(dt*sc.hz))),ib=Math.max(0,Math.min(sc.bG.length-1,Math.round(dt*sc.hz)));va=sc.aG[ia];vb=sc.bG[ib];
     pos=dt<0&&p.clipStart!=null?p.clipStart+leadSourceOffset(p.preSec,p.aRate?.rA??1,dt+p.preSec):Math.min(p.exit.time+dt*(p.aRate?p.aRate.rA:1),p.exit.time+p.Lo*(p.aRate?p.aRate.rA:1));
     const elapsedB=Math.max(0,dt-(p.bDelay||0)+(p.advanceSec||0));bPos=p.entry.time+integrate(p.rate.points,elapsedB);
-    aTempo=p.tempo.tA*(dt<0&&p.preSec?rateAtT(leadRatePoints(p.preSec,p.aRate?.rA??1),dt+p.preSec):(p.aRate?.rA??1));bTempo=p.technique==='echo-out'?p.tempo.tB:p.tempo.tB*p.tempo.k*rateAtT(p.rate.points,elapsedB);
+    tempos=deckTempos(p,dt);
     $('transitionPhase').textContent=paused?'En pause':phaseLabel(p,dt);$('transitionClock').textContent=time(dt)+' / '+time(p.T);$('mixProgress').value=clamp(dt/p.T,0,1);
     setCycle('En cours');drawGraph(p,dt);
-    {const kk=p.technique==='echo-out'?1:p.tempo.k;
-      $('outTempo').textContent=playedTempo(a,aTempo*bpmFactor(a));
-      $('inTempo').textContent=playedTempo(nxt,bTempo/kk*bpmFactor(nxt))}
+    $('outTempo').textContent=playedTempo(a,tempos.a*bpmFactor(a));
+    $('inTempo').textContent=playedTempo(nxt,tempos.b*bpmFactor(nxt));
   }else if(P.sched&&P.srcA&&S.playing&&pl){
     const tL=P.sched.tClip-ctx.currentTime;$('transitionPhase').textContent='Plan préchargé';$('transitionClock').textContent=tL>0?'dans '+time(tL):'—';$('mixProgress').value=0;
   }else if(P.sched&&P.sched.kind==='gapless'&&ctx){$('transitionPhase').textContent='Enchaînement sans mélange';$('transitionClock').textContent='dans '+time(P.sched.tSwap-ctx.currentTime);$('mixProgress').value=0}
@@ -2381,13 +2395,13 @@ function frame(){
         ' · '+time(elapsed)+' / '+time(u.plan.T)+(fx?' · '+fx:'')+' · AutoMix prêt';
       if(ultraNote!==note)ultraInfo(note);
       label='UltraMix · '+bpmTxt(a)+' · '+(u.plan.local?'Rythme local':scene);
-    }else if(inside&&sc.plan?.scratch)label=scratchPosition(sc.plan,dt).phase;
-    else if(inside&&sc.plan){
-      const p=sc.plan, elapsed=ctx.currentTime-sc.tClip;
-      const aRate=elapsed<0&&p.preSec?rateAtT(leadRatePoints(p.preSec,p.aRate?.rA??1),elapsed+p.preSec):(p.aRate?.rA??1);
-      const bRate=p.align?rateAtT(p.rate.points,Math.max(0,elapsed-(p.bDelay||0)+(p.advanceSec||0))):1;
-      const av=p.tempo.tA*bpmFactor(a)*aRate, bv=p.tempo.tB*bpmFactor(nxt)*bRate;
-      label='Raccord · A '+(playedTempo(a,av))+' · B '+(elapsed<(p.bDelay||0)?'en attente':playedTempo(nxt,bv));
+    }else if(inside&&sc.plan?.scratch){
+      const p=sc.plan,beat=dt<p.Lo?p.beatSec:p.bBeat;
+      label=scratchPosition(p,dt).phase+(beat>0?' · '+frNum(60/beat,1)+' BPM':'');
+    }else if(inside&&tempos){
+      const av=playedTempo(a,tempos.a*bpmFactor(a)),bv=playedTempo(nxt,tempos.b*bpmFactor(nxt));
+      label=tempos.common?'Raccord · '+av:dt>=sc.plan.Lo?'Raccord · B '+bv:
+        'Raccord · A '+av+' · B '+(tempos.waiting?'en attente':bv);
     }else if(gmInside())label+=' · GrandMix en cours';
     label=uiPhrase(label);if(live.textContent!==label)live.textContent=label;
   }
