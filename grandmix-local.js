@@ -23,7 +23,7 @@ function stableBeats(times,preferLast){
 
 // Classer les attaques sur la montée d'énergie, pas sur le seul volume.
 // Les temps de B ne servent qu'à trouver les prises. A commande chaque départ.
-function bestBar(m,positions,onsets){
+function rankedBars(m,positions,onsets){
   const {bL,bR,bsr}=m;
   const w=Math.round(.048*bsr);
   const energy=at=>{
@@ -40,22 +40,28 @@ function bestBar(m,positions,onsets){
     const rise=Math.max(0,level-tail);
     return {i,score:hit!=null&&rise>Math.max(.000001,level*.15)?rise/Math.sqrt(level+.000001):0};
   });
-  let first=-1,value=0;
+  const ranked=[];
   for(let i=0;i+3<cues.length;i++){
     const bar=cues.slice(i,i+4);
     if(bar.some(c=>c.i==null)||bar.filter(c=>c.score>.001).length<2)continue;
     const accent=m.donorDownbeats?.some(t=>Math.abs(t-positions[i])<.025)?1.35:1;
-    const v=accent*bar.reduce((s,c)=>s+c.score,0);
-    if(v>value){first=i;value=v}
+    ranked.push({bar,score:accent*bar.reduce((s,c)=>s+c.score,0)});
   }
-  if(first<0)return null;
-  const chosen=cues.slice(first,first+4);
-  const strongest=chosen.reduce((a,b)=>a.score>b.score?a:b);
-  return chosen.map(c=>{
-    const point=c.score>.001?c:strongest;
-    const next=onsets.find(o=>o>point.i/bsr+.12);
-    return {start:point.i,stop:next==null?bL.length:Math.round(next*bsr)};
-  });
+  // Deux fenêtres voisines peuvent contenir la même frappe dominante.
+  // Chercher une autre prise si ce premier choix échoue au contrôle audio.
+  const bars=[],used=new Set();
+  for(const {bar} of ranked.sort((a,b)=>b.score-a.score)){
+    const strongest=bar.reduce((a,b)=>a.score>b.score?a:b);
+    if(used.has(strongest.i))continue;
+    used.add(strongest.i);
+    bars.push(bar.map(c=>{
+      const point=c.score>.001?c:strongest;
+      const next=onsets.find(o=>o>point.i/bsr+.12);
+      return {start:point.i,stop:next==null?bL.length:Math.round(next*bsr)};
+    }));
+    if(bars.length===2)break;
+  }
+  return bars;
 }
 
 // Copier les prises à hauteur d'origine. Les emplacements des cuts sont
@@ -77,14 +83,14 @@ function makeAnswers(m,times,bar,n){
   return out;
 }
 
-function exchange(m,times,bar,family){
+function exchange(m,times,bar,family,answerGain=1){
   const {sr,L,R,variant=0}=m;
   if(family==='combo'&&times.length<9)return null;
   const grid=times.slice(family==='combo'?-9:-5),start=Math.round(grid[0]*sr),end=Math.round(grid.at(-1)*sr);
   const a={L:L.subarray(start,end),R:R.subarray(start,end)},b=makeAnswers(m,grid,bar,end-start);
   const mix={L:a.L.slice(),R:a.R.slice()},events=[];
   const entry={family,variant,distantKey:!!m.distantKey,beatTimes:grid,start:grid[0],end:grid.at(-1),loopStart:family==='cuts'?null:grid.at(-5)};
-  if(!renderDjEntry({entry,a,b,mix,sr,offsetS:-start/sr,timeline:events})||events.length<3)return null;
+  if(!renderDjEntry({entry,a,b,mix,sr,answerGain,offsetS:-start/sr,timeline:events})||events.length<3)return null;
   let before=0,delta=0,bump=-Infinity,hole=Infinity;
   for(let k=1;k<grid.length;k++){
     let p=0,q=0;
@@ -95,7 +101,13 @@ function exchange(m,times,bar,family){
     const change=db((q+1e-9)/(p+1e-9));
     before+=p;bump=Math.max(bump,change);hole=Math.min(hole,change);
   }
+  // Plusieurs rappels d’une même frappe peuvent dépasser le niveau du
+  // temps de A. Baisser seulement les prises de B (5 dB au plus), une
+  // seule fois. Le nouveau rendu repasse tous les contrôles de niveau.
+  if(answerGain===1&&bump>3&&bump<=7)
+    return exchange(m,times,bar,family,10**(-Math.min(5,bump-1.5)/20));
   if(!(before>0&&delta>.01*before&&bump<=3&&hole>=-6))return null;
+  entry.answerGain=answerGain;
   entry.events=events.map(e=>({start:e.start+start/sr,end:e.end+start/sr}));
   return {mix,start,end,pairs:events.length,bump,hole,deltaDb:db(delta/before),sourceStart:bar[0].start/m.bsr,djEntry:entry};
 }
@@ -141,12 +153,13 @@ export function recoveryRender(m,limits){
   const times=gridBased?beats:stableBeats(Array.from(strongOnsets(L,R,sr),i=>i/sr).filter(t=>t<until),true);
   if(times.length<5)return failed('appuis de A insuffisants');
   const onsets=Array.from(strongOnsets(bL,bR,bsr),i=>i/bsr);
-  const bar=bestBar(m,m.donorBeats||[],onsets)||bestBar(m,onsets,onsets);
-  if(!bar)return failed('aucune mesure rythmée dans cet extrait');
+  let bars=rankedBars(m,m.donorBeats||[],onsets);
+  if(!bars.length)bars=rankedBars(m,onsets,onsets);
+  if(!bars.length)return failed('aucune mesure rythmée dans cet extrait');
   const order=m.families||['cuts','loop','combo'];
   for(const family of order){
     if(family==='combo'&&times.length<9)continue;
-    for(let i=0;i<3;i++){
+    for(const bar of bars)for(let i=0;i<3;i++){
       const variant=((m.variant??0)+i)%3;
       const render=result(exchange({...m,variant},times,bar,family),gridBased);
       if(render)return render;

@@ -101,10 +101,10 @@ function smooth(x){x=clamp(x);return x*x*(3-2*x)}
 // Deux bus avant sommation (AutoMix) ou bus stéréo commun (GrandMix).
 // Valider les prises AVANT toute écriture : en cas de silence, le passage
 // initial reste strictement intact. A et B sont les PCM synchronisés secs.
-export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gainA=1,gainB=1,timeline=null}={}){
+export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gainA=1,gainB=1,answerGain=1,timeline=null}={}){
   const times=entry?.beatTimes,family=entry?.family,v=entry?.variant??0;
   if(!['cuts','loop','combo'].includes(family)||!Number.isInteger(v)||!CUTS[v]||!usable(times)||
-     times.length!==(family==='combo'?9:5)||![sr,gainA,gainB,offsetS].every(Number.isFinite)||
+     times.length!==(family==='combo'?9:5)||!(answerGain>0&&answerGain<=1)||![sr,gainA,gainB,offsetS].every(Number.isFinite)||
      sr<1000||gainA<=0||gainB<=0)return false;
   const from=Math.round((offsetS+times[0])*sr),to=Math.round((offsetS+times.at(-1))*sr),n=to-from;
   const outs=mix?[mix]:[outA,outB];
@@ -152,7 +152,7 @@ export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gain
       if(rms(donor,src+i,block)*gainB<cue.hit*.035){used=i;break}
     }
     const level=rms(donor,src,used)*gainB;
-    if(level>1e-5)events.push({start,src,used,gain:gainB*clamp(ref/level,.56,1.58)});
+    if(level>1e-5)events.push({start,src,used,gain:answerGain*gainB*clamp(ref/level,.56,1.58)});
   }
   if(family!=='loop')for(const [q,d] of CUTS[v])insert(q,d,false);
   if(family!=='cuts')for(const [q,d] of LOOPS[v])insert(q+(family==='combo'?4:0),d,true);

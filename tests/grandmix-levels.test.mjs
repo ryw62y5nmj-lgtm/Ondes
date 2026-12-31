@@ -69,3 +69,17 @@ test('90,1 vers 97 BPM, les prises de B se referment avant la fin de leur audio'
     }
   }
 });
+
+test('Une boucle trop forte est corrigée sur B seul ou refusée si la correction ne suffit pas',()=>{
+  const A=track(60,stepA,.2),B=track(100,stepB,.5);
+  const r=play(A,B,1,'loop',1,true);
+  assert.ok(r.djEntry.answerGain<1&&r.djEntry.answerGain>=10**(-5/20));
+  assert.ok(r.metrics.bumpDb<=3&&r.metrics.holeDb>=-6);
+  assert.ok(r.metrics.deltaDb>-20);
+  // Même quand une autre prise est disponible, un dépassement important
+  // ne doit ni écraser la dynamique ni contourner les limites de niveau.
+  const hot=track(100,stepB,1);
+  const refused=gmOps.gmRecovery({sr,bsr:sr,L:A,R:A,bL:hot,bR:hot,beatT:grid(stepA),
+    donorBeats:grid(stepB),donorDownbeats:grid(stepB).filter((_,k)=>k%4===0),families:['loop']});
+  assert.equal(refused.ok,false);
+});
