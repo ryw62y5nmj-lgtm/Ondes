@@ -1,4 +1,4 @@
-import {scratchLabel} from './scratch-transition.js?v=2612312400';
+import {scratchLabel} from './scratch-transition.js?v=2612312401';
 import {createPaper4d} from './paper4d.js?v=2612272311';
 
 // Appearance is independent of audio permissions. Only the original optional
@@ -67,9 +67,10 @@ export function entryStage(entry,time){
 // l’horloge audio évite de décaler d’une image un départ à la fraction de seconde.
 function scratchClock(sc,now,playing,t,format){
   const {tClip,plan}=sc;
-  const mode=t('Cuts · Boucle · Scratch');
+  const mode=t(plan.relay?'Relais vocal':'Cuts · Boucle · Scratch');
   if(now<tClip)return [t('{mode} dans {time}',{mode,time:format(Math.ceil(tClip-now))}),''];
   if(now>=tClip+plan.Lo)return [t('Entrée directe'),''];
+  if(playing&&plan.relay&&now>=tClip+plan.relay.cut[0]&&now<tClip+plan.relay.cut[1])return [t('Coupure'),'cuts'];
   const fx=playing&&plan.effects?.find(e=>now>=tClip+e.start&&now<tClip+e.end);
   if(fx){
     if(fx.stem==='vocals')return [t(scratchLabel(fx))+' · '+t('Voix')+' B',fx.kind==='cut'?'cuts':fx.kind];
@@ -78,7 +79,7 @@ function scratchClock(sc,now,playing,t,format){
     if(fx.kind==='loop')return [t('Boucle resserrée')+cue,'loop'];
     if(fx.kind==='scratch')return [t('Scratch')+cue,'scratch'];
   }
-  return [plan.beats===4?t('Sortie sur 4 temps'):plan.beats===8?t('Sortie sur 8 temps'):mode,''];
+  return [plan.beats===16?t('Sortie sur 16 temps'):plan.beats===4?t('Sortie sur 4 temps'):plan.beats===8?t('Sortie sur 8 temps'):mode,''];
 }
 let lastFrame=-1;
 export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc,playing,format}){
