@@ -1,9 +1,10 @@
 // Choix automatique du raccord court. La grille de A commande tous les gestes.
 // Après le dernier scratch, B démarre à sa vitesse native, sans balayage AutoMix.
-import {estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
+import {leadElapsedAtSource} from './mix-clock.js?v=2612272000';
+import {zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
 import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
 import {structureBoundary} from './music-structure.js?v=2612292400';
-import {harmony} from './engine.js?v=2612312403';
+import {harmony} from './engine.js?v=2612312404';
 import {entryGrid} from './dj-entry.js?v=2612312300';
 
 export function finishState(saved){
@@ -367,14 +368,71 @@ export function vocalLeadProposal(a,b,plan,state,wordCues,earliest=0){
       const score=energy+.25*(n===8)+.12*boundary(bar)-.08*(stop-end)/step-occupancy;
       if(score<=top)continue;
       top=score;
-      choice={lead:true,start,end,stop,beats:slice,words,variant:(state.variant+1)%3,
+      choice={lead:true,start,end,stop,beats:slice,following:beats.slice(k,k+5),words,variant:(state.variant+1)%3,
         percussive:harmony(a,b).score<.6};
     }
   }
   return choice;
 }
 
-export async function buildVocalLead(ctx,worker,A,B,p,gain,voice){
+// Après la dernière figure, chaque rappel relit la voix seule. Reporter
+// les frappes de A sur la rampe de tempo déjà rendue, sans déplacer B.
+function echoReturn(prefix,mix,seed,p,offset,end,variant){
+  const sr=prefix.sampleRate,{buffer,plan}=mix,following=p.following;
+  const pre=Math.round(plan.preSec*sr),gap=Math.round(p.stop*sr)-end;
+  if(!seed?.L?.length||seed.R?.length!==seed.L.length||!following?.length||
+      buffer?.sampleRate!==sr||buffer.numberOfChannels!==2||!(pre>0&&pre<buffer.length))return null;
+  const step=p.end-p.beats.at(-2),grid=[];
+  for(const beat of following){
+    const t=beat+offset/sr;
+    if(grid.length&&Math.abs(beat-following[grid.length-1]-step)>.12*step)break;
+    grid.push(t<p.stop?Math.round(t*sr)-end:
+      gap+Math.round(sr*leadElapsedAtSource(plan.preSec,plan.aRate?.rA??1,t-p.stop)));
+  }
+  const pattern=[[0,1,2,3],[0,.75,1.5,3],[0,.5,1.5,2.5]][variant];
+  const taps=[],edge=Math.round(.012*sr);
+  for(const q of pattern){
+    const k=Math.floor(q);
+    if(k>=grid.length||q!==k&&k+1>=grid.length)break;
+    const at=q===k?grid[k]:Math.round(grid[k]+(grid[k+1]-grid[k])*(q-k));
+    if(at<0||at<(taps.at(-1)?.end??0))continue;
+    const length=Math.min(seed.L.length,Math.round(.45*step*sr),gap+pre-at-edge);
+    if(length<.075*sr)break;
+    const hz=[1500,1050,760,520][taps.length],gain=[.43,.30,.20,.12][taps.length];
+    taps.push({at,end:at+length,hz,gain});
+  }
+  if(taps.length<2)return null;
+  const n=taps.at(-1).end,guard=Math.round(.025*sr);
+  // Inclure la jonction des deux tampons dans les contrôles de crête et
+  // de clics. Garder les originaux intacts en cas de refus ou d'annulation.
+  const dry=[],wet=[];
+  for(let c=0;c<2;c++){
+    const x=new Float32Array(n+guard*2),y=new Float32Array(x.length);
+    x.set(channel(prefix,c).subarray(prefix.length-gap-guard,Math.min(prefix.length,prefix.length-gap+n+guard)));
+    if(n+guard>gap)x.set(channel(buffer,c).subarray(0,n+guard-gap),guard+gap);
+    for(const {at,end,hz,gain} of taps){
+      const size=end-at,voice=zpf((c?seed.R:seed.L).subarray(0,size),'lowpass',hz,sr);
+      for(let j=0;j<size;j++){
+        const fade=Math.min(1,j/(.002*sr),(size-1-j)/edge);
+        y[guard+at+j]=voice[j]*gain*fade*fade*(3-2*fade);
+      }
+    }
+    dry.push(x);wet.push(y);
+  }
+  const clicks=clickRate(...dry,sr);
+  for(const gain of [1,.64,.4]){
+    const sum=dry.map((x,c)=>x.map((v,i)=>v+gain*wet[c][i]));
+    const peak=estimatedTruePeak(...sum);
+    if(peak>PEAK_CEILING||clickRate(...sum,sr)>clicks+.6)continue;
+    const prefixN=Math.min(gap,n);
+    for(let c=0;c<2;c++)channel(prefix,c).set(sum[c].subarray(guard,guard+prefixN),prefix.length-gap);
+    const sound=sum.map(x=>x.slice(guard+prefixN,guard+n));
+    return {sound,peak,taps:taps.map(t=>({start:(t.at-gap)/sr,end:(t.end-gap)/sr,hz:t.hz}))};
+  }
+  return null;
+}
+
+export async function buildVocalLead(ctx,worker,A,B,p,gain,voice,mix){
   const sr=ctx.sampleRate,stop=Math.round(p.stop*sr);
   const offset=phaseOffset(A,{...p,maxEnd:p.stop},sr);
   const start=Math.round(p.start*sr)+offset,end=Math.round(p.end*sr)+offset;
@@ -383,7 +441,8 @@ export async function buildVocalLead(ctx,worker,A,B,p,gain,voice){
   const times=p.beats.map(t=>(Math.round(t*sr)+offset-start)/sr);
   const L=excerpt(A,0,start,end,gain),R=excerpt(A,1,start,end,gain);
   const vL=voice.L.slice(),vR=voice.R.slice();
-  const r=await worker.call({op:'scratchOut',returnToA:true,sr,times,L,R,vL,vR,words:p.words?.map(([a,b])=>[a-offset/sr,b-offset/sr]),
+  const sendEcho=!!(mix?.buffer&&mix.plan?.preSec>0);
+  const r=await worker.call({op:'scratchOut',returnToA:true,sendEcho,sr,times,L,R,vL,vR,words:p.words?.map(([a,b])=>[a-offset/sr,b-offset/sr]),
     percussive:p.percussive,variant:p.variant},[L.buffer,R.buffer,vL.buffer,vR.buffer]);
   if(!r.rendered||!r.events?.some(e=>e.kind==='scratch')||r.L.length!==end-start||r.R.length!==end-start||
      r.events.some(e=>e.source!=='B'||e.stem!=='vocals'||!(e.start>=0&&e.start<e.end&&e.end<=times.at(-1))))return null;
@@ -393,6 +452,7 @@ export async function buildVocalLead(ctx,worker,A,B,p,gain,voice){
     dst.set(c?r.R:r.L);
     if(stop>end)dst.set(excerpt(A,c,end,stop,gain),end-start);
   }
+  const echo=sendEcho&&echoReturn(buffer,mix,r.echo,p,offset,end,r.variant);
   const T=(stop-start)/sr,gestureStart=r.events[0].start,gestureEnd=times.at(-1);
   const gm={v:2,recovery:true,integrated:true,localPerformance:true,placement:'before',
     w0:0,w1:T,T,beatT:times,beat:gestureEnd/(times.length-1),autoStart:T,cuts:[],
@@ -401,5 +461,5 @@ export async function buildVocalLead(ctx,worker,A,B,p,gain,voice){
     stages:r.events.map(e=>({t0:e.start,t1:e.end,src:{other:'A',drums:'A',bass:'A',vocals:0}})),
     donors:[{name:B.name,roles:['vocals']}],vocalLead:{events:r.events,variant:r.variant,offset:voice.offset}};
   return {kind:'integrated',gm,metrics:{events:r.events.length},buffer,gainApplied:true,
-    start:start/sr,clipT0:0,audibleOffset:-T,endOffset:0};
+    start:start/sr,clipT0:0,audibleOffset:-T,endOffset:0,...(echo?{echo}:{})};
 }

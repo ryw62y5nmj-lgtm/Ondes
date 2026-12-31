@@ -1,6 +1,6 @@
 // Le bus d'effets reçoit uniquement la piste voix séparée de B. La platine A
 // continue sur sa propre horloge, sans découpe ni déplacement de sa basse.
-import {stretch,zpf,limit,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=2612292400';
+import {stretch,svf,zpf,limit,estimatedTruePeak,PEAK_CEILING,clickRate} from './dsp.js?v=2612312404';
 
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
 const fail=why=>({ok:false,why});
@@ -220,7 +220,29 @@ function gesture(e,cue,v,disc,sr){
   return out;
 }
 
-export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,words,relay,returnToA=false}={}){
+// Fréquences de coupure sur la voix isolée. Les bornes de chaque
+// geste proviennent de la grille de A, même en cas de variation du BPM.
+// Le roulement garde la même couleur sur chaque reprise de la syllabe.
+function vocalSweep(part,e,index,chosen,sr,returnToA,swap){
+  const n=part.L.length,profile=chosen.variant;
+  const open=Math.min(.40*sr,[6000,5100,6700][profile]);
+  const start=[850,1150,720][profile],response=[1600,2400,1250][profile];
+  const last=index===chosen.events.length-1&&!swap;
+  const [lo,hi]=index===0?[start,1350]:index===1?[1350,open]:
+    index===2?[response,2600]:index===3?[2600,open]:
+    last?[open,returnToA?540:830]:[open,open];
+  const cutoff=i=>{
+    const t=i/n;
+    const phase=last?smooth((t-.05)/.93):smooth(t);
+    const dip=index===3&&profile!==0?1-.56*smooth(1-Math.abs(t-.52)*4):1;
+    return lo*(hi/lo)**phase*dip;
+  };
+  // Gain mesuré AVANT filtrage pour ne pas compenser la fermeture.
+  for(const x of [part.L,part.R])svf(x,x,'lowpass',cutoff,sr);
+  return {startHz:Math.round(cutoff(0)),endHz:Math.round(cutoff(n)),last};
+}
+
+export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,words,relay,returnToA=false,sendEcho=false}={}){
   if(!Number.isInteger(sr)||sr<4000||sr>192000||![0,1,2].includes(variant)||
      ![L,R,vL,vR].every(x=>x instanceof Float32Array)||L.length!==R.length||
      vL.length!==vR.length||vL.length<.28*sr||vL.length>30*sr)return fail('voix séparée indisponible');
@@ -253,13 +275,13 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   // rendu est refusé, sans nouvelle séparation ni assouplissement des seuils.
   let result;
   for(const cue of cues){
-    result=renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,null,returnToA);
+    result=renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,null,returnToA,sendEcho);
     if(result.ok)break;
   }
   return result;
 }
 
-function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swap,returnToA=false){
+function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swap,returnToA=false,sendEcho=false){
   const {L,R}=base;
   // Filtrage anti-repliement avant le balayage, seulement pour la tête mobile.
   const from=Math.max(0,cue.at-Math.round(.015*sr));
@@ -267,7 +289,7 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swa
   const disc={L:prepare(v.L),R:prepare(v.R),from};
   const out={L:L.slice(),R:R.slice()},events=[];
   if(swap)applyRelay(out,chosen.events,swap,sr);
-  let loopGain,begin,finish;
+  let loopGain,begin,finish,echo;
   for(const [index,e] of chosen.events.entries()){
     if(e.a!==chosen.events[index-1]?.b){
       begin=e.a;
@@ -284,12 +306,22 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swa
     // faire pomper la basse du morceau sortant.
     gain=Math.min(gain,.49/estimatedTruePeak(part.L,part.R));
     if(gain*power<.10*level)return fail('présence vocale insuffisante');
-    for(let i=e.a;i<e.b;i++){
-      const k=i-e.a,duck=(swap?0:.37)*smooth(Math.min(i-begin,finish-i-1)/(.009*sr));
-      out.L[i]+=gain*part.L[k]-duck*mid.L[i];
-      out.R[i]+=gain*part.R[k]-duck*mid.R[i];
+    const filter=vocalSweep(part,e,index,chosen,sr,returnToA,swap);
+    if(sendEcho&&returnToA&&!echo&&e.kind==='loop'){
+      // Ne jamais rééchantillonner le mix A+B pour créer le rappel.
+      echo={L:part.L.map(v=>v*gain),R:part.R.map(v=>v*gain)};
     }
-    events.push({kind:e.kind,technique:e.technique,start:e.a/sr,end:e.b/sr,
+    const edge=Math.max(2,Math.round(.002*sr));
+    for(let i=e.a;i<e.b;i++){
+      const k=i-e.a,n=e.b-e.a,t=k/n;
+      const envelope=index===0?.73+.27*smooth(t):filter.last?
+        1-(returnToA?.68:.27)*smooth(t):1;
+      const wet=gain*envelope*smooth((n-1-k)/edge);
+      const duck=(swap?0:.37)*envelope*smooth(Math.min(i-begin,finish-i-1)/(.009*sr));
+      out.L[i]+=wet*part.L[k]-duck*mid.L[i];
+      out.R[i]+=wet*part.R[k]-duck*mid.R[i];
+    }
+    events.push({kind:e.kind,technique:e.technique,filter,start:e.a/sr,end:e.b/sr,
       source:'B',stem:'vocals',src:cue.at/sr,...(e.technique==='transformer'&&e.marks.length?{retrigger:e.marks[0]/sr}:{}),...(part.strokes?{strokes:part.strokes}:{})});
   }
   if(swap)events.push({source:'B',stem:'vocals',kind:'vocal',technique:swap.chorus?'chorus':'relay',
@@ -321,7 +353,7 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swa
   }
   if(clickRate(out.L,out.R,sr)-originalClicks>1.2)return fail('craquements ajoutés');
   const relay=swap?{chorus:swap.chorus,cut:[events[4].end,events[5].start]}:null;
-  return {ok:true,...out,events,variant:chosen.variant,relay};
+  return {ok:true,...out,events,variant:chosen.variant,relay,...(echo?{echo}:{})};
 }
 
 // Le seul usage de la piste voix A est de la retirer de son propre mix.

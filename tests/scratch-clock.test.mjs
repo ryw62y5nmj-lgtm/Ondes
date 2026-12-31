@@ -59,3 +59,10 @@ test('Les traductions de la sortie directe couvrent aussi le compte à rebours',
   assert.deepEqual(show(11.77),['loop','Tightening loop · B']);
   assert.deepEqual(show(12.5),['','Direct start']);
 });
+
+test('Le rappel filtré reste indiqué au passage de GrandMix à AutoMix',t=>{
+  const show=clock(t);
+  const mix={kind:'mix',tStart:6,tClip:10,tSwap:13,plan:{vocalEcho:[{start:-.3,end:.1},{start:.4,end:.8}]}};
+  assert.equal(show(6.5,{sc:mix})[1],'AutoMix · Écho de sortie');
+  assert.ok(!show(7,{sc:mix})[1].includes('Écho'));
+});
