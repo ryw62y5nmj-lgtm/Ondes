@@ -72,7 +72,9 @@ export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc
   const t=globalThis.OndesLanguage?.text??(x=>x);
   let caption='',stage='';
   if(current){
-    const plan=ultra&&now<ultra.t1?['UltraMix',ultra.t0]:gm&&now<gm.tG1?['GrandMix',gm.audibleStart]:sc?.kind==='mix'?['AutoMix',sc.tClip]:null;
+    const gmEnd=gm?.gm?.gestureEnd==null?gm?.tG1:gm.audibleStart+gm.gm.gestureEnd;
+    const plan=ultra&&now<ultra.t1?['UltraMix',ultra.t0]:
+      gm&&now<gmEnd?['GrandMix',gm.audibleStart+(gm.gm?.gestureStart??0)]:sc?.kind==='mix'?['AutoMix',sc.tClip]:null;
     if(plan&&Number.isFinite(plan[1])){
       const dt=plan[1]-now;
       const gesture=plan[0]==='UltraMix'&&dt<=0&&ultra.gestureLabelAt?.(-dt);

@@ -1,11 +1,11 @@
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612292400';
 import {estimatedTruePeak,stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612292400';
-import {ultraOps} from './ultramix.js?v=2612311900';
-import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612311900';
-import {localDrumSwap} from './drum-local.js?v=2612311900';
-import {renderDjEntry} from './dj-entry.js?v=2612311800';
-import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612311900';
+import {ultraOps} from './ultramix.js?v=2612312000';
+import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2612312000';
+import {localDrumSwap} from './drum-local.js?v=2612312000';
+import {renderDjEntry} from './dj-entry.js?v=2612312000';
+import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612312000';
 import {rateIntegral} from './mix-clock.js?v=2612272000';
 import {applyDjEffect} from './effects.js?v=2612270400';
 
@@ -180,7 +180,9 @@ self.onmessage=e=>{
         // déjà calées, sans les filtres ni les gains appliqués aux sorties.
         const {L,R,off}=m.A,A={L:L.subarray(off),R:R.subarray(off)};
         const beats=p.djEntry.beatTimes.slice(0,5);
-        const swap=p.djEntry.tryDrums&&localDrumSwap({...A,bL:m.B.L,bR:m.B.R,sr,bsr:sr,beats,source:beats});
+        const donorBeats=p.djEntry.drumGrid;
+        const swap=p.djEntry.tryDrums&&localDrumSwap({...A,bL:m.B.L,bR:m.B.R,sr,bsr:sr,beats,source:beats,
+          donorBeats,donorDownbeats:donorBeats?.filter((_,i)=>i%4===0)});
         if(swap){
           // Un seul bus de graves pendant l'échange. Rendre la main au
           // balayage existant sur les deux canaux avant la mesure suivante.

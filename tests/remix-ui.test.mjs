@@ -34,7 +34,7 @@ test('GrandMix · seuls les identifiants des huit derniers remixes joués sont m
   assert.equal(history('bad JSON').GMS.recentRemixes.length,0);
 });
 
-test('GrandMix · affichage des sources du rendu, des silences et du secours filtré',()=>{
+test('GrandMix · affichage des sources du rendu, des silences et des gestes locaux',()=>{
   const el=()=>({style:{setProperty(){}},append(...nodes){this.children=nodes},replaceChildren(){}});
   const nodes={gmPanel:el(),gmScene:el()};
   for(const r of ['vocals','other','drums','bass']){nodes['gmSrc_'+r]=el();nodes['gmBar_'+r]=el()}
@@ -42,7 +42,7 @@ test('GrandMix · affichage des sources du rendu, des silences et du secours fil
     stages:[{t0:0,t1:10,src:{other:'A',drums:0,bass:'A'}}]};
   const gains={A:{drums:0,other:1,bass:0,vocals:1},D:[{drums:1,other:0,bass:0}]};
   const x=vm.createContext({$:id=>nodes[id],document:{createElement:el},GMS:{sched:{idx:0,gm,sourceTime:t=>t,tG1:20,clipT0:0}},
-    S:{cur:0},STEM_COL:{},ctx:{currentTime:12},gmOn:()=>true,time:String,esc:String,gmScene:()=>'',gmGains:()=>gains,clamp:t=>t});
+    FX_LABEL:{djEntry:()=> 'Cuts A/B'},S:{cur:0},STEM_COL:{},ctx:{currentTime:12},gmOn:()=>true,time:String,esc:String,gmScene:()=>'',gmGains:()=>gains,clamp:t=>t});
   vm.runInContext(section('const GM_COL=', 'function drawGmBand('),x);
   x.renderGm();
   assert.match(nodes.gmPanel.children[0].innerHTML,/GrandMix · Drum Swap/);
@@ -53,10 +53,13 @@ test('GrandMix · affichage des sources du rendu, des silences et du secours fil
   assert.equal(nodes.gmBar_bass.style.width,'0%');
   gains.A.drums=.3;gains.D[0].drums=.7;x.gmLive();
   assert.equal(nodes.gmSrc_drums.textContent,'mélange A/B');
-  gm.recovery=true;gm.integrated=true;delete gm.remix;x.renderGm(true);
-  assert.doesNotMatch(nodes.gmPanel.children[0].innerHTML,/Swap/);
-  assert.match(nodes.gmPanel.children.at(-1).innerHTML,/extraits rythmiques filtrés/);
-  assert.match(nodes.gmSrc_drums.textContent,/annonce filtrée/);
+  gm.recovery=true;gm.integrated=true;delete gm.remix;
+  gm.localPerformance=true;gm.djEntry={family:'cuts',beatTimes:[0,.5,1,1.5,2]};x.renderGm(true);
+  assert.match(nodes.gmPanel.children[0].innerHTML,/Cuts A\/B/);
+  assert.match(nodes.gmPanel.children[0].innerHTML,/4 temps/);
+  assert.match(nodes.gmPanel.children.at(-1).innerHTML,/Platine B/);
+  assert.ok(!nodes.gmPanel.children.some(c=>c.className==='gm-rows'));
+  delete gm.localPerformance;delete gm.djEntry;
   gm.localDrums=true;gm.remix={...remix,start:1,label:'Drum Swap · estimation locale'};gm.autoStart=8;
   x.renderGm(true);
   assert.match(nodes.gmPanel.children[0].innerHTML,/Drum Swap · estimation locale/);
@@ -69,7 +72,7 @@ test('GrandMix · affichage des sources du rendu, des silences et du secours fil
 
 // Programmer le raccord comme dans le lecteur avec un ancien clip local dont
 // la fin, marquée à 0,25, ne doit pas revenir dans le remplacement à 0,125.
-async function upgrade({integrated=true,passed=true,peak=.25,resume=12}={}){
+async function upgrade({preview=false,integrated=true,passed=true,peak=.25,resume=12}={}){
   const sr=100;
   const buffer=(n,level=0)=>{
     const data=[0,1].map(()=>new Float32Array(n).fill(level));
@@ -81,6 +84,10 @@ async function upgrade({integrated=true,passed=true,peak=.25,resume=12}={}){
   const old={plan,resume:12,buffer:buffer(sr*20,.25)},sc={kind:'mix',j:1,tStart:100,tClip:100,tSwap:120,plan};
   const P={gen:1,srcA:{},gateA:{},sched:sc,startPos:0,startedAt:0},S={cur:0,tracks,mix:{res:old},nextIdx:1};
   const reserve={tG0:85},GMS={gen:0,recentRemixes:['grooveSwap'],sched:null};
+  if(preview){
+    GMS.previewEntries=['drumSwap'];GMS.previewRemixes=['drumSwap'];
+    reserve.gm={djEntry:{family:'cuts'}};
+  }
   const calls=[],install=()=>{GMS.sched=reserve;return true};
   const gm={remix,w0:90,w1:110,nb:8,cuts:[],melodyRelease:{t:12,duration:6}};
   const gain=()=>({gain:{setValueAtTime(){},linearRampToValueAtTime(){},cancelScheduledValues(){}},connect(){}});
@@ -103,7 +110,7 @@ async function upgrade({integrated=true,passed=true,peak=.25,resume=12}={}){
     PEAK_CEILING:.9,grid:x=>x,scheduleMix(){P.sched={...sc,plan:S.mix.res.plan};return true},
     gmKill(){GMS.sched=null},masterIn:{},learningUid:()=>null,grandMixAudioTime,grandMixSourceTime,time:String,console});
   vm.runInContext(section('function retainGrandMix(', 'function finishRestoredGrandMix(')+
-    section('async function prepareGrandMix(', 'const GM_COL='),x);
+    section('function mixHistory(', 'function clearPreviewHistory(')+section('async function prepareGrandMix(', 'const GM_COL='),x);
   await x.prepareGrandMix('test',new AbortController().signal,{});
   assert.equal(plan.djEntry.family,'cuts');
   assert.equal(old.buffer.getChannelData(1).at(-1),.25);
@@ -124,4 +131,11 @@ test('GrandMix · si le contrôle final échoue le repli intact reste seul progr
     assert.equal(res,old);assert.equal(slot,reserve);
     assert.equal(calls.filter(Array.isArray).length,1);
   }
+});
+
+test('GrandMix garde les cuts prêts si le seul remix avancé répète le dernier aperçu',async()=>{
+  const {old,res,reserve,slot,calls}=await upgrade({preview:true});
+  assert.equal(slot,reserve);
+  assert.equal(old,res);
+  assert.deepEqual(calls,['grooveSwap,drumSwap','grooveSwap,drumSwap']);
 });

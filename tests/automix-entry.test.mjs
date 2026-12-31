@@ -117,3 +117,22 @@ test('Le worker fait entendre B dans les médiums dès l’entrée, préserve la
   const {report}=call({op:'stems',A:dry.A,B:dry.B,sr,Lo:6});
   assert.ok(report.bassOverlapSec<=CONFIG.verify.maxBassOverlapSec);
 });
+
+test('AutoMix sans batterie isolable varie les trois entrées admissibles sur des titres proches',()=>{
+  for(const bpm of [90,140]){
+    const recentEntries=[],recentTechniques=[],recentProfiles=[],recentGesturePairs=[];
+    let recentEntryVariant=null;
+    for(let i=1;i<=3;i++){
+      const p=plans({recentEntries,recentEntryVariant,recentTechniques,recentProfiles,recentGesturePairs},
+        track(i+1,bpm),track(i,bpm))[0];
+      assert.deepEqual(autoMixContractViolations(p),[]);
+      assert.ok(p.djEntry);
+      recentEntries.push(p.djEntry.family);
+      recentEntryVariant=p.djEntry.variant;
+      recentTechniques.push(p.technique);
+      recentProfiles.push(p.technique+'|'+p.sweepProfile);
+      recentGesturePairs.push(p.djSequence.map(g=>g.type).join('>'));
+    }
+    assert.deepEqual(recentEntries.sort(),['combo','cuts','loop'],bpm+' BPM');
+  }
+});

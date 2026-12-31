@@ -9,7 +9,7 @@ import {rateIntegral,leadRatePoints} from './mix-clock.js?v=2612272000';
 import {stemGains,zpf,bufferTruePeak,PEAK_CEILING,spectralDeck,limit} from './dsp.js?v=2612292400';
 import {crossfadeCompensation} from './crossfade.js?v=2612231600';
 import {planDjFx,planDjSequence,doubleDropCurves} from './dj-fx-plan.js?v=2612311800';
-import {chooseDjEntry,entryGrid} from './dj-entry.js?v=2612311800';
+import {chooseDjEntry,entryGrid} from './dj-entry.js?v=2612312000';
 import {applyDjEffect} from './effects.js?v=2612270400';
 import {detectDoubleDrop,dropBarSet} from './double-drop.js?v=2612231800';
 
@@ -66,7 +66,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2612311900'){
+export function createEngine(url='engine-worker.js?v=2612312000'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -1359,11 +1359,17 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
         beatTimes:entryTimes.slice(0,9).filter(t=>t<=c.Lo*.36)});
       // AutoMix ne demande aucune piste cloud. L'essai remplace une entrée
       // existante seulement si le worker valide les deux batteries locales.
-      if(extra.djEntry&&!extra.djEntry.distantKey&&opts.recentEntries?.length&&
-         !opts.recentEntries.slice(-2).includes('drumSwap')&&Math.abs(tm.gap)<.14&&
+      if(extra.djEntry&&!extra.djEntry.distantKey&&
+         !(opts.recentEntries||[]).slice(-2).includes('drumSwap')&&Math.abs(tm.gap)<.14&&
          [a,b].every(t=>t.grid.confidence>=.75&&(!t.grid.tempoStatus||t.grid.tempoStatus==='stable'))&&
          a.perBar?.activity?.[c.e]>=.52&&b.perBar?.activity?.[c.f]>=.56)
+      {
         extra.djEntry.tryDrums=true;
+        // B est déjà rendu sur l'horloge de A. Chercher aussi les deux
+        // mesures suivantes si la première ne porte aucune batterie.
+        if(tm.k===1&&entryTimes===beatTimes&&a.grid.pulsesPerBar===4&&b.grid.pulsesPerBar===4)
+          extra.djEntry.drumGrid=beatTimes.slice(0,13);
+      }
     }
     // Espacer l'entrée et les deux gestes suivants avant le relais des graves.
     const sequence=entry=>{
@@ -2065,7 +2071,10 @@ export function buildContinuityMix(ctx,A,B,opts={}){
   const seed=(A.name||'A')+'|'+(B.name||'B');
   const sweepProfile=chooseSweepProfile('filter-blend',seed,{},opts.recentProfiles,{clash:harmony(a,b).tier==='clash'});
   const automation=[],effects=[],lead=applyFixedSweep(automation,effects,T,'filter-blend',sweepProfile,true,beat,{preSec});
-  const beatTimes=(a.grid?.beats||[]).filter(t=>t>=exit&&t<=exit+T).map(t=>t-exit);
+  const beatTimes=Array.from((a.grid?.beats||[]).filter(t=>t>=exit&&t<=exit+T),t=>t-exit);
+  // Le raccord natif peut commencer entre deux temps. L’indice zéro marque
+  // le début du clip, les gestes utilisent les temps mesurés à partir de l’indice 1.
+  if(beatTimes.length>=4&&beatTimes[0]>0)beatTimes.unshift(0);
   const djSequence=planDjSequence({required:true,align:true,Lo:T,beatSec:beat,beatTimes:beatTimes.length>=4?beatTimes:undefined,seed,recentPairs:opts.recentGesturePairs,mode:opts.djFxMode||'auto'});
   for(const g of djSequence)effects.push({type:'djGesture',start:g.start,end:g.start+g.duration,gesture:g.type,mode:g.mode});
   const gains={A:normGain(a),B:normGain(b)},hz=200,full=preSec+T;

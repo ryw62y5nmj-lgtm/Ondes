@@ -51,11 +51,12 @@ test('GrandMix autonome : pas de doublon avec AutoMix ni de geste sans repères 
   assert.ok(safe.ok,safe.why);assert.ok(safe.gm.djEntry);
   assert.equal(safe.metrics.sepCalls,0);assert.equal(safe.gm.cuts.length,0);
   assert.ok(safe.gm.djEntry.end<safe.gm.T);
-  for(const p of [{...plan,djEntry:{family:'cuts'}},{...plan,align:false}]){
-    const r=await run(p);
-    assert.ok(r.ok,r.why);assert.equal(r.gm.djEntry,undefined);
-    assert.ok(r.gm.cuts.length>0);
-  }
+  const existing=await run({...plan,djEntry:{family:'cuts'}});
+  assert.equal(existing.ok,false);assert.match(existing.why,/déjà programmée/);
+  const native=await run({...plan,align:false});
+  assert.ok(native.ok,native.why);
+  assert.ok(native.gm.djEntry.beatTimes.every(t=>beats.includes(t+native.gm.w0)));
+  assert.deepEqual(native.gm.cuts,[]);
 });
 
 test('GrandMix avancé utilise les batteries déjà séparées, deux séparations et relais inchangé',async()=>{
@@ -101,5 +102,5 @@ test('GrandMix en demi-tempo utilise les pulsations mesurées, sans les inventer
   assert.equal(first.gm.beat,2,'tempo maître préservé');
   delete a.analysis.grid.pulses;
   const second=await run();
-  assert.ok(second.ok,second.why);assert.equal(second.gm.djEntry,undefined);
+  assert.equal(second.ok,false);assert.ok(second.why);
 });

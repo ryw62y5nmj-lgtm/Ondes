@@ -119,6 +119,8 @@ test('AutoMix tente parfois une mesure locale, publie le geste effectivement ren
     novelty:Array(24).fill(.15),key:{camelot:'8A',conf:.9},peak:.7,sections:[],loudness:{integratedLUFS:-14},
     perBar:{barLUFS:Array(24).fill(-14),activity:Array(24).fill(.8)}});
   const get=history=>planTransition(song(A,'a'),song(B,'b'),'equilibre',{fixedAutoMix:true,recentEntries:history}).plans[0].djEntry;
+  const first=get([]);
+  assert.ok(first.tryDrums&&first.drumGrid.length>=9);
   const entry=get(['cuts']);
   assert.ok(entry.tryDrums);
   assert.ok(!get(['drumSwap'])?.tryDrums);
@@ -140,4 +142,10 @@ test('AutoMix tente parfois une mesure locale, publie le geste effectivement ren
   assert.ok(r.A.L.slice(0,2*sr).some((v,i)=>Math.abs(v-ref.A.L[i])>.08));
   for(const d of ['A','B'])for(const c of ['L','R'])assert.deepEqual(r[d][c].slice(2*sr),ref[d][c].slice(2*sr));
   assert.equal(render(entry,new Float32Array(y.length)).djEntry,undefined);
+  const intro=y.slice();
+  intro.fill(0,0,2*sr);
+  const late=render(first,intro);
+  assert.equal(late.djEntry?.family,'drumSwap','batterie trouvée après une première mesure vide');
+  assert.equal(late.djEntry.end,2);
+  for(const d of ['A','B'])for(const c of ['L','R'])assert.deepEqual(late[d][c].slice(2*sr),ref[d][c].slice(2*sr));
 });

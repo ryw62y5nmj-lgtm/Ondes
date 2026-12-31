@@ -42,7 +42,35 @@ async()=>{
    results.push([x,y,r.plan.technique,r.plan.verifier.passed,r.plan.attempts,r.plan.verifier.align.afterMs,r.plan.verifier.truePeakDb,Math.abs(last-ref),r.buffer.getChannelData(0).every(Number.isFinite),r.plan.align,r.plan.verifier.align.measured,r.plan.T,r.plan.djSequence.length,!!r.plan.verifier.acceptedWithWarnings,r.plan.verifier.violations,r.plan.djEntry?.family??null]);
   }catch(e){results.push([x,y,String(e),e.attemptLog?.slice(-2),e.stack])}
  }
- worker.terminate();return results;
+ // Même worker que dans l'application, avec transfert réel de la stéréo.
+ // Trois passages sans intro, sur des signaux différents à chaque fois.
+ const {buildJoinedGrandMixRecovery}=await import('./grandmix.js');
+ const entries=[];
+ const drums=(bpm,freq)=>{
+   const track=song(String(freq),bpm),L=track.buffer.getChannelData(0);
+   let seed=freq;
+   for(let i=0;i<L.length;i++){
+     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+     const t=i/sr,q=t%(60/bpm);
+     L[i]=.07*Math.sin(2*Math.PI*320*t)+.06*Math.sin(2*Math.PI*155*t)
+       +.35*Math.sin(2*Math.PI*freq*q)*Math.exp(-20*q)+.22*(seed/2147483648-1)*Math.exp(-52*q);
+   }
+   track.buffer.copyToChannel(L,1);return track;
+ };
+ let A=drums(90,60);
+ for(const [bpm,freq] of [[90.1,100],[97,55],[101,88]]){
+   const B=drums(bpm,freq),t=A.analysis.grid.beats[40],beatSec=A.analysis.grid.beats[1];
+   const plan={preSec:0,align:true,spectralSweep:true,entry:{time:0},exit:{time:t},clipStart:t,
+     T:20,Lo:16,beatSec,barSec:beatSec*4,aRate:{rA:1},rate:{points:[[0,B.analysis.grid.beats[1]/beatSec],[20,1]]}};
+   const buffer=ctx.createBuffer(2,20*sr,sr);
+   for(let c=0;c<2;c++)buffer.copyToChannel(A.buffer.getChannelData(c).subarray(Math.round(t*sr)),c);
+   const r=await buildJoinedGrandMixRecovery({engine:worker,A,B,base:{plan,buffer},recentEntries:entries});
+   const family=r.gm?.remix?.id??r.gm?.djEntry?.family;
+   if(!r.ok||!family||entries.includes(family)||r.metrics.sepCalls!==0||!r.metrics.peakValid||!r.prefix||
+       !r.L.every((v,i)=>v===buffer.getChannelData(0)[i]))throw Error('GrandMix local '+[...entries,family]+' '+r.why);
+   entries.push(family);A=B;
+ }
+ worker.terminate();return {rows:results,entries};
 }
 const chrome=process.env.ONDES_CHROME||(process.env.GITHUB_ACTIONS==='true'&&process.platform==='linux'?'google-chrome':null);
 test('Chrome • rendu audio, reprise native et amplitudes finies sur raccords historiques et AutoMix strict, refus sans grille',
@@ -73,7 +101,11 @@ test('Chrome • rendu audio, reprise native et amplitudes finies sur raccords h
   child.on('error',reject);child.once('exit',code=>reject(new Error('Chrome '+code+' '+log)));
   const timer=setTimeout(()=>reject(new Error('Délai Chrome dépassé '+log)),155000);
   try{
-    const rows=await done;
+    const rendered=await done;
+    assert.ok(!rendered.error,JSON.stringify(rendered));
+    const {rows,entries}=rendered;
+    console.log('GrandMix local',entries);
+    assert.deepEqual([...entries].sort(),['cuts','drumSwap','loop']);
     console.log('Rendus synthétiques',rows);
     assert.ok(Array.isArray(rows),JSON.stringify(rows));assert.equal(rows.length,10);
     assert.ok(['cuts','loop','combo'].includes(rows[9][15]),JSON.stringify(rows[9]));

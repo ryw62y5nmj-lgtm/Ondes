@@ -69,7 +69,9 @@ export function chooseDjEntry({a,b,exitBar=0,entryBar=0,aligned,beatTimes,recent
     scores[name]+=.62*hash(key+name)/4294967296;
     history.forEach((prev,i)=>{if(prev===name)scores[name]-=i===history.length-1?6:.13*(i+1)});
   }
-  const family=Object.keys(scores).sort((x,y)=>scores[y]-scores[x])[0];
+  const choices=Object.keys(scores).sort((x,y)=>scores[y]-scores[x]);
+  const family=choices.find(f=>!history.slice(-2).includes(f))??
+    choices.find(f=>f!==previous)??choices[0];
   const grid=beatTimes.slice(0,family==='combo'?9:5);
   return {family,variant:variation(family,hash(key+family+'-pattern')%3),beatTimes:grid,start:grid[0],end:grid.at(-1),
     loopStart:family==='cuts'?null:grid[family==='combo'?4:0]};
@@ -99,10 +101,10 @@ function smooth(x){x=clamp(x);return x*x*(3-2*x)}
 // Deux bus avant sommation (AutoMix) ou bus stéréo commun (GrandMix).
 // Valider les prises AVANT toute écriture : en cas de silence, le passage
 // initial reste strictement intact. A et B sont les PCM synchronisés secs.
-export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gainA=1,gainB=1}={}){
+export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gainA=1,gainB=1,answerGain=1,timeline=null}={}){
   const times=entry?.beatTimes,family=entry?.family,v=entry?.variant??0;
   if(!['cuts','loop','combo'].includes(family)||!Number.isInteger(v)||!CUTS[v]||!usable(times)||
-     times.length!==(family==='combo'?9:5)||![sr,gainA,gainB,offsetS].every(Number.isFinite)||
+     times.length!==(family==='combo'?9:5)||!(answerGain>0&&answerGain<=1)||![sr,gainA,gainB,offsetS].every(Number.isFinite)||
      sr<1000||gainA<=0||gainB<=0)return false;
   const from=Math.round((offsetS+times[0])*sr),to=Math.round((offsetS+times.at(-1))*sr),n=to-from;
   const outs=mix?[mix]:[outA,outB];
@@ -134,8 +136,14 @@ export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gain
     // Un cut suit le morceau B à cet instant. Si la réponse tombe dans
     // un blanc (piste de batterie isolée), rappeler l'attaque détectée.
     const attack=rms(donor,start,Math.min(length,Math.round(sr*.04)))*gainB;
-    const src=loop||attack<cue.hit*.13?cue.start:start;
-    const count=Math.min(length,n-src,src===cue.start?cue.len:length);
+    // Pour un échange local de masters, même un cut à contretemps prend
+    // le début d'une frappe entière. La durée reste celle du geste sur A.
+    const strike=beats[Math.floor(q)];
+    const src=loop?cue.start:timeline?(strike.hit>=cue.hit*.13?strike.start:cue.start):attack<cue.hit*.13?cue.start:start;
+    // Si B est plus rapide, faire le fondu de sortie avant la fin de sa
+    // prise. Le code de détection des blancs fonctionne par blocs de 12 ms.
+    const count=Math.min(length,n-src,src===cue.start?cue.len:length,B.available?.get(src)??length);
+    if(count<Math.round(.012*sr))return;
     // Garder A entre deux frappes lorsque le donneur ne fournit qu'un hit.
     // Ne pas confondre l'énergie d'une deuxième attaque avec une tenue.
     const block=Math.round(sr*.012);
@@ -144,11 +152,12 @@ export function renderDjEntry({entry,a,b,A=a,B=b,outA,outB,mix,sr,offsetS=0,gain
       if(rms(donor,src+i,block)*gainB<cue.hit*.035){used=i;break}
     }
     const level=rms(donor,src,used)*gainB;
-    if(level>1e-5)events.push({start,src,used,gain:gainB*clamp(ref/level,.56,1.58)});
+    if(level>1e-5)events.push({start,src,used,gain:answerGain*gainB*clamp(ref/level,.56,1.58)});
   }
   if(family!=='loop')for(const [q,d] of CUTS[v])insert(q,d,false);
   if(family!=='cuts')for(const [q,d] of LOOPS[v])insert(q+(family==='combo'?4:0),d,true);
   if(events.length<2)return false;
+  if(timeline)for(const e of events)timeline.push({start:(from+e.start)/sr,end:(from+e.start+e.used)/sr});
   const edge=Math.round(sr*.005),seam=Math.round(sr*.018);
   for(const c of ['L','R']){
     const dry=(mix||outA)[c],second=outB?.[c];

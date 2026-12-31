@@ -188,6 +188,14 @@ async function checkUI(){
     check(icons.length===1&&icons[0].classList.contains('status-'+(stage||'level')),'DJ icon '+stage);
     check(Math.abs(top-rect('deckA').top)<1,'DJ header height '+stage);
   }
+  // Un préfixe de lecture peut commencer avant le premier geste audible.
+  const gm={audibleStart:10,tG1:40,sourceTime:t=>t-10,gm:{w0:0,gestureStart:4,gestureEnd:6,
+    djEntry:{start:4,end:6,family:'cuts'}}};
+  for(const [now,caption] of [[11,'GrandMix dans 0:03'],[15,'GrandMix · Cuts A/B'],[17,'AutoMix en cours']]){
+    await new Promise(resolve=>setTimeout(resolve,100));
+    w.appearance.displayClock({now,current:c,next,playing:true,gm,sc:{kind:'mix',tClip:16,plan:{}},format:()=> '0:03'});
+    check($('skinClock').textContent===caption,'GrandMix local '+caption+' / '+$('skinClock').textContent);
+  }
   // Verify that the actual files decode, even when a CSS fallback is visible.
   const surfaces=['vinyl',...['day','night'].flatMap(tone=>
     ['glass-a','glass-b','paper','tab','grain'].map(part=>part+'-'+tone))];

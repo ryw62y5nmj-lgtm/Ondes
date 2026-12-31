@@ -1,6 +1,6 @@
 import {readWordCues} from './ultra-wordplay.js?v=2612292500';
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
-import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612311900';
+import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2612312000';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
@@ -12,10 +12,10 @@ import {SITE} from './config.js?v=2612201806';
 import {STRUCTURE_VERSION,detectMusicStructure} from './music-structure.js?v=2612292400';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612292400';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612311900';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2612312000';
 import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612311800';
-import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,chooseLocalGmPattern,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612311900';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612311900';
+import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312000';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2612312000';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -37,7 +37,7 @@ const diversityKey='mix-diversity-v2';
 const remixIds=new Set(['drumSwap','grooveSwap','beatJuggling','acapellaDrop','loopRoll','melodySwitch','fakeDrop']);
 function loadDiversity(){
   try{const x=JSON.parse(ls(diversityKey)||'{}');const list=(key,n)=>Array.isArray(x[key])?x[key].filter(v=>typeof v==='string'&&v.length<=80).slice(-n):[];
-    return {entryVariant:[0,1,2].includes(x.entryVariant)?x.entryVariant:null,entries:list('entries',8).filter(v=>['cuts','loop','combo','drumSwap'].includes(v)),tech:list('tech',8),profiles:list('profiles',12),gestures:list('gestures',12),variants:list('variants',8),remixes:list('remixes',8).filter(v=>remixIds.has(v)),combos:list('combos',12),placements:list('placements',6),patterns:list('patterns',6),vocalCuts:list('vocalCuts',6),ultraProfiles:list('ultraProfiles',6),ultraDonors:list('ultraDonors',6)}
+    return {entryVariant:[0,1,2].includes(x.entryVariant)?x.entryVariant:null,entries:list('entries',8).filter(v=>['cuts','loop','combo'].includes(v)||remixIds.has(v)),tech:list('tech',8),profiles:list('profiles',12),gestures:list('gestures',12),variants:list('variants',8),remixes:list('remixes',8).filter(v=>remixIds.has(v)),combos:list('combos',12),placements:list('placements',6),patterns:list('patterns',6),vocalCuts:list('vocalCuts',6),ultraProfiles:list('ultraProfiles',6),ultraDonors:list('ultraDonors',6)}
   }catch{return {entryVariant:null,entries:[],tech:[],profiles:[],gestures:[],variants:[],remixes:[],combos:[],placements:[],patterns:[],vocalCuts:[],ultraProfiles:[],ultraDonors:[]}}
 }
 const previousMix=loadDiversity();
@@ -56,7 +56,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2612311900');
+  const worker=createEngine('engine-worker.js?v=2612312000');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -101,7 +101,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612311900'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2612312000'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -267,7 +267,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2612311900');
+  const meter=createEngine('engine-worker.js?v=2612312000');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -744,6 +744,7 @@ function curPos(){
 function killSched(){
   ultraKill();
   const sc=P.sched;if(!sc)return;
+  if(ctx)recordAutoMix(sc,ctx.currentTime);
   for(const n of [sc.srcClip,sc.srcB,sc.warm]){if(n){try{n.onended=null;n.stop()}catch{}try{n.disconnect()}catch{}}}
   if(P.gainA){const t=ctx.currentTime;P.gainA.gain.cancelScheduledValues(t);P.gainA.gain.setValueAtTime(P.baseGain??1,t)}
   P.sched=null;releaseFinishedMix(sc);
@@ -813,7 +814,7 @@ async function buildMix(i,j,planOpts={},buildOpts={}){
     return joinedGrandMixWindow(grandMixGrid(A.analysis,p.exit.time,p,true),grandMixGrid(B.analysis,p.entry.time,p,true),p,{earliest:curPos()+2,limit,handoff,estimateSec:(_nb,sec)=>gmEstimateSec(cloudQual(),sec)+Math.min(CONFIG.buildBudgetMs/1000,Math.max(8,GMS.baseBuildSec||12)),maxBars:8,melodyOnly:false,allowShort:true,beforeRequired:true});
   }:null;
   const inten=intensityFor(i,j);let pl;
-  try{const context=ctxOf(i,j),options={...planOpts,adaptive:true,fixedAutoMix:true,recentEntries:S.recentEntries||[],recentEntryVariant:S.recentEntryVariant,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
+  try{const context=ctxOf(i,j),options={...planOpts,adaptive:true,fixedAutoMix:true,...mixHistory(),recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,recentTechniques:S.recentTechniques,technique:techniqueFor(i,j),autoReason:autoReasonFor(i,j),length:lengthFor(i,j),entryMode:entryMode(),learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     if(worker?.call){
       const timing=grandMixFeasible?{earliest:curPos()+2,base:GMS.baseBuildSec||12,override:+ls('gmPrepSec'),rate:(gmEstimateSec(cloudQual(),30)-10)/30}:null;
       pl=(await worker.call({op:'plan',a:A.analysis,b:B.analysis,inten,options,timing})).plan;
@@ -900,9 +901,45 @@ async function enrichPreparedMix(base,gen,signal,worker){
    Le calage, les niveaux et la vérification sont gérés par grandmix.js. Le passage remixé est préparé à l'avance (séparation dans le
    cloud), puis joué à la place du titre : ses bords sont le son d'origine, le raccord se fait par un fondu de 6 ms entre deux signaux
    identiques. Il mène jusqu'à la transition : l'original revient sur le dernier temps fort avant elle, puis la transition se joue normalement. */
-const GMS={baseBuildSec:0,recentVariants:previousMix.variants,recentRemixes:previousMix.remixes,recentCombinations:previousMix.combos,recentPlacements:previousMix.placements,recentPatterns:previousMix.patterns,recentVocalCuts:previousMix.vocalCuts,recentUltraProfiles:previousMix.ultraProfiles,recentUltraDonors:previousMix.ultraDonors,gen:0,sched:null,chroma:new Map(),lastMs:0,rateByQuality:new Map(),note:''};
+const GMS={previewEntries:[],previewRemixes:[],previewVariant:null,baseBuildSec:0,recentVariants:previousMix.variants,recentRemixes:previousMix.remixes,recentCombinations:previousMix.combos,recentPlacements:previousMix.placements,recentPatterns:previousMix.patterns,recentVocalCuts:previousMix.vocalCuts,recentUltraProfiles:previousMix.ultraProfiles,recentUltraDonors:previousMix.ultraDonors,gen:0,sched:null,chroma:new Map(),lastMs:0,rateByQuality:new Map(),note:''};
+// Une seule chronologie pour les entrées, y compris les aperçus entendus.
+// Les sept remixes conservent aussi leur propre historique de sélection.
+function mixHistory(){
+  const preview=GMS.previewEntries||[];
+  return {
+    recentEntries:[...(S.recentEntries||[]),...preview].slice(-8),
+    recentEntryVariant:preview.length?GMS.previewVariant:S.recentEntryVariant,
+    recentRemixes:[...(GMS.recentRemixes||[]),...(GMS.previewRemixes||[])].slice(-8)
+  };
+}
+function entryFamily(gm){
+  const id=gm?.remix?.id;
+  return id==='beatJuggling'?'cuts':id==='loopRoll'?'loop':id||gm?.djEntry?.family;
+}
+function clearPreviewHistory(){
+  GMS.previewEntries=[];GMS.previewRemixes=[];GMS.previewVariant=null;
+}
+function rememberPreview(owner,entry,remixId){
+  if(owner.previewHeard)return;
+  owner.previewHeard=true;
+  if(!entry)return;
+  GMS.previewEntries=[...GMS.previewEntries,entry.family].slice(-8);
+  GMS.previewVariant=entry.variant??null;
+  if(remixId)GMS.previewRemixes=[...GMS.previewRemixes,remixId].slice(-8);
+}
+function recordAutoMix(sc,now){
+  const entry=sc?.plan?.djEntry,res=sc?.res;
+  if(!entry||!res||res.entryCounted||sc.kind!=='mix'||sc.plan.ultra||P.sched!==sc)return;
+  const end=sc.tClip+entry.end;
+  if(!(now>=end&&P.startedAt<end))return;
+  if(P.preview){rememberPreview(res,entry);return}
+  res.entryCounted=true;
+  rememberEntry(entry);
+  saveDiversity();
+}
 function rememberEntry(entry){
-  if(!entry||!['cuts','loop','combo','drumSwap'].includes(entry.family))return;
+  if(!entry||!(['cuts','loop','combo'].includes(entry.family)||remixIds.has(entry.family)))return;
+  clearPreviewHistory();
   S.recentEntryVariant=[0,1,2].includes(entry.variant)?entry.variant:null;
   S.recentEntries=[...(S.recentEntries||[]),entry.family].slice(-8);
 }
@@ -982,8 +1019,13 @@ function warmPlaylistChroma(){
     }}finally{worker.close();evictBuffers();if(!cancelled())diagnostic('gm-preanalysis',{hits,done})}
   });
 }
-const gmInside=()=>{const g=GMS.sched;return !!(g&&ctx&&g.idx===S.cur&&ctx.currentTime>=g.audibleStart&&ctx.currentTime<g.tG1)};
+const gmInside=()=>{
+  const g=GMS.sched;
+  return !!(g&&ctx&&g.idx===S.cur&&ctx.currentTime>=g.audibleStart+(g.gm.gestureStart??0)&&
+    ctx.currentTime<(g.gm.gestureEnd!=null?g.audibleStart+g.gm.gestureEnd:g.tG1));
+};
 function gmKill(advance=true){
+  if(GMS.sched?.prepared&&ctx)recordGrandMix(GMS.sched,GMS.sched.prepared,ctx.currentTime);
   if(advance)GMS.gen++;GMS.note='';const g=GMS.sched;GMS.sched=null;if(!g)return;
   const t=ctx?ctx.currentTime:0;
   try{g.g.gain.cancelScheduledValues(t);g.g.gain.setValueAtTime(g.g.gain.value,t);g.g.gain.linearRampToValueAtTime(0,t+0.02);g.src.stop(t+0.03)}catch{}
@@ -1046,7 +1088,7 @@ function scheduleGrandMixRecovery(res,sc,i){
   src.onended=()=>{try{src.disconnect();g.disconnect()}catch{}finish()};
   GMS.sched={tG0,tG1,audibleStart:tG0+(res.gm.w0-res.a0/sr),sourceTime,finish,src,g,gate,gm:res.gm,clipT0:res.clipT0??0,idx:i,metrics:res.metrics,recovery:true};
   retainGrandMix(GMS.sched,sc,'local');
-  GMS.note='';prepLog('GrandMix · annonce locale programmée · '+(res.gm.nb?res.gm.nb+' mesures':res.metrics.events+(res.gm.texture?' touches':' attaques'))+' · 0 séparation cloud');renderGm(true);return true;
+  GMS.note='';prepLog('GrandMix · '+(res.gm.remix?.label||FX_LABEL.djEntry(null,res.gm.djEntry))+' · 0 séparation cloud');renderGm(true);return true;
 }
 // Le rendu prêt appartient au résultat de la paire, pas aux AudioBufferSourceNode
 // à usage unique. Aucune copie PCM, aucune séparation au déplacement du curseur.
@@ -1063,30 +1105,32 @@ function retainGrandMix(slot,sc,kind,extra={}){
 }
 function finishRestoredGrandMix(slot,prepared){
   if(GMS.sched!==slot)return;
-  // Une préécoute ou un saut après le geste ne consomme pas la variante.
-  // Le même rendu peut encore être rejoué après un retour du curseur.
-  const {gm}=prepared,remix=gm.remix;
+  recordGrandMix(slot,prepared);
+  GMS.sched=null;renderGm(true);
+}
+// Un geste peut finir longtemps avant le raccord. Le mémoriser dès la fin
+// audible, même si on passe au titre suivant sans attendre la fin d'AutoMix.
+function recordGrandMix(slot,prepared,now){
+  if(!prepared||prepared.counted||(P.preview&&prepared.previewHeard)||GMS.sched!==slot)return;
+  const {gm}=prepared,remix=gm.remix,gesture=remix||gm.djEntry;
+  const lastSound=gesture?.events?.at(-1)?.end??gesture?.end;
+  if(now!=null&&(!gesture||slot.sourceTime(now)-gm.w0<lastSound))return;
   const firstPlayed=slot.src?P.startedAt:Math.max(P.startedAt,P.sched?.tStart??P.startedAt);
-  if(P.preview||remix&&slot.sourceTime(firstPlayed)-gm.w0>=remix.end){
-    GMS.sched=null;renderGm(true);return;
-  }
-  if(!prepared.counted&&prepared.gm.djEntry&&slot.sourceTime(P.startedAt)-prepared.gm.w0<prepared.gm.djEntry.end){
-    rememberEntry(prepared.gm.djEntry);
-    if(prepared.kind==='local'){prepared.counted=true;saveDiversity()}
-  }
-  if(!prepared.counted&&prepared.kind!=='local'){
-    prepared.counted=true;
+  if(gesture&&slot.sourceTime(firstPlayed)-gm.w0>=lastSound)return;
+  const id=remix&&(!gm.recovery||gm.localDrums)&&remixIds.has(remix.id)?remix.id:null;
+  const entry=id?{family:entryFamily(gm)}:gm.djEntry;
+  if(P.preview){rememberPreview(prepared,entry,id);return}
+  prepared.counted=true;
+  if(entry)rememberEntry(entry);
+  if(id)GMS.recentRemixes=[...GMS.recentRemixes,id].slice(-8);
+  if(prepared.kind!=='local'){
     const plan=P.sched?.plan;
-    if(remix&&(!gm.recovery||gm.localDrums)&&remixIds.has(remix.id))
-      GMS.recentRemixes=[...GMS.recentRemixes,remix.id].slice(-8);
     rememberGrandMixPlacement(plan?.grandMixPlacement||gm.placement);
-    if(gm.pattern&&prepared.kind==='integrated'){GMS.recentPatterns.push(gm.pattern);GMS.recentPatterns=GMS.recentPatterns.slice(-6)}
     if(gm.vocalRelay){GMS.recentVocalCuts.push(gm.pattern);GMS.recentVocalCuts=GMS.recentVocalCuts.slice(-6)}
     if(gm.variant){GMS.recentVariants.push(gm.variant);GMS.recentVariants=GMS.recentVariants.slice(-8);GMS.recentCombinations.push(plan?.technique+'|'+gm.variant);GMS.recentCombinations=GMS.recentCombinations.slice(-12)}
     if(prepared.gmOwner&&prepared.gmOwner===learningUid()&&Object.keys(prepared.gmRoles||{}).length){lastGmDone={owner:prepared.gmOwner,roles:prepared.gmRoles};renderGmFeedback()}
-    saveDiversity();
   }
-  GMS.sched=null;renderGm(true);
+  saveDiversity();
 }
 function restoreGrandMix(prepared,sc){
   if(!prepared||!gmOn()||prepared.owner!==cacheUid()||prepared.i!==S.cur||prepared.j!==sc?.j||P.sched!==sc||GMS.sched)return false;
@@ -1140,6 +1184,10 @@ function scheduleJoinedRecovery(r,sc,i){
   old.upgrade=null;const clip=P.sched,gm=r.gm,t0=clip.tStart+r.offset,t1=clip.tSwap;
   gm.displayStart=grandMixSourceTime(plan,clip,t0,plan.clipStart??plan.exit.time,clip.tStart);
   gm.displayEnd=plan.exit.time+plan.Lo*(plan.aRate?.rA??1);
+  if(gm.gestureEnd!=null){
+    const source=t=>grandMixSourceTime(plan,clip,t0+t,plan.clipStart??plan.exit.time,clip.tStart);
+    gm.gestureSourceStart=source(gm.gestureStart);gm.gestureSourceEnd=source(gm.gestureEnd);
+  }
   const cueStart=clip.tStart-(r.prefix?.duration??0);
   const prepared={owner:cacheUid(),i,j:clip.j,kind:'integrated',gm,metrics:r.metrics,clipT0:cueStart-t0,buffer:prefix,gainApplied:true,
     start:P.startPos+cueStart-P.startedAt,audibleOffset:r.offset,endOffset:t1-clip.tStart};
@@ -1150,7 +1198,7 @@ function scheduleJoinedRecovery(r,sc,i){
     const slot={tG0:clip.tStart,tG1:t1,audibleStart:Math.max(t0,clip.tStart),sourceTime:t=>t-t0,gm,idx:i,clipT0:Math.min(0,clip.tStart-t0),metrics:r.metrics,recovery:true,integrated:true,prepared};
     slot.finish=()=>finishRestoredGrandMix(slot,prepared);GMS.sched=slot;
   }
-  GMS.note='';prepLog(gm.localDrums?'GrandMix · '+gm.remix.label+' · 0 séparation cloud':gm.djEntry?'GrandMix · '+FX_LABEL.djEntry(null,gm.djEntry)+' · 0 séparation cloud':'GrandMix · cuts puis annonce avant et pendant AutoMix · 0 séparation cloud');renderGm(true);
+  GMS.note='';prepLog('GrandMix · '+(gm.remix?.label||FX_LABEL.djEntry(null,gm.djEntry))+' · 0 séparation cloud');renderGm(true);
   return true;
 }
 let ultraNote='',ultraGeneration=0;
@@ -1423,6 +1471,7 @@ async function prepareGrandMix(why,signal,worker,{localOnly=false}={}){
   const cands=S.tracks.map((t,k)=>({t,k})).filter(({t,k})=>k!==i&&k===sc.j&&t.status==='ok'&&t.analysis).map(({t,k})=>({key:keyOf(t),idx:k,name:t.name,analysis:join?grandMixGrid(t.analysis,sc.plan.entry.time,sc.plan):t.analysis,isNext:k===sc.j,
     load:()=>{if(cancelled())throw new Error('GrandMix remplacé');return getBuffer(k)},release:()=>{if(S.tracks[k]===t&&k!==S.cur&&k!==S.nextIdx&&k!==P.sched?.j)t.buffer=null}}));
   GMS.note='Préparation du passage remixé…';renderGm(true);
+  const history=mixHistory();
   let reserve=null,recoveryWhy='';
   if(join&&sc.plan.spectralSweep)sc.plan.grandMixPlacement=joinedRecoveryPlacement(sc.plan,GMS.recentPlacements).mode;
   // Toujours préparer le filet musical AVANT de lancer une séparation cloud.
@@ -1430,14 +1479,14 @@ async function prepareGrandMix(why,signal,worker,{localOnly=false}={}){
   {
     try{
       if(join&&sc.plan.spectralSweep){
-        try{const trB=S.tracks[sc.j],r=await buildJoinedGrandMixRecovery({engine:worker,recentVariants:GMS.recentVariants,recentRemixes:GMS.recentRemixes||[],recentEntries:S.recentEntries||[],recentEntryVariant:S.recentEntryVariant,base:S.mix.res,A:{analysis:tr.analysis,buffer:tr.buffer},B:{key:keyOf(trB),idx:sc.j,name:trB.name,analysis:trB.analysis,buffer:await getBuffer(sc.j)},recent:GMS.recentPlacements,recentPatterns:GMS.recentPatterns,earliest:curPos()+3,cancelled});
+        try{const trB=S.tracks[sc.j],r=await buildJoinedGrandMixRecovery({engine:worker,recentVariants:GMS.recentVariants,...history,base:S.mix.res,A:{analysis:tr.analysis,buffer:tr.buffer},B:{key:keyOf(trB),idx:sc.j,name:trB.name,analysis:trB.analysis,buffer:await getBuffer(sc.j)},recent:GMS.recentPlacements,earliest:curPos()+3,cancelled});
         if(cancelled()||P.sched!==sc)return;
         if(r.ok&&scheduleJoinedRecovery(r,sc,i)){sc=P.sched;reserve=GMS.sched}
         else recoveryWhy=r.why||'annonce intégrée prête trop tard';
         }catch(e){if(cancelled()||P.sched!==sc)return;recoveryWhy=String(e.message||e);diagnostic('gm-integrated-error',{message:recoveryWhy.slice(0,120)})}
       }
       if(!reserve){
-        const r=await buildGrandMixRecovery({engine:worker,recentEntries:S.recentEntries||[],recentEntryVariant:S.recentEntryVariant,incomingPlan:sc.plan,A:{key:keyOf(tr),analysis:tr.analysis,buffer:tr.buffer},cands,incomingKey:keyOf(S.tracks[sc.j]),
+        const r=await buildGrandMixRecovery({engine:worker,...history,incomingPlan:sc.plan,A:{key:keyOf(tr),analysis:tr.analysis,buffer:tr.buffer},cands,incomingKey:keyOf(S.tracks[sc.j]),
           entry:join?sc.plan.entry.time:sc.resume,earliest:curPos(),boundary,position:curPos,playbackGain:P.baseGain??1,cancelled});
         if(cancelled()||P.sched!==sc)return;
         if(r.ok&&scheduleGrandMixRecovery(r,sc,i))reserve=GMS.sched;
@@ -1446,9 +1495,9 @@ async function prepareGrandMix(why,signal,worker,{localOnly=false}={}){
     }catch(e){if(cancelled())return;recoveryWhy=String(e.message||e);diagnostic('gm-recovery-error',{message:recoveryWhy.slice(0,120)})}
   }
   const keep=reason=>{if(reserve){prepLog('GrandMix · annonce locale conservée : '+reason);diagnostic('gm-recovery-kept',{reason:String(reason).slice(0,160)});renderGm(true);return}
-    GMS.note='GrandMix : '+(recoveryWhy?recoveryWhy+' · ':'')+reason;renderGm(true)};
+    GMS.note=join?'AutoMix conservé · '+(recoveryWhy||reason):'Lecture originale · '+(recoveryWhy||reason);renderGm(true)};
   if(localOnly||!join||sc.plan.continuity||sc.plan.policy?.grandMix===false||!cloudUrl()||!tr.analysis.grid?.beatBPM){
-    keep('annonce locale privilégiée');return;
+    keep('préparation locale');return;
   }
   const handoff=grandMixHandoffEnd(sc.plan);
   const limit=Math.min(tr.duration,handoff+4*60/tr.analysis.grid.beatBPM+1.25);
@@ -1458,7 +1507,7 @@ async function prepareGrandMix(why,signal,worker,{localOnly=false}={}){
   if(reserve&&at+gmEstimateSec(quality,Math.min(16,Math.max(4,handoff-sc.plan.exit.time)))+2>=reserveDeadline){keep('délai de calcul cloud insuffisant');return}
   diagnostic('gm-start',{availableSec:Math.max(0,Math.round(limit-at)),quality});
   prepLog('GrandMix · préparation avancée ('+(why||'titre en cours')+')');
-  const common={engine:worker,recentEntries:S.recentEntries||[],recentEntryVariant:S.recentEntryVariant,maxBars,allowShort:true,rhythmPriority:true,recoverVariants:true,beforeRequired:true,deadline:reserveDeadline,recentVariants:GMS.recentVariants,recentRemixes:GMS.recentRemixes||[],recentCombinations:GMS.recentCombinations,recentPatterns:GMS.recentVocalCuts,originalGrid:tr.analysis.grid,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:false,preferMelody:melodyPreviewOn(),localReserveReady:!!reserve,A:{key:keyOf(tr),name:tr.name,analysis:grandMixGrid(tr.analysis,sc.plan.exit.time,sc.plan),buffer:tr.buffer},cands, separate:advancedSepFor('GrandMix',cancelled,signal,quality),
+  const common={engine:worker,...history,maxBars,allowShort:true,rhythmPriority:true,recoverVariants:true,beforeRequired:true,deadline:reserveDeadline,recentVariants:GMS.recentVariants,recentCombinations:GMS.recentCombinations,recentPatterns:GMS.recentVocalCuts,originalGrid:tr.analysis.grid,donorBias:(c,role)=>gmDonorBias(tr,c,role),incomingMelodyOnly:false,preferMelody:melodyPreviewOn(),localReserveReady:!!reserve,A:{key:keyOf(tr),name:tr.name,analysis:grandMixGrid(tr.analysis,sc.plan.exit.time,sc.plan),buffer:tr.buffer},cands, separate:advancedSepFor('GrandMix',cancelled,signal,quality),
     estimateSec:(_nb,sec)=>gmEstimateSec(quality,sec),position:curPos,loadChroma,saveChroma,seed:(Date.now()&0xffff)^(i*7919),chroma:GMS.chroma,log:t=>prepLog(t),cancelled};
   let res;
   try{
@@ -1468,6 +1517,14 @@ async function prepareGrandMix(why,signal,worker,{localOnly=false}={}){
   if(cancelled()||P.sched!==sc)return;
   if(reserve&&ctx.currentTime>=reserve.tG0-.5){keep('version avancée prête trop tard');return}
   if(res.metrics)gmRecordTiming(quality,res.metrics.durationSec,res.metrics.ms,!!res.metrics.partial);
+  // Ne pas remplacer un geste local déjà validé par la répétition du
+  // dernier geste lorsque la séparation ne laisse qu'une seule possibilité.
+  if(res.ok&&reserve?.gm){
+    const previous=history.recentEntries.at(-1),local=entryFamily(reserve.gm);
+    if(previous&&local&&local!==previous&&entryFamily(res.gm)===previous){
+      keep('autre geste déjà prêt');return;
+    }
+  }
   const bsr=tr.buffer.sampleRate;
   let joinedMode=!!(join&&res.joined),installed=false;
   // Le raccord validé reste intact tant que le nouveau rendu n'est pas prêt.
@@ -1525,11 +1582,6 @@ async function prepareGrandMix(why,signal,worker,{localOnly=false}={}){
             if(old.buffer.length!==rendered.buffer.length||!(Math.abs(old.resume-rendered.resume)<1/bsr+.00001)){
               keep('point de reprise différent');return;
             }
-            if(!res.gm.remix&&!reserve?.gm?.localDrums){
-              const start=Math.max(0,Math.round(((p.preSec||0)+p.Lo-.5)*bsr)),fade=Math.max(1,Math.round(.5*bsr));
-              for(let c=0;c<2;c++){const dst=rendered.buffer.getChannelData(c),src=old.buffer.getChannelData(c);for(let k=start;k<dst.length;k++){const w=Math.min(1,(k-start)/fade);dst[k]=dst[k]*(1-w)+src[k]*w}}
-              res.gm.tailRecovery=true;
-            }
             const peak=await measureTrackPeak(rendered.buffer);
             if(cancelled()||P.sched!==sc||S.mix?.res!==old||t0<ctx.currentTime+1||(reserve&&ctx.currentTime>=reserve.tG0-.5))return;
             if(!Number.isFinite(peak)||peak>PEAK_CEILING*10**(.05/20)){keep('annonce locale conservée : crête du raccord avancé');return}
@@ -1567,7 +1619,7 @@ async function prepareGrandMix(why,signal,worker,{localOnly=false}={}){
   const sourceTime=t=>grandMixSourceTime(plan,clip,t,skipStart,tG0);
   const audioTime=source=>grandMixAudioTime(plan,clip,source,skipStart,tG0);
   const audibleStart=audioTime(res.gm.w0);
-  const audibleEnd=res.gm.tailRecovery?clip.tSwap:audioTime(res.gm.w0+res.gm.melodyRelease.t+res.gm.melodyRelease.duration);
+  const audibleEnd=audioTime(res.gm.w0+res.gm.melodyRelease.t+res.gm.melodyRelease.duration);
   if(src){src.start(tG0);src.stop(tG1);src.onended=()=>{try{src.disconnect();g.disconnect()}catch{}};}
   const slot={tG0,tG1:audibleEnd,audibleStart,sourceTime,src,g,gate,gm:res.gm,clipT0:res.clipT0,idx:i,metrics:res.metrics};
   const prepared=retainGrandMix(slot,clip,'joined',{gmOwner,gmRoles});
@@ -1576,8 +1628,8 @@ async function prepareGrandMix(why,signal,worker,{localOnly=false}={}){
   const M=res.metrics;prepLog('GrandMix · '+(res.gm.remix?res.gm.remix.label+' · ':'')+'programmé à '+time(res.gm.w0)+' : '+res.gm.nb+' mesures · '+M.sepCalls+' séparations · '+Math.round(M.ms/1000)+' s de préparation · niveau '+M.medianDevDb+' dB (bosse max '+M.bumpDb+') · limiteur '+M.limitDb+' dB');
   renderGm(true);
 }
-const GM_COL={mel:'#6ee7b7',full:'#f472b6',grv:'#f5c26b'};
-const gmKind=s=>s.src.other!=='A'&&s.src.drums==='A'?'mel':s.src.other!=='A'?'full':'grv';
+const GM_COL={original:'#97ac9e',mel:'#6ee7b7',full:'#f472b6',grv:'#f5c26b'};
+const gmKind=s=>s.src.other==='A'&&s.src.drums==='A'?'original':s.src.other!=='A'&&s.src.drums==='A'?'mel':s.src.other!=='A'?'full':'grv';
 let gmBuilt=null;
 function renderGm(force=false){
   const el=$('gmPanel');if(!el)return;
@@ -1588,17 +1640,32 @@ function renderGm(force=false){
     const h=document.createElement('div');h.className='gm-head';h.innerHTML='<b>GrandMix</b>';const p=document.createElement('div');p.className='gm-note';p.textContent=GMS.note;el.append(h,p);return}
   if(gmBuilt===g&&!force)return;gmBuilt=g;el.hidden=false;el.replaceChildren();
   const gm=g.gm,nm=d=>esc((gm.donors[d]?.name||'?').replace(/\.(mp3|flac|wav|m4a|aac)$/i,''));
-  const h=document.createElement('div');h.className='gm-head';h.innerHTML='<b>GrandMix'+(gm.remix&&(!gm.recovery||gm.localDrums)?' · '+esc(gm.remix.label):gm.vocalRelay?' · relais vocal':gm.integrated?(gm.placement==='before'?' · avant et pendant':' · pendant AutoMix'):gm.recovery?' · annonce locale':'')+'</b><span>'+time(gm.displayStart??gm.w0)+' → '+time(gm.displayEnd??gm.w1)+' · '+(gm.nb?gm.nb+' mesures':g.metrics.events+(gm.texture?' touches':' attaques'))+'</span>';
+  const h=document.createElement('div');h.className='gm-head';
+  const label=gm.remix?gm.remix.label:gm.localPerformance?FX_LABEL.djEntry(null,gm.djEntry):gm.vocalRelay?'relais vocal':'';
+  const from=gm.gestureSourceStart??gm.displayStart??gm.w0,to=gm.gestureSourceEnd??gm.displayEnd??gm.w1;
+  const length=gm.localPerformance||gm.localDrums?
+    (gm.djEntry?.beatTimes?.length-1||gm.remix.beats||Math.round((gm.remix.end-gm.remix.start)/gm.beat))+' temps':
+    gm.nb?gm.nb+' mesures':g.metrics.events+' attaques';
+  h.innerHTML='<b>GrandMix'+(label?' · '+esc(label):'')+'</b><span>'+time(from)+' → '+time(to)+' · '+length+'</span>';
   const strip=document.createElement('div');strip.className='gm-strip';
-  for(const s of gm.stages){const d=document.createElement('span');d.style.flexGrow=String(s.t1-s.t0);d.style.background=GM_COL[gmKind(s)];strip.append(d)}
+  for(const s of gm.stages){
+    const duration=Math.min(s.t1,gm.gestureEnd??gm.T)-Math.max(s.t0,gm.gestureStart??0);
+    if(duration<=0)continue;
+    const d=document.createElement('span');d.style.flexGrow=String(duration);d.style.background=GM_COL[gmKind(s)];strip.append(d);
+  }
   const cur=document.createElement('i');cur.id='gmCursor';strip.append(cur);
   const sc=document.createElement('div');sc.id='gmScene';sc.className='gm-scene';
+  if(gm.localPerformance){
+    const who=document.createElement('div');who.className='gm-note';
+    who.innerHTML='<b>Platine B</b> · '+nm(0);
+    el.append(h,strip,sc,who);gmLive();return;
+  }
   const rows=document.createElement('div');rows.className='gm-rows';
   for(const [k,lab] of [['vocals','Voix'],['other','Mélodies'],['drums','Batterie'],['bass','Basse']]){
     const r=document.createElement('div');r.className='gm-row';r.style.setProperty('--c',STEM_COL[k]);
     r.innerHTML='<span>'+lab+'</span><span id="gmSrc_'+k+'" class="gm-src"></span><span class="sm-bar"><i id="gmBar_'+k+'"></i></span>';rows.append(r)}
   const who=document.createElement('div');who.className='gm-note';
-  who.innerHTML=gm.donors.map((d,i)=>{const r=[];if(gm.stages.some(s=>s.src.other===i))r.push('mélodies');if(gm.stages.some(s=>s.src.drums===i))r.push(gm.localDrums?'batterie estimée localement':gm.recovery?(gm.texture?'touches sonores filtrées':'extraits rythmiques filtrés'):gm.variant==='percussion'?'percussions':'batterie');if(gm.stages.some(s=>s.src.bass===i))r.push('basse');
+  who.innerHTML=gm.donors.map((d,i)=>{const r=[];if(gm.stages.some(s=>s.src.other===i))r.push('mélodies');if(gm.stages.some(s=>s.src.drums===i))r.push(gm.localDrums?'batterie estimée localement':gm.variant==='percussion'?'percussions':'batterie');if(gm.stages.some(s=>s.src.bass===i))r.push('basse');
     return '<b>'+nm(i)+'</b> : '+r.join(' + ')+(d.shift&&Math.abs(d.shift)>=0.5?' (transposé de '+(d.shift>0?'+':'')+Math.round(d.shift)+' demi-ton'+(Math.abs(Math.round(d.shift))>1?'s':'')+')':'')}).join(' · ');
   el.append(h,strip,sc,rows,who);gmLive();
 }
@@ -1606,8 +1673,10 @@ function gmLive(){
   const g=GMS.sched;if(!g||g.idx!==S.cur||!ctx||$('gmPanel').hidden)return;
   if(ctx.currentTime>=g.tG1){g.finish();return}
   const gm=g.gm,t=g.sourceTime(ctx.currentTime)-gm.w0,nm=d=>(gm.donors[d]?.name||'?').replace(/\.(mp3|flac|wav|m4a|aac)$/i,'');
-  const cs=$('gmCursor');if(cs)cs.style.left=(100*clamp(t/gm.T,0,1)).toFixed(1)+'%';
-  const scn=$('gmScene');if(scn)scn.textContent=t<0?(gm.cuts?.some(c=>c.kind==='announcement'&&t>=c.t0&&t<c.t1)?'Cuts rythmiques · annonce de GrandMix':'Commence dans '+time(-t+0.5)):gm.tailRecovery&&t>=gm.melodyRelease.t+gm.melodyRelease.duration?'Annonce filtrée · fin AutoMix':t>gm.T+0.3?'Terminé : morceau original':gmScene(gm,t);
+  const start=gm.gestureStart??0,duration=(gm.gestureEnd??gm.T)-start;
+  const cs=$('gmCursor');if(cs)cs.style.left=(100*clamp((t-start)/duration,0,1)).toFixed(1)+'%';
+  const scn=$('gmScene');if(scn)scn.textContent=t<start?(gm.cuts?.some(c=>c.kind==='announcement'&&t>=c.t0&&t<c.t1)?'Cuts rythmiques · annonce de GrandMix':'Commence dans '+time(start-t+0.5)):t>gm.T+0.3?'Terminé : morceau original':gmScene(gm,t);
+  if(gm.localPerformance)return;
   const G=gmGains(gm,clamp(t,g.clipT0,gm.T+0.3)),pre=t<0||t>gm.T;
   for(const k of ['vocals','other','drums','bass']){
     let who=gm.integrated?'mélange A/B':'titre en cours',v=k==='vocals'?1:G.A[k];
@@ -1615,7 +1684,7 @@ function gmLive(){
     if(gm.localDrums){
       const active=t>=gm.remix.start&&t<gm.remix.end;
       who=active&&k==='drums'?'B estimée':!active&&t>=gm.autoStart?'AutoMix':'titre en cours';
-    }else if(gm.recovery&&k==='drums'&&!pre&&G.D[0]?.drums>0){v=G.D[0].drums;who=nm(0)+(gm.djEntry&&t>=gm.djEntry.start&&t<gm.djEntry.end?'':' (annonce filtrée)')}
+    }
     if(gm.remix&&!gm.recovery&&!pre){
       if(v<.001)who='—';
       else if(k!=='vocals'&&G.A[k]>.01&&G.D[0]?.[k]>.01)who='mélange A/B';
@@ -1627,7 +1696,7 @@ function drawGmBand(cv,tr){
   if(document.documentElement.dataset.skin==='tape')return;
   const g=GMS.sched;if(!g||g.idx!==S.cur||!tr)return;
   const c=cv.getContext('2d'),{w,h,d}=fit(cv),dur=tr.duration||tr.analysis.durationSec,X=t=>Math.round((g.gm.integrated?(g.gm.displayStart+(g.gm.displayEnd-g.gm.displayStart)*clamp(t/g.gm.T,0,1)):g.gm.w0+t)/dur*w);
-  for(const s of g.gm.stages){c.fillStyle=GM_COL[gmKind(s)];c.fillRect(X(s.t0),0,Math.max(1,X(s.t1)-X(s.t0)),3*d)}
+  for(const s of g.gm.stages){if(g.gm.gestureEnd!=null&&gmKind(s)==='original')continue;c.fillStyle=GM_COL[gmKind(s)];c.fillRect(X(s.t0),0,Math.max(1,X(s.t1)-X(s.t0)),3*d)}
   c.fillStyle='#fff';for(const x of g.gm.cuts)c.fillRect(X(x.t0),0,Math.max(d,X(x.t1)-X(x.t0)),5*d);
 }
 function scheduleMix(){
@@ -1670,7 +1739,7 @@ function handoff(){
   const old=P.srcA,oldGain=P.gainA,oldGate=P.gateA;advanceGeneration('handoff');
   ultraKill();
   if(sc.kind==='mix'&&sc.plan&&!sc.plan.ultra){
-    if(!P.preview&&sc.plan.djEntry&&P.startedAt<sc.tClip+sc.plan.djEntry.end)rememberEntry(sc.plan.djEntry);
+    recordAutoMix(sc,ctx.currentTime);
     S.recentTechniques.push(sc.plan.technique);S.recentTechniques=S.recentTechniques.slice(-8);const pair=(sc.plan.djSequence||[]).map(g=>g.type).join('>');if(pair){S.recentGesturePairs.push(pair);S.recentGesturePairs=S.recentGesturePairs.slice(-12)}if(Number.isInteger(sc.plan.sweepProfile??sc.plan.dominanceProfile)){S.recentProfiles.push(sc.plan.technique+'|'+(sc.plan.sweepProfile??sc.plan.dominanceProfile));S.recentProfiles=S.recentProfiles.slice(-12);}saveDiversity();
     lastDone={owner:learningUid(),ctx:ctxOf(S.cur,sc.j),tech:sc.plan.technique,a:S.tracks[S.cur].name,b:S.tracks[sc.j].name,pair:(S.tracks[S.cur].hash||'?')+':'+(S.tracks[sc.j].hash||'?'),voted:false,at:Date.now()};renderLearn();
     {const d=lastDone;clearTimeout(autoTimer);if(!sc.plan.continuity)autoTimer=setTimeout(()=>{if(lastDone===d&&!d.voted&&d.owner===learningUid()&&S.playing){d.autoId=autoFeedback(d.ctx,d.tech,d.pair,1)}},30000)}} // anti-répétition : seules les transitions jouées comptent
@@ -1721,9 +1790,13 @@ async function tryMix(){
   if(S.tracks.filter((t,i)=>ready(i)).length<2){status('Il faut au moins deux titres analysés.');return}
   if(S.cur<0||!P.srcA){const first=S.tracks.findIndex((t,i)=>ready(i));S.cur=first;P.startPos=0;S.played.clear()}
   const i=S.cur;
-  const approved=S.mix;
-  if(gmOn()&&approved?.i===i&&approved.j===S.nextIdx&&(approved.res?.plan?.grandMixJoined||approved.res?.plan?.grandMixIntegrated)&&approved.res.buffer&&approved.res.grandMixPrepared?.owner===cacheUid()&&ready(approved.j)){
-    const p=approved.res.plan,begin=Math.min(p.clipStart??p.exit.time,approved.res.grandMixPrepared.start);
+  const approved=S.mix,prepared=approved?.res?.grandMixPrepared;
+  // Seul le premier aperçu reprend le son encore inédit. Déplacer le
+  // curseur garde toujours le rendu programmé, sans relancer de calcul.
+  if(prepared&&!prepared.previewHeard&&!prepared.counted&&gmOn()&&approved.i===i&&approved.j===S.nextIdx&&
+     (approved.res.plan?.grandMixJoined||approved.res.plan?.grandMixIntegrated)&&approved.res.buffer&&
+     prepared.owner===cacheUid()&&ready(approved.j)){
+    const p=approved.res.plan,begin=Math.min(p.clipStart??p.exit.time,prepared.start);
     return startTrack(i,Math.max(0,begin-2),{mix:approved.res,j:approved.j,keepNext:true,preview:true});
   }
   let j=chooseNext();
@@ -1736,7 +1809,8 @@ async function tryMix(){
     S.loading=false;
     if(r.none){status('Transition impossible : '+r.none,true);renderAll();return}
     S.nextIdx=j;
-    startTrack(i,Math.max(0,(r.res.plan.clipStart??r.res.plan.exit.time)-8),{mix:r.res,j,keepNext:true,preview:true});
+    const lead=gmOn()?clamp(12*(r.res.plan.beatSec||.5)+3.5,8,16):8;
+    startTrack(i,Math.max(0,(r.res.plan.clipStart??r.res.plan.exit.time)-lead),{mix:r.res,j,keepNext:true,preview:true});
   }catch(e){if(gen===P.gen){S.loading=false;console.error(e);status((e&&e.attemptLog?'Transition refusée : ':'Lecture impossible. ')+(e.message||'Réessaie.'),true);renderAll()}}finally{worker.close()}})
 }
 
@@ -1797,13 +1871,14 @@ const pctTxt=(from,to)=>frNum(Math.abs(to/from-1)*100)+' %';
 const previewMemo=new Map();
 let previewJob=null;
 function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calculé : mêmes règles que le rendu
-  const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode(),gmOn(),ultraOn(),S.recentTechniques.join(','),S.recentProfiles.join(','),S.recentGesturePairs.join(','),(S.recentEntries||[]).join(','),S.recentEntryVariant,ls('djFxMode')].join('|');
+  const history=mixHistory();
+  const i=S.cur,j=S.nextIdx,inten=intensityFor(i,j),tech=techniqueFor(i,j),auto=autoReasonFor(i,j),k=[S.tracks[i].id,S.tracks[j].id,inten,tech,!!auto,entryMode(),gmOn(),ultraOn(),S.recentTechniques.join(','),S.recentProfiles.join(','),S.recentGesturePairs.join(','),history.recentEntries.join(','),history.recentEntryVariant,ls('djFxMode')].join('|');
   let pl=previewMemo.get(k);
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612311900')};
-    const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,recentEntries:S.recentEntries||[],recentEntryVariant:S.recentEntryVariant,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2612312000')};
+    const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,...history,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})
       .then(r=>r.plan,e=>({ok:false,reason:String(e.message||e)})).then(result=>{
@@ -2182,6 +2257,9 @@ function frame(){
   // affichage limité : 30 images/s pendant le mélange, 10 pendant la lecture, 4 à l'arrêt (moins de calcul, moins de chaleur)
   {const nowP=performance.now(),every=inMixSafe()?33:S.playing?100:250;if(nowP-lastPaint<every-4)return;lastPaint=nowP}
   const a=S.tracks[S.cur],sc=P.sched,inside=inMixSafe();
+  if(ctx&&sc?.plan?.djEntry)recordAutoMix(sc,ctx.currentTime);
+  const slot=GMS.sched;
+  if(ctx&&slot?.prepared&&!slot.prepared.counted)recordGrandMix(slot,slot.prepared,ctx.currentTime);
   const lock=inside||ultraInside()||S.loading;if(lock!==lastLock){lastLock=lock;buttons();for(const el of document.querySelectorAll('.track-option'))el.disabled=lock}
   $('grandMix').disabled=lock||ultraOn();$('ultraMix').disabled=lock||!ultraAllowed();$('incomingMelody').disabled=lock||!gmOn()||!cloudUrl();$('mixEnabled').disabled=lock;$('repeatPlaylist').disabled=lock;
   const availability=$('ultraAvailability');
@@ -2195,7 +2273,7 @@ function frame(){
     const auto=mixEnabled()?(inside?'en cours':P.sched?.kind==='mix'?'prêt':S.loading?'préparation':'activé'):'désactivé';
     const note=String(GMS.note||'');
     const grand=!gmAllowed()?'indisponible sur ce compte':!gmOn()?'désactivé':gmInside()?'en cours':
-      GMS.sched?'programmé':/^Préparation/.test(note)?'préparation':note?'non retenu':'activé';
+      GMS.sched?(GMS.sched.gm.gestureEnd!=null&&ctx?.currentTime>=GMS.sched.audibleStart+GMS.sched.gm.gestureEnd?'terminé':'programmé'):/^Préparation/.test(note)?'préparation':note?'non retenu':'activé';
     const reason=/accord insuffisant|tonalités|dissonan/i.test(note)?'harmonie incompatible':
       /trop tard|temps de préparation|délai/i.test(note)?'temps de préparation insuffisant':
       /préambule|intro/i.test(note)?'introduction trop courte':
@@ -2263,11 +2341,22 @@ function frame(){
 
 /* ---------- Export du clip de transition (.zip contenant un WAV) ---------- */
 const DL={save:async({filename,data})=>{const url=URL.createObjectURL(data),a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000)}};
-function wav(buf){
-  const n=buf.length,ch=2,sr=buf.sampleRate,out=new DataView(new ArrayBuffer(44+n*ch*2)),w=(o,s)=>{for(let i=0;i<s.length;i++)out.setUint8(o+i,s.charCodeAt(i))};
+function wav(buf,prefix=null,prefixGain=1){
+  if(prefix&&prefix.sampleRate!==buf.sampleRate)throw Error('Fréquences audio incompatibles');
+  const n=(prefix?.length??0)+buf.length,ch=2,sr=buf.sampleRate,out=new DataView(new ArrayBuffer(44+n*ch*2)),w=(o,s)=>{for(let i=0;i<s.length;i++)out.setUint8(o+i,s.charCodeAt(i))};
   w(0,'RIFF');out.setUint32(4,36+n*ch*2,true);w(8,'WAVEfmt ');out.setUint32(16,16,true);out.setUint16(20,1,true);out.setUint16(22,ch,true);out.setUint32(24,sr,true);out.setUint32(28,sr*ch*2,true);out.setUint16(32,ch*2,true);out.setUint16(34,16,true);w(36,'data');out.setUint32(40,n*ch*2,true);
-  const L=buf.getChannelData(0),R=buf.getChannelData(Math.min(1,buf.numberOfChannels-1));let o=44;
-  for(let i=0;i<n;i++){for(const x of [L[i],R[i]]){out.setInt16(o,Math.round(clamp(x,-1,1)*32767),true);o+=2}}
+  let o=44;
+  // Écrire les deux segments dans le WAV sans recopier les tampons de lecture.
+  function append(audio,gain){
+    const L=audio.getChannelData(0),R=audio.getChannelData(Math.min(1,audio.numberOfChannels-1));
+    for(let i=0;i<audio.length;i++){
+      out.setInt16(o,Math.round(clamp(L[i]*gain,-1,1)*32767),true);
+      out.setInt16(o+2,Math.round(clamp(R[i]*gain,-1,1)*32767),true);
+      o+=4;
+    }
+  }
+  if(prefix)append(prefix,prefixGain);
+  append(buf,1);
   return new Uint8Array(out.buffer);
 }
 const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -2281,9 +2370,19 @@ function zipStore(name,data){
 }
 async function exportClip(){
   const m=S.mix;if(!m||!DL)return;
+  // Le début de la rampe est déjà dans le clip. Seul le préfixe intégré
+  // s'arrête exactement au premier échantillon de ce clip.
+  const prepared=m.res.grandMixPrepared;
+  if((m.res.plan.grandMixIntegrated||m.res.plan.grandMixJoined||prepared)&&
+     (!gmOn()||!prepared?.owner||prepared.owner!==cacheUid()||
+      prepared.i!==m.i||prepared.j!==m.j||m.i!==S.cur||m.j!==S.nextIdx)){
+    status('Export impossible. Relance le mix avec le compte et les titres actifs.',true);return;
+  }
+  const prefix=prepared?.kind==='integrated'?prepared.buffer:null;
+  const gain=prefix&&!prepared.gainApplied?(P.baseGain??1):1;
   const safe=s=>s.replace(/[^\p{L}\p{N} ._-]/gu,'').slice(0,40).trim();
   const base='Transition '+safe(S.tracks[m.i].name)+' vers '+safe(S.tracks[m.j].name);
-  try{await DL.save({filename:base+'.zip',data:zipStore(base+'.wav',wav(m.res.buffer))});status('Clip enregistré (WAV dans un .zip).')}
+  try{await DL.save({filename:base+'.zip',data:zipStore(base+'.wav',wav(m.res.buffer,prefix,gain))});status('Clip enregistré (WAV dans un .zip).')}
   catch(e){status(e&&e.code==='declined'?'Export annulé.':'Export impossible : '+(e&&e.message||e),!(e&&e.code==='declined'))}
 }
 
@@ -2361,7 +2460,7 @@ $('incomingMelody').addEventListener('change',()=>{
   GMS.note='';rePrep(on?'mélodie anticipée activée':'mélodie anticipée désactivée');renderGm(true)
 });
 $('pairPick').addEventListener('change',()=>{const v=$('pairPick').value,cur=S.tracks[S.cur];S.override=v&&cur?{from:cur.id,to:+v}:null;rePrep('titre suivant choisi')});
-$('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;S.played.clear();S.history=[];S.recentEntries=[];S.recentEntryVariant=null;S.recentTechniques=[];S.recentProfiles=[];S.recentGesturePairs=[];GMS.recentVariants=[];GMS.recentRemixes=[];GMS.recentCombinations=[];GMS.recentPlacements=[];GMS.recentPatterns=[];GMS.recentVocalCuts=[];GMS.recentUltraProfiles=[];GMS.recentUltraDonors=[];ultraInfo('');saveDiversity();S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
+$('reset').onclick=()=>{stopAll(0.05);advanceGeneration('stop');S.loading=false;S.played.clear();S.history=[];S.recentEntries=[];clearPreviewHistory();S.recentEntryVariant=null;S.recentTechniques=[];S.recentProfiles=[];S.recentGesturePairs=[];GMS.recentVariants=[];GMS.recentRemixes=[];GMS.recentCombinations=[];GMS.recentPlacements=[];GMS.recentPatterns=[];GMS.recentVocalCuts=[];GMS.recentUltraProfiles=[];GMS.recentUltraDonors=[];ultraInfo('');saveDiversity();S.override=null;S.mix=null;S.nextIdx=-1;S.playing=false;S.cur=-1;P.startPos=0;paused=false;S.shuffleChoice=null;showIdle();renderAll();status('Prêt à mixer')};
 // Locale changes only refresh the displayed account dates. No account or audio state changes.
 document.addEventListener('ondes:language',()=>{if(ACC.user&&ACC.access)displayAccountLabel()});
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(document.activeElement?.tagName||'')){e.preventDefault();togglePlay()}});

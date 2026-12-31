@@ -36,7 +36,7 @@ export function remixProfile(stems,sample,times,sr){
   return {level,active,attack};
 }
 
-export function chooseRemix({beats,until,occupied=[],a,b,eligible,history=[],section,entrySection,
+export function chooseRemix({beats,until,occupied=[],a,b,eligible,history=[],recentEntries=[],section,entrySection,
   vocal=false,preferMelody=false,energy=.5,bassBias=0,harmony=0,wide=false,downbeatLimit=Infinity}){
   if(!a||!b||!Number.isFinite(until)||!Array.isArray(beats)||beats[0]!==0)return null;
   const times=beats.filter(t=>t<=until+.001),n=times.length-1;
@@ -86,12 +86,20 @@ export function chooseRemix({beats,until,occupied=[],a,b,eligible,history=[],sec
   // alternatives compatibles. La mémoire s'efface au fil des transitions.
   for(const id of Object.keys(scores)){
     const swap=id==='drumSwap'||id==='grooveSwap';
+    // Favoriser aussi les gestes compatibles restés absents depuis huit
+    // transitions, pour éviter de s'enfermer dans les deux swaps.
+    if(!recent.includes(id))scores[id]+=.55;
     recent.forEach((v,i)=>{
       if(id===v)scores[id]-=(swap?2.45:3.1)*(1-(recent.length-1-i)/9);
     });
   }
   const choices=Object.keys(scores).sort((x,y)=>scores[y]-scores[x]);
-  const id=choices.find(v=>v!==recent.at(-1))??choices[0];
+  // Les cuts et les boucles locaux comptent aussi quand une piste séparée
+  // redevient disponible. Avec deux choix, préserver au moins l'alternance.
+  const family=id=>id==='beatJuggling'?'cuts':id==='loopRoll'?'loop':id;
+  const last=(recentEntries.length?recentEntries:recent).slice(-2).map(family);
+  const id=choices.find(v=>!last.includes(family(v)))??
+    choices.find(v=>family(v)!==last.at(-1))??choices[0];
   if(!id)return null;
   const [label,variant]=techniques[id];
   return {id,label,variant,start:0,...detail[id]};
