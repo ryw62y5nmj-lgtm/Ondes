@@ -27,7 +27,7 @@ input[type="range"]{touch-action:pan-y}
 </script>
 <meta name="description" content="Ondes — lecteur local avec AutoMix : transitions calées sur le tempo, techniques de DJ (fondu filtré, blend EQ, filtre, cut, écho, foreshadowing), une seule basse à la fois, tempo d'origine retrouvé après la sortie">
 <title>Ondes</title>
-<meta name="ondes-build" content="2612312000">
+<meta name="ondes-build" content="2612312100">
 <meta name="theme-color" content="#f8f6ec">
 <link rel="manifest" href="manifest.json?v=2612262200">
 <link rel="apple-touch-icon" href="assets/ondes-papier-180.png" sizes="180x180">
@@ -191,7 +191,7 @@ html[data-theme="papier"] .ondes-tab[aria-selected=true] svg{animation:ondesCart
 <label class="switch" title="Annonce le titre suivant : version instrumentale avancée ou annonce rythmique locale si nécessaire"><input id="grandMix" type="checkbox"><span class="switch-track"></span>GrandMix</label>
 <label class="switch" id="ultraMixControl" hidden title="Recomposition de A avec d’autres titres, avant AutoMix (cible 60–90 s)"><input id="ultraMix" type="checkbox" disabled><span class="switch-track"></span>UltraMix</label>
 </div>
-<p class="muted mix-mode-help">AutoMix : 19–30 s, calcul local</p>
+<p class="muted mix-mode-help">Ondes choisit entre un fondu et une sortie avec cuts, boucle et scratchs.</p>
 <p id="ultraHelp" class="muted mix-mode-help" hidden>UltraMix V5 suit le rythme du titre en cours. Prévois 3 titres compatibles, ou 4 pour combiner deux sources. Le suivant reste réservé à AutoMix.</p>
 <div id="ultraPanel" hidden>
 <details id="ultraExpert">
@@ -386,12 +386,12 @@ window.addEventListener('error',function(e){
  if(!window.ondesAuthReady && (e.message || e.target?.tagName==='SCRIPT')) document.getElementById('gateMsg').textContent='Erreur de chargement Ondes. Vérifie la connexion réseau et recharge.';
 },true);
 </script>
-<script defer src="locales.js?v=2612312000"></script>
+<script defer src="locales.js?v=2612312100"></script>
 <script defer src="language.js?v=2612280945"></script>
 <script defer src="sketch-ui.js?v=2612280945"></script>
 <script defer src="v2-ui.js?v=2612272350"></script>
 <script type="module" src="ondes-tune.js?v=2612312000"></script>
-<script type="module" src="app.js?v=2612312000"></script>
+<script type="module" src="app.js?v=2612312100"></script>
 
 </body>
 </html>

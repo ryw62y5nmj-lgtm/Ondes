@@ -19,6 +19,12 @@ Drum Swap · estimation locale|Drum Swap · local estimate|Drum Swap · estimaci
 Cuts A/B|A/B cuts|Cortes A/B|Срезы A/B|A/B 切换|A/B カット|A/B 컷|تقطيع A/B|A/B कट
 Boucle resserrée|Tightening loop|Bucle cada vez más corto|Сужение петли|循环缩短|ループ短縮|루프 단축|حلقة تتقلص|सिमटता लूप
 Cuts + boucle|Cuts + loop|Cortes + bucle|Срезы и петля|切换与循环|カットとループ|컷과 루프|تقطيع وحلقة|कट और लूप
+Cuts · Boucle · Scratch|Cuts · Loop · Scratch|Cortes · Bucle · Scratch|Срезы · Петля · Скретч|切换 · 循环 · 搓碟|カット・ループ・スクラッチ|컷 · 루프 · 스크래치|تقطيع · حلقة · سكراتش|कट · लूप · स्क्रैच
+Entrée directe|Direct start|Entrada directa|Прямой вход|直接切入|直接スタート|바로 시작|دخول مباشر|सीधी शुरुआत
+Sortie sur 8 temps|8-beat outro|Salida en 8 tiempos|Выход за 8 долей|8 拍收尾|8拍のアウトロ|8박 아웃트로|نهاية على 8 نبضات|8 बीट में समापन
+Sortie sur 4 temps|4-beat outro|Salida en 4 tiempos|Выход за 4 доли|4 拍收尾|4拍のアウトロ|4박 아웃트로|نهاية على 4 نبضات|4 बीट में समापन
+Ondes choisit entre un fondu et une sortie avec cuts, boucle et scratchs.|Ondes chooses between a crossfade and an outro with cuts, a loop and scratches.|Ondes elige entre un fundido y una salida con cortes, un bucle y scratches.|Ondes выбирает между плавным переходом и выходом со срезами, петлёй и скретчами.|Ondes 会在交叉淡化和带有切换、循环与搓碟的收尾方式之间选择。|Ondes がクロスフェードと、カット・ループ・スクラッチを使ったアウトロのどちらかを選びます。|Ondes가 크로스페이드 또는 컷, 루프, 스크래치로 구성된 아웃트로를 선택합니다.|يختار Ondes بين تلاشي المقطعين بالتداخل ونهاية تتضمن تقطيعًا وحلقة وسكراتش.|Ondes क्रॉसफ़ेड या कट, लूप और स्क्रैच वाले समापन में से एक चुनता है।
+Cuts, boucle resserrée et scratchs avant l’entrée directe du titre suivant.|Cuts, a tightening loop and scratches lead straight into the next track.|Cortes, un bucle cada vez más corto y scratches antes de la entrada directa de la siguiente pista.|Срезы, укорачивающаяся петля и скретчи перед прямым переходом к следующему треку.|通过切换、逐渐缩短的循环和搓碟直接切入下一首。|カット、徐々に短くなるループ、スクラッチで次の曲に直接つなぎます。|컷과 점점 짧아지는 루프, 스크래치에 이어 다음 곡이 바로 시작됩니다.|تقطيع وحلقة تتقلص وسكراتش قبل الدخول المباشر للمقطع التالي.|कट, सिमटते लूप और स्क्रैच के बाद अगला ट्रैक सीधे शुरू होता है।
 Fin de file|End of queue|Fin de la cola|Конец очереди|队列结束|キューの最後です|대기열 끝|نهاية القائمة|कतार समाप्त
 Diagnostic des pochettes A/B|A/B artwork diagnostics|Diagnóstico de portadas A/B|Диагностика обложек A/B|A/B 封面诊断|A/B カバー診断|A/B 커버 진단|تشخيص أغلفة A/B|A/B कवर जाँच
 Importe un morceau pour commencer.|Import a track to get started.|Importa una pista para empezar.|Для начала добавьте трек.|导入曲目以开始。|まず曲を読み込んでください。|곡을 가져와서 시작하세요.|استورد مقطعًا للبدء.|शुरू करने के लिए ट्रैक आयात करें।

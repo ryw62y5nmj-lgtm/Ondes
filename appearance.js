@@ -62,16 +62,37 @@ export function entryStage(entry,time){
   if(entry.family==='loop'||(entry.family==='combo'&&time>=entry.loopStart))return 'loop';
   return entry.family==='cuts'||entry.family==='combo'?'cuts':'';
 }
+// Les gestes sont exprimés dans le temps du clip. Comparer les bornes sur
+// l’horloge audio évite de décaler d’une image un départ à la fraction de seconde.
+function scratchClock(sc,now,playing,t,format){
+  const {tClip,plan}=sc;
+  const mode=t('Cuts · Boucle · Scratch');
+  if(now<tClip)return [t('{mode} dans {time}',{mode,time:format(Math.ceil(tClip-now))}),''];
+  if(now>=tClip+plan.Lo)return [t('Entrée directe'),''];
+  const fx=playing&&plan.effects?.find(e=>now>=tClip+e.start&&now<tClip+e.end);
+  if(fx){
+    const cue=fx.source==='A'||fx.source==='B'?' · '+fx.source:'';
+    if(fx.kind==='cut')return [t('Cut')+cue,'cuts'];
+    if(fx.kind==='loop')return [t('Boucle resserrée')+cue,'loop'];
+    if(fx.kind==='scratch')return [t('Scratch')+cue,'scratch'];
+  }
+  return [plan.beats===4?t('Sortie sur 4 temps'):plan.beats===8?t('Sortie sur 8 temps'):mode,''];
+}
 let lastFrame=-1;
 export function displayClock({now,active,current,next,pos,bPos,va,vb,gm,ultra,sc,playing,format}){
   if(el('view-lecture').hidden)return;
   const stamp=performance.now();
-  if(lastFrame>0&&stamp-lastFrame<85)return;
+  const scratch=sc?.kind==='mix'&&sc.plan?.scratch===true&&Number.isFinite(sc.tClip);
+  // Certaines reprises de la boucle durent moins de 85 ms.
+  if(lastFrame>0&&stamp-lastFrame<85&&!(scratch&&now>=sc.tClip))return;
   lastFrame=stamp;
   paintProgress(el('seek'));
-  const t=globalThis.OndesLanguage?.text??(x=>x);
+  const t=globalThis.OndesLanguage?.text??((x,params)=>params?x.replace(/\{(\w+)\}/g,(_,k)=>params[k]):x);
   let caption='',stage='';
-  if(current){
+  if(current&&scratch){
+    if(now<sc.tSwap)[caption,stage]=scratchClock(sc,now,playing,t,format);
+    else caption=t('En lecture');
+  }else if(current){
     const gmEnd=gm?.gm?.gestureEnd==null?gm?.tG1:gm.audibleStart+gm.gm.gestureEnd;
     const plan=ultra&&now<ultra.t1?['UltraMix',ultra.t0]:
       gm&&now<gmEnd?['GrandMix',gm.audibleStart+(gm.gm?.gestureStart??0)]:sc?.kind==='mix'?['AutoMix',sc.tClip]:null;

@@ -1,3 +1,4 @@
+import {renderScratchOut} from './scratch-out.js?v=2612312100';
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612292400';
 import {estimatedTruePeak,stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612292400';
@@ -104,7 +105,11 @@ function peaksOf(L,R,n=1400){const p=new Float32Array(n);for(let i=0;i<n;i++){le
 self.onmessage=e=>{
   const m=e.data;
   try{
-    if(m.op==='peak'){
+    if(m.op==='scratchOut'){
+      const r=renderScratchOut(m);
+      if(r.ok)self.postMessage({id:m.id,...r,rendered:true},[r.L.buffer,r.R.buffer]);
+      else self.postMessage({id:m.id,ok:true,rendered:false,why:r.why});
+    }else if(m.op==='peak'){
       self.postMessage({id:m.id,ok:true,peak:estimatedTruePeak(m.data)});
     }else if(m.op==='plan'){
       const {a,b,inten,options,timing}=m;
