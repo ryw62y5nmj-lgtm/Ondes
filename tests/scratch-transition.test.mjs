@@ -436,3 +436,18 @@ test('GrandMix · rappels de voix sur la rampe de A, même en traversant la jonc
   assert.ok(safe&&!safe.echo);
   assert.deepEqual(safe.buffer.getChannelData(0),dry.buffer.getChannelData(0));
 });
+
+test('Dialogue · la platine suit les deux prises du worker, puis revient au début natif de B',async()=>{
+  const p=scratchProposal(song(),song(),finishState()),voice=voiceFixture();
+  for(const ch of [voice.L,voice.R]){
+    for(let i=sr;i<1.5*sr;i++)ch[i+sr]=ch[i];
+  }
+  const {plan}=await buildScratchTransition(ctx,worker,clip(240),clip(410),p,1,1,voice);
+  const [cut,chirp,answer]=plan.effects;
+  assert.ok(Math.abs(answer.src-cut.src-1)<.01);
+  assert.equal(scratchPosition(plan,(chirp.end+answer.start)/2).vb,0);
+  for(const e of plan.effects){
+    assert.equal(scratchPosition(plan,e.start).bPos,voice.offset+e.src);
+  }
+  assert.ok(Math.abs(scratchPosition(plan,plan.Lo).bPos-plan.entry.time)<1/sr);
+});

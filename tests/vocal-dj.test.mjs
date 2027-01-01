@@ -198,3 +198,55 @@ test('Filtre de la voix B · aigus retenus à l’entrée, ouverture puis fermet
   assert.equal(r.L.at(-1),x.L.at(-1));
   assert.ok(r.echo.L.every((v,i)=>Math.abs(r.echo.R[i]+.6*v)<2e-6));
 });
+
+// Les deux syllabes sont réparties à gauche et à droite pour détecter si le
+// son relu correspond vraiment à la prise annoncée par la tête de lecture.
+function dialogue(count,beat){
+  const x=sample(12000,count,beat),{sr}=x;
+  const vowel=(at,hz)=>Float32Array.from({length:3*sr},(_,i)=>{
+    const t=i/sr-at,env=Math.max(0,Math.min(t/.006,1,(.34-t)/.048));
+    return .11*env*(.76*tone(hz,t)+tone(2*hz,t)+.58*tone(3*hz,t)+.38*tone(7*hz,t));
+  });
+  return {...x,vL:vowel(1.1,171),vR:vowel(1.75,225)};
+}
+test('Dialogue · deux prises de B, respiration sur A, puis reprises à la noire et à la croche',()=>{
+  for(const [count,bpm,variant] of [[8,80,0],[8,145,1],[16,110,1],[16,180,0]]){
+    const x=dialogue(count,60/bpm),{sr,times}=x;
+    const r=renderVocalDj({...x,variant,returnToA:true,sendEcho:true});
+    assert.ok(r.ok,r.why);
+    const [call,chirp,answer]=r.events,loops=r.events.filter(e=>e.kind==='loop');
+    assert.ok(Math.abs(call.src-1.10)<.012&&Math.abs(answer.src-1.75)<.012);
+    assert.equal(r.events.at(-1).src,call.src);
+    assert.equal(r.events.at(-1).end,x.L.length/sr);
+    assert.ok(chirp.end<answer.start);
+    const left=r.L.map((v,i)=>v-x.L[i]),right=r.R.map((v,i)=>v-x.R[i]);
+    assert.ok(rms(span(left,sr,call))>10*rms(span(right,sr,call)));
+    assert.ok(rms(r.echo.R)>.015&&rms(r.echo.L)<.00001);
+    const start=count===8?4:10;
+    const offsets=count===8?[0,1,2,2.5]:[0,1,2,2.5,3,3.5];
+    assert.equal(loops.length,offsets.length);
+    for(const [i,e] of loops.entries()){
+      const q=start+offsets[i],k=Math.floor(q);
+      assert.equal(e.src,answer.src);
+      assert.ok(Math.abs(e.start-(times[k]+(q-k)*(times[k+1]-times[k])))<1/sr);
+      assert.ok(rms(span(right,sr,e))>10*rms(span(left,sr,e)));
+      assert.ok(rms(span(right,sr,e).slice(0,.004*sr))>.012);
+    }
+    const gap={start:loops[0].end,end:loops[1].start};
+    assert.deepEqual(span(r.L,sr,gap),span(x.L,sr,gap));
+    assert.deepEqual(span(r.R,sr,gap),span(x.R,sr,gap));
+    assert.equal(r.events.filter(e=>e.technique==='chirp').length,1+variant);
+    assert.ok(r.events.at(-1).filter.endHz<600);
+    assert.ok(clickRate(r.L,r.R,sr)<.4&&estimatedTruePeak(r.L,r.R)<=PEAK_CEILING);
+  }
+});
+test('Dialogue · respecter un mot de A, la rotation, les intervalles dissonants et les formats courts',()=>{
+  const x=dialogue(8,.5);
+  for(const patch of [{words:[[2.05,2.21]]},{variant:2},{percussive:true},dialogue(4,.5),
+    {vR:x.vR.map(v=>.5*v)},{...dialogue(8,.33),
+      vR:x.vR.map((_,i)=>x.vR[i-x.sr]||0)}]){
+    const r=renderVocalDj({...x,...patch});
+    assert.ok(r.ok,r.why);
+    assert.equal(new Set(r.events.map(e=>e.src)).size,1);
+  }
+});
