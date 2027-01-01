@@ -59,3 +59,44 @@ test('DSP : aigus réellement atténués avant le mélange, graves préservés e
  assert.ok(Math.abs(rms(A.L,sr,P-.3)-rms(A.L,sr,P+.05))<.01);
  assert.ok(Math.abs(A.R[P*sr]-low[P*sr])<.001);
 });
+
+test('AutoMix · les deux registres restent ensemble au moins huit secondes sans décaler le relais du grave',()=>{
+ const p=planTransition(song('a',120),song('b',120),'equilibre',{fixedAutoMix:true,vocalOnly:true}).plans[0];
+ assert.deepEqual(autoMixContractViolations(p),[]);
+ assert.ok(p.sweepCues.blend);
+ const sr=16000,tone=f=>Float32Array.from({length:Math.round(p.T*sr)},(_,i)=>.2*Math.sin(2*Math.PI*f*i/sr));
+ // Deux signaux de niveaux identiques, mesurés après les masques et les faders.
+ const a=tone(250),b=tone(1400),half=.1/Math.sqrt(2);
+ const together=curves=>{
+  const cv=target=>sampleCurve(curves.find(c=>c.target===target).points,p.T,200);
+  const low=cv('A.lpfHz'),high=cv('B.hpfHz');
+  assert.deepEqual(low,high);
+  assert.ok(Math.abs(low[Math.round(p.sweepCues.bass*200)]-70)<.25);
+  const left=spectralDeck(a,a,sr,{gain:cv('A.gain'),lpfHz:low},200,1,'A').L;
+  const right=spectralDeck(b,b,sr,{gain:cv('B.gain'),hpfHz:high},200,1,'B').L;
+  let run=0,longest=0;
+  for(let i=0;i<Math.floor(p.Lo*10);i++){
+   run=rms(left,sr,i/10,.1)>=half&&rms(right,sr,i/10,.1)>=half?run+1:0;
+   longest=Math.max(longest,run);
+  }
+  return longest/10;
+ };
+ const previous=[];
+ applyFixedSweep(previous,[],p.Lo,p.technique,p.sweepProfile,false,p.beatSec,
+   {preSec:p.preSec,cues:{bass:p.sweepCues.bass}});
+ const seconds=together(p.automation);
+ assert.ok(seconds>=8&&seconds>=2*together(previous),seconds);
+});
+test('AutoMix · maintenir le passage prudent si le rythme ou la compatibilité des phrases le demandent',()=>{
+ for(const guard of ['tonalités éloignées','désaccord local','tempo incertain','grand écart']){
+  const a=song('a',120),b=song('b',guard==='grand écart'?150:120,guard==='tonalités éloignées'?'3A':'8A');
+  if(guard==='tempo incertain')b.grid.tempoStatus='uncertain';
+  if(guard==='désaccord local'){
+   const chroma=k=>a.perBar.barLUFS.map(()=>Array.from({length:12},(_,i)=>Number(i===k)));
+   a.perBar.chroma=chroma(0);b.perBar.chroma=chroma(6);
+  }
+  const p=planTransition(a,b,'equilibre',{fixedAutoMix:true,vocalOnly:true}).plans[0];
+  assert.deepEqual(autoMixContractViolations(p),[]);
+  assert.ok(!p.sweepCues?.blend,guard);
+ }
+});

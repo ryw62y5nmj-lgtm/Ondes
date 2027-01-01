@@ -3,13 +3,18 @@ import {CFG,makeFFT} from './analysis.js?v=2612292400';
 
 const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
 
+// La sélection du relais et la séparation doivent réserver la même durée.
+export function voiceSpan(grid){
+  return grid?.beatBPM>0?clamp(8*240/grid.beatBPM,14,21):18;
+}
+
 // Les sections et le spectre servent à choisir l'extrait à séparer.
 // Ils ne permettent pas, à eux seuls, de conclure à la présence de chant.
 function voiceWindow(a,wordCues,duration,preferChorus){
   const first=Math.max(0,a?.audible?.start??0),end=Math.min(duration,a?.audible?.end??duration);
   if(!(end-first>=14))return null;
   const grid=a?.grid,db=grid?.downbeats||[],per=a?.perBar;
-  const span=Math.min(end-first,grid?.beatBPM>0?clamp(8*240/grid.beatBPM,14,21):18);
+  const span=Math.min(end-first,voiceSpan(grid));
   const sections=Array.isArray(a?.structure?.sections)?a.structure.sections.filter(Boolean):[];
   if(preferChorus){
     // Ces bornes sont en secondes dans le titre. L'analyse fournit aussi des
@@ -172,10 +177,10 @@ export async function outgoingVoice({buffer,proposal,separate,cancelled=()=>fals
   const margin=Math.ceil(.1*sr),left=Math.max(0,lo-margin),right=Math.min(n,hi+margin);
   const count=Math.min(n,Math.max(16*sr,right-left));
   if(count>18*sr)return null;
-  // Sur quatre mesures, le chant de B occupe les deux mesures centrales.
+  // Une mesure de gestes précède et suit le passage chanté de B.
   const grid=proposal.beats;
-  const from=grid?.length===17?Math.round(grid[4]*sr):lo;
-  const to=grid?.length===17?Math.round(grid[12]*sr):hi;
+  const from=grid?.length>=17?Math.round(grid[4]*sr):lo;
+  const to=grid?.length>=17?Math.round(grid.at(-5)*sr):hi;
   if(!(from>=lo&&to<=hi&&to-from>=.15*sr))return null;
   // Centrer les gestes, puis décaler la prise entière si le morceau finit
   // avant la fin de la fenêtre. Aucune extrapolation au-delà du fichier.

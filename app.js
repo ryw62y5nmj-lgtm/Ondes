@@ -1,8 +1,8 @@
-import {incomingVoice,outgoingVoice} from './vocal-source.js?v=2612312401';
-import {finishState,heardFinish,scratchProposal,vocalLeadProposal,buildVocalLead,relayBars,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2701010001';
+import {incomingVoice,outgoingVoice} from './vocal-source.js?v=2701010002';
+import {finishState,heardFinish,scratchProposal,vocalLeadProposal,buildVocalLead,relayBars,buildScratchTransition,scratchPosition,scratchLabel} from './scratch-transition.js?v=2701010002';
 import {readWordCues} from './ultra-wordplay.js?v=2612292500';
 import {EVIDENCE_VERSION,technicalBias} from './intelligence-v4.js';
-import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2701010001';
+import {createAppearance,displayClock,displayDecks} from './appearance.js?v=2701010002';
 /* Ondes — interface + moteur de transition + compte (Supabase, chargé à part dans account.js).
    Toute la lecture est programmée sur l'horloge de l'AudioContext :
    titre A natif → clip de transition (rendu et vérifié à l'avance) → titre B natif à partir de `resume`. */
@@ -14,10 +14,10 @@ import {SITE} from './config.js?v=2612201806';
 import {STRUCTURE_VERSION,detectMusicStructure} from './music-structure.js?v=2612292400';
 import {readBpmTag} from './tags.js?v=2612201806';
 import {stemGains,PEAK_CEILING} from './dsp.js?v=2612292400';
-import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2701010001';
+import {buildUltraMix,buildLocalUltra,ultraGains,ULTRA} from './ultramix.js?v=2701010002';
 import {ULTRA_STYLES} from './ultra-arrangement.js?v=2612312300';
 import {buildGrandMix,buildGrandMixRecovery,buildJoinedGrandMixRecovery,applyGrandMixCueCuts,joinedRecoveryPlacement,precomputeGrandMixChroma,gmGains,gmScene,grandMixHandoffEnd,joinedGrandMixWindow} from './grandmix.js?v=2612312402';
-import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2701010001';
+import {grandMixGrid,createEngine,buildTransition,analyseFile,planTransition,buildBest,buildContinuityMix,autoIntensity,pairContext,CONFIG,pairScore,normGain,effectiveLUFS,intensityLabel,sampleCurve,integrate,autoOf,TECHNIQUES,viewCurve} from './engine.js?v=2701010002';
 
 const $=id=>document.getElementById(id);
 const CACHE_VER='v9-13',DB_NAME='onde-v9';
@@ -58,7 +58,7 @@ function queuePrep(gen,run){
   return task;
 }
 function preparationEngine(gen,signal){
-  const worker=createEngine('engine-worker.js?v=2701010001');
+  const worker=createEngine('engine-worker.js?v=2701010002');
   const abort=()=>worker.terminate();signal.addEventListener('abort',abort,{once:true});
   return {call:async(...args)=>{checkGeneration(gen,signal);diagnostic('worker',{op:args[0].op});const r=await worker.call(...args);checkGeneration(gen,signal);return r},
     close(){signal.removeEventListener('abort',abort);worker.terminate()}};
@@ -120,7 +120,7 @@ function ensureCtx(){
   masterIn.connect(lim);lim.connect(ctx.destination);
   return ctx;
 }
-function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2701010001'))}
+function getEngine(){return engine||(engine=createEngine('engine-worker.js?v=2701010002'))}
 
 /* ---------- Cache d'analyse (IndexedDB, empreinte SHA-256) ---------- */
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open(DB_NAME,1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -286,7 +286,7 @@ async function getBuffer(i){
 }
 // Keep decoding independent of the import worker. Never detach playback PCM.
 async function measureTrackPeak(buf){
-  const meter=createEngine('engine-worker.js?v=2701010001');
+  const meter=createEngine('engine-worker.js?v=2701010002');
   let peak=0;
   try{
     for(let ch=0;ch<buf.numberOfChannels;ch++){
@@ -828,7 +828,7 @@ function onNativeEnded(src){
 
 function proposeFinish(i,j,minStart=0){
   if(!vocalAllowed(i,j))return null;
-  return scratchProposal(S.tracks[i].analysis,S.tracks[j].analysis,S.previewFinishes||S.finishes,{minStart,grand:gmOn(),wordCues:S.tracks[i].wordCues});
+  return scratchProposal(S.tracks[i].analysis,S.tracks[j].analysis,S.previewFinishes||S.finishes,{minStart,grand:gmOn(),preferOverlap:true,wordCues:S.tracks[i].wordCues});
 }
 
 function vocalAllowed(i,j){
@@ -858,10 +858,11 @@ async function vocalFinish(i,j,A,B,c,proposal,remaining,{gen,signal,worker,defer
       return !prepared||cancelled()||(deferStems&&prepared.start<=curPos()+.45)?null:{...prepared,owner,i,j};
     }
     const bars=proposal.relay?relayBars(A.analysis,B.analysis,proposal,voice,c.sampleRate):[];
+    if(proposal.extended&&!bars.length)return null;
     const left=(deadline-Date.now())/1000-4;
     let outgoing=null;
     if(bars.length&&left>=6){
-      // Si A tarde, B est déjà prêt pour la sortie scratch classique.
+      // Si A tarde, réutiliser la prise de B avant le fondu ou pour la sortie courte.
       const optional=new AbortController(),abort=()=>optional.abort();
       control.signal.addEventListener('abort',abort,{once:true});
       const limit=setTimeout(abort,left*1000);
@@ -874,6 +875,7 @@ async function vocalFinish(i,j,A,B,c,proposal,remaining,{gen,signal,worker,defer
       finally{clearTimeout(limit);control.signal.removeEventListener('abort',abort)}
     }
     if(cancelled())return null;
+    if(proposal.extended&&!outgoing)return null;
     const res=await buildScratchTransition(c,worker,A.buffer,B.buffer,proposal,normGain(A.analysis),normGain(B.analysis),voice,outgoing,bars);
     if(!res||cancelled()||(deferStems&&res.plan.clipStart<=curPos()+.35))return null;
     res.grandMixPrepared={kind:'vocal',owner,i,j};
@@ -886,7 +888,7 @@ async function buildMix(i,j,planOpts={},buildOpts={}){
   const c=ensureCtx(),{gen,signal,worker}=buildOpts;
   checkGeneration(gen,signal);const bufA=await getBuffer(i);checkGeneration(gen,signal);const bufB=await getBuffer(j);checkGeneration(gen,signal);
   const A={analysis:S.tracks[i].analysis,buffer:bufA,name:S.tracks[i].name},B={analysis:S.tracks[j].analysis,buffer:bufB,name:S.tracks[j].name};
-  // Le raccord court est une alternative complète. Si le signal ne s'y
+  // Le relais chanté est une alternative complète. Si le signal ne s'y
   // prête pas, continuer ici avec la préparation habituelle de la même paire.
   const attempt={};
   let voiceAttempted=false;
@@ -2046,7 +2048,7 @@ function previewPlan(){ // plan prévu (sans audio) quand rien n'est encore calc
   if(!pl){
     if(previewJob?.key===k)return;
     previewJob?.worker.terminate();
-    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2701010001')};
+    const job=previewJob={key:k,worker:createEngine('engine-worker.js?v=2701010002')};
     const context=ctxOf(i,j),options={minStart:0,allowEarly:true,adaptive:true,fixedAutoMix:true,vocalOnly:true,...history,recentGesturePairs:S.recentGesturePairs,grandMix:gmOn(),ultraMix:ultraOn(),grandMixLongRelay:gmOn(),djFxMode:ls('djFxMode')==='off'?'auto':ls('djFxMode')||'auto',stemsLikely:false,technique:tech,autoReason:auto,length:lengthFor(i,j),entryMode:entryMode(),recentTechniques:S.recentTechniques,learnBias:learnBias(context),learningObservations:learn.enabled?ownEvents(learn.obs).filter(o=>o.ctx===context).slice(-80):[],profileStats:profileStats(context),recentProfiles:S.recentProfiles};
     resetPlanView('Préparation…','Calcul du plan de transition…');
     job.worker.call({op:'plan',a:S.tracks[i].analysis,b:S.tracks[j].analysis,inten,options})
@@ -2085,7 +2087,7 @@ function renderMix(){
     resetPlanView(uiPhrase(p.relay?'Relais vocal':'Cuts · Boucle · Scratch'),p.relay?
       uiPhrase('La voix du titre suivant prend le relais avant la coupure et le départ en boucle.'):
       uiPhrase('Avec GrandMix, les cuts, boucles et scratchs utilisent uniquement la voix du titre suivant, graves coupés.'));
-    $('overlapDuration').textContent=uiPhrase(p.beats===16?'Sortie sur 16 temps':p.beats===8?'Sortie sur 8 temps':'Sortie sur 4 temps');
+    $('overlapDuration').textContent=p.beats>16?seconds(p.Lo):uiPhrase(p.beats===16?'Sortie sur 16 temps':p.beats===8?'Sortie sur 8 temps':'Sortie sur 4 temps');
     $('loopCount').textContent=String(p.effects.filter(e=>e.kind==='loop').length);
     $('graphLabel').textContent=uiPhrase('Cuts · Boucle · Scratch');
     $('exportClip').disabled=!DL;

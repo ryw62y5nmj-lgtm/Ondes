@@ -66,7 +66,7 @@ export const TECHNIQUES={
 };
 
 /* ---------------- Worker ---------------- */
-export function createEngine(url='engine-worker.js?v=2701010001'){
+export function createEngine(url='engine-worker.js?v=2701010002'){
   let w=null,n=0;
   const pending=new Map();
   function reset(error){
@@ -896,7 +896,13 @@ export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,b
   // 70 Hz sur l’attaque et garder la même courbe continue pour A et B.
   const pivot=bass?clamp(bass-.10,.55,.72):clamp((preferredSwap??dropTime??L*shape.pivot)/L,.55,.72);
   const high=mid?mid-clamp(4*beat/L,.10,.16):shape.high;
-  const anchors=[[0,startHz],[high,2600],[mid||Math.min(shape.mid,pivot-.08),650],[pivot,150]];
+  // Sur deux phrases compatibles, rendre les hauts médiums de B audibles
+  // plus tôt et conserver les bas médiums de A jusqu'à l'approche du grave.
+  // Une seule fréquence de partage évolue, y compris entre les deux repères.
+  const blend=bass&&cues.blend,center=mid||Math.min(shape.mid,pivot-.08);
+  const anchors=blend
+    ?[[0,startHz],[shape.high*.5,2600],[shape.high*.5+.055,1100],[center,650],[pivot-.04,350],[pivot,150]]
+    :[[0,startHz],[high,2600],[center,650],[pivot,150]];
   if(bass)anchors.push([bass,70],[bass+.05,55]);
   else anchors.push([Math.min(.87,pivot+.15),55]);
   anchors.push([1,25]);
@@ -910,8 +916,8 @@ export function applyFixedSweep(automation,effects,L,tech,profile=0,soft=false,b
   const pts=fn=>Array.from({length:401},(_,i)=>Pt(L*i/400,fn(i/400)));
   const cutoff=pts(hz),aShape=soft?Math.max(1.9,shape.a):shape.a,bShape=soft?Math.min(.62,shape.b):shape.b;
   const curves=[
-    {target:'A.gain',points:pts(q=>Math.cos(Math.PI/2*Math.pow(smooth(q),aShape)))},
-    {target:'B.gain',points:pts(q=>Math.sin(Math.PI/2*Math.pow(smooth(q),bShape)))},
+    {target:'A.gain',points:pts(q=>Math.cos(Math.PI/2*Math.pow(smooth(blend?q*(.45+.55*q):q),aShape)))},
+    {target:'B.gain',points:pts(q=>Math.sin(Math.PI/2*Math.pow(smooth(blend?q*(2-q):q),blend?Math.max(.54,bShape*.8):bShape)))},
     {target:'A.lpfHz',points:cutoff.map(p=>({...p}))},
     {target:'B.hpfHz',points:cutoff.map(p=>({...p}))}
   ];
@@ -1212,7 +1218,7 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
           const structureBias=structureMixBias(a,b,e,f,N,local.k);
           const doubleHint=tech==='blend-eq'&&[...dropsA].some(d=>d-e>=2&&d-e<=N-2&&
             dropsB.has(f+(d-e)/local.k))?0.25:0;
-          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,score:score+(evidence?.bonus||0)+(phraseHarmony?(phraseHarmony.score-.5)*phraseHarmony.coverage*.12:0)+preview+roleBonus+structureBias+doubleHint-.22*energyPenalty-(fixedTiming?.score||0)*.9,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts&&gridPts.length>2,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
+          cands.push({N,e,f,t0,t1,Lo:LoReal,barSec:bs,T,span,evidence,phraseHarmony,score:score+(evidence?.bonus||0)+(phraseHarmony?(phraseHarmony.score-.5)*phraseHarmony.coverage*.12:0)+preview+roleBonus+structureBias+doubleHint-.22*energyPenalty-(fixedTiming?.score||0)*.9,sExit,sEntry,lvl,sDrop,dropRise,inFade:!!inFade,rm,hold,ramp:rampN,mode:localMode,tempo:local,gridAdaptive:!!gridPts&&gridPts.length>2,aRate:sh?{w:sh.w,rA,preBars,preSrc,P:2*preSrc/(1+rA)}:null});
         }
       }
       if(cands.length){cands.sort((x,y)=>y.score-x.score);byN.push({N,cands});if(byN.length>=(fixed?8:typeof opts.grandMixFeasible==='function'&&sync?8:4))break}
@@ -1391,6 +1397,9 @@ export function planTransition(a,b,intensity='equilibre',opts={}){
       extra.sweepProfileName=SWEEP_PROFILES[extra.sweepProfile].name;
       if(opts.vocalOnly&&sync&&c.mode!=='echo'){
         const cues=sweepLandmarks(a,b,c,SWEEP_PROFILES[extra.sweepProfile]);
+        // La mesure locale prime sur la tonalité globale. Une grille
+        // fragile ou une dissonance conserve le relais filtré habituel.
+        if(cues?.bass&&route?.kind==='natural'&&(c.phraseHarmony?.score??H.score)>=.60)cues.blend=true;
         if(cues)extra.sweepCues=cues;
       }
       lead=applyFixedSweep(automation,effects,c.Lo,tech,extra.sweepProfile,false,beat,{preSec:c.aRate?.P??0,dropTime:doubleDrop?.time,cues:extra.sweepCues});

@@ -1,10 +1,11 @@
-// Choix automatique du raccord court. La grille de A commande tous les gestes.
+// Choix automatique du relais vocal ou de la sortie courte. La grille de A commande tous les gestes.
 // Après le dernier scratch, B démarre à sa vitesse native, sans balayage AutoMix.
 import {leadElapsedAtSource} from './mix-clock.js?v=2612272000';
 import {zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
 import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
 import {structureBoundary} from './music-structure.js?v=2612292400';
-import {harmony} from './engine.js?v=2701010001';
+import {harmony,AUTO_MIX_MIN_SEC,CONFIG} from './engine.js?v=2701010002';
+import {voiceSpan} from './vocal-source.js?v=2701010002';
 import {entryGrid} from './dj-entry.js?v=2612312300';
 
 export function finishState(saved){
@@ -56,7 +57,7 @@ function incomingPulse(grid,entry){
   return {period,anchors};
 }
 
-export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wordCues}={}){
+export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wordCues,preferOverlap=false}={}){
   if(!a||!b||!state||(state.regular===0&&(!grand||state.streak!==1||state.relay))||ultra||a.profile?.speech||b.profile?.speech)return null;
   const g=a.grid,entry=b.audible?.start??0;
   if(!(g?.confidence>=.56)||g.tempoStatus==='unknown'||b.fadeIn?.end-entry>2||
@@ -128,6 +129,39 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wo
         percussive,minStart:Math.max(minStart,a.audible?.start??0),maxEnd:end};
     }
   }
+  // Laisser la place à un fondu complet dès que les deux titres sont assez
+  // longs. Seul un relais chanté prolongé peut alors remplacer ce fondu.
+  if(choice&&grand&&preferOverlap){
+    const step=(choice.end-choice.start)/(choice.beats.length-1);
+    const roomA=choice.end-choice.minStart,roomB=(b.audible?.end??b.durationSec)-entry;
+    if(roomA>=AUTO_MIX_MIN_SEC+CONFIG.exitLeadSec+16*step+6&&roomB>=AUTO_MIX_MIN_SEC+4*choice.bBeat){
+      if(!choice.relay||choice.percussive)return null;
+      const k=beats.indexOf(choice.end),bar=choice.bar;
+      // Deux mesures encadrent le chant. Rester dans la prise de A (18 s,
+      // marges incluses) et conserver des phrases de deux mesures entières.
+      // Au-delà de 32 temps, la fenêtre de séparation de B peut être plus
+      // courte que la phrase demandée, notamment à tempo élevé.
+      const windowB=voiceSpan(b.grid);
+      for(const count of [48,40,32,24]){
+        if((count-8)*choice.bBeat>windowB-.6)continue;
+        const bars=count/4,first=bar-bars;
+        if(first<0||k<count)continue;
+        const grid=beats.slice(k-count,k+1),span=choice.end-grid[0];
+        if(grid[0]<choice.minStart||span<12||span>17.75||
+          grid.some((t,i)=>!Number.isFinite(t)||i&&Math.abs((t-grid[i-1])/step-1)>.12))continue;
+        let stable=true;
+        for(let i=0;i<bars;i++){
+          const j=first+i;
+          if(!(Math.abs(db[j]-grid[i*4])<.033)||(a.perBar?.activity?.[j]??.5)<.2||
+              a.perBar?.barLUFS?.[j]<-45||i>0&&Math.max(a.perBar?.phraseStrength?.[j]??0,structureBoundary(a,j))>.65){
+            stable=false;break;
+          }
+        }
+        if(stable)return {...choice,start:grid[0],beats:grid,extended:true};
+      }
+      return null;
+    }
+  }
   // Les balises synchronisées sont facultatives. Ne fournir au rendu que
   // les bornes locales exploitables, jamais de texte ou d'identifiant.
   if(choice&&Array.isArray(wordCues)){
@@ -137,31 +171,38 @@ export function scratchProposal(a,b,state,{minStart=0,ultra=false,grand=false,wo
   return choice;
 }
 
-// Repérer deux mesures consécutives du chant de B dans la fenêtre déjà
+// Repérer la phrase complète du chant de B dans la fenêtre déjà
 // séparée. Ne demander A que si cette prise est réellement exploitable.
 export function relayBars(a,b,p,voice,sr){
   if(!p.relay||!voice?.L?.length||!voice.R||!Number.isFinite(voice.offset))return [];
   const db=b.grid.downbeats||[],beats=b.grid.beats||[],out=[],offset=voice.offset;
+  const n=p.beats.length-9,bars=n/4;
+  if(![8,16,24,32,40].includes(n))return [];
   const energy=(lo,hi)=>{
     const start=Math.round(lo*sr),end=Math.round(hi*sr);
     let sum=0;
     for(let i=start;i<end;i+=4)sum+=voice.L[i]**2+voice.R[i]**2;
     return Math.sqrt(2*sum/Math.max(1,end-start));
   };
-  for(let j=0;j+2<db.length;j++){
+  for(let j=0;j+bars<db.length;j++){
     const t=db[j]-offset;
-    if(t<.04||db[j+2]-offset>voice.L.length/sr-.08)continue;
+    if(t<.04||db[j+bars]-offset>voice.L.length/sr-.08)continue;
     const k=beats.findIndex(q=>Math.abs(q-db[j])<.032);
-    if(k<0||k+8>=beats.length)continue;
-    const grid=beats.slice(k,k+9).map(q=>q-offset);
-    if(Math.abs(grid[4]+offset-db[j+1])>.032||Math.abs(grid[8]+offset-db[j+2])>.032||
+    if(k<0||k+n>=beats.length)continue;
+    const grid=beats.slice(k,k+n+1).map(q=>q-offset);
+    if(grid.some((q,i)=>i%4===0&&!(Math.abs(q+offset-db[j+i/4])<=.032))||
       grid.some((q,i)=>!Number.isFinite(q)||q<0||i&&Math.abs((q-grid[i-1])/(p.beats[4+i]-p.beats[3+i])-1)>.09))continue;
-    const harmony=localPhraseHarmony(a,b,p.bar-3,j,2);
+    const harmony=localPhraseHarmony(a,b,p.bar-bars-1,j,bars);
     if(harmony&&harmony.score<.55)continue;
     const levels=grid.slice(1).map((end,i)=>energy(grid[i],end)),peak=Math.max(...levels);
-    if(!(peak>.006)||levels.filter(v=>v>=.18*peak).length<5||Math.max(...levels.slice(0,2))<.2*peak)continue;
-    const chorus=!!voice.chorus&&grid[0]>=voice.chorus[0]-.05&&grid[8]<=voice.chorus[1]+.05;
-    const score=(chorus?3:0)+(harmony?.score??.6)+levels.reduce((s,v)=>s+v,0)/(8*peak);
+    if(!(peak>.006)||levels.filter(v=>v>=.18*peak).length<Math.ceil(.625*n)||Math.max(...levels.slice(0,2))<.2*peak)continue;
+    // Un début de refrain puissant ne compense pas une mesure entière vide
+    // ou un changement d'harmonie au milieu d'un passage prolongé.
+    if(n>8&&levels.some((_,i)=>i%4===0&&(
+      Math.max(...levels.slice(i,i+4))<.18*peak||
+      i%8===0&&(localPhraseHarmony(a,b,p.bar-bars-1+i/4,j+i/4,2)?.score??1)<.55)))continue;
+    const chorus=!!voice.chorus&&grid[0]>=voice.chorus[0]-.05&&grid[n]<=voice.chorus[1]+.05;
+    const score=(chorus?3:0)+(harmony?.score??.6)+levels.reduce((s,v)=>s+v,0)/(n*peak);
     out.push({grid,chorus,score});
   }
   return out.sort((x,y)=>y.score-x.score).slice(0,3);
@@ -282,11 +323,12 @@ export async function buildScratchTransition(ctx,worker,A,B,proposal,gainA,gainB
       relay={aL,aR,bars};transfer.push(aL.buffer,aR.buffer);
     }
   }
+  if(proposal.extended&&!relay)return null;
   const result=await worker.call({op:'scratchOut',relay,sr,times,variant:proposal.variant,L,R,vL,vR,
     bBeat,percussive:proposal.percussive,
     words:proposal.words?.map(([a,b])=>[a-start/sr,b-start/sr])},
     transfer);
-  if(!result.rendered||!result.events?.length||
+  if(!result.rendered||proposal.extended&&!result.relay||!result.events?.length||
     result.events.some(e=>e.source!=='B'||e.stem!=='vocals')||result.L.length!==end-start||result.R.length!==end-start)return null;
   // Le WAV et le lecteur emploient exactement le même raccord, y compris
   // deux secondes de B. La lecture native reprend sur l'échantillon suivant.
@@ -323,7 +365,7 @@ export function scratchPosition(plan,dt){
   }else if(e?.retrigger&&moved>=e.retrigger){
     moved-=e.retrigger;
   }else if(e?.kind==='vocal'){
-    const k=Math.max(0,Math.min(7,e.dest.findLastIndex(t=>t<=dt)));
+    const k=Math.max(0,Math.min(e.dest.length-2,e.dest.findLastIndex(t=>t<=dt)));
     moved=e.grid[k]-e.src+(dt-e.dest[k])*(e.grid[k+1]-e.grid[k])/(e.dest[k+1]-e.dest[k]);
   }
   return {va:cut&&dt>=cut[0]?0:1,vb:b?1:0,bPos:b?plan.vocalOffset+(e.src??0)+moved:plan.entry.time,
@@ -343,7 +385,8 @@ export function vocalLeadProposal(a,b,plan,state,wordCues,earliest=0){
       a.profile?.speech||b.profile?.speech||!(b.durationSec>=14)||
       !(grid?.confidence>=.64)||grid.tempoStatus==='unknown')return null;
   const beats=entryGrid(grid),db=grid.downbeats||[];
-  const startMin=Math.max(earliest,a.audible?.start??0,stop-10);
+  const long=plan.T>=19&&grid.confidence>=.70&&beats===grid.beats;
+  const startMin=Math.max(earliest,a.audible?.start??0,stop-(long?16:10));
   let choice=null,top=-Infinity;
   for(let k=beats.length-1;k>=4;k--){
     const end=beats[k];
@@ -351,21 +394,24 @@ export function vocalLeadProposal(a,b,plan,state,wordCues,earliest=0){
     if(end<stop-4)break;
     const bar=db.findLastIndex(d=>Math.abs(d-end)<.032);
     if(bar<1)continue;
-    for(const n of [8,4]){
+    for(const n of long?[16,8,4]:[8,4]){
       if(k<n)continue;
       const slice=beats.slice(k-n,k+1),start=slice[0],step=(end-start)/n;
       if(!(start>=startMin&&step>=.245&&step<=.92)||stop-end>5*step||
           slice.some((t,i)=>!Number.isFinite(t)||i&&Math.abs(t-slice[i-1]-step)>.14*step))continue;
-      const two=n===8&&beats===grid.beats,first=bar-(two?2:1);
+      const bars=beats===grid.beats?n/4:1,first=bar-bars;
       const boundary=i=>Math.max(a.perBar?.phraseStrength?.[i]??0,structureBoundary(a,i));
-      if(first<0||two&&boundary(bar-1)>.48||Math.abs(db[first]-start)>.04)continue;
+      if(first<0||Math.abs(db[first]-start)>.04)continue;
+      if(slice.some((t,i)=>i>0&&i<n&&i%4===0&&bars>1&&(
+          boundary(first+i/4)>.48||!(Math.abs(db[first+i/4]-t)<.04)||
+          (a.perBar?.activity?.[first+i/4]??.5)<.40)))continue;
       const energy=Math.min(a.perBar?.activity?.[first]??.5,a.perBar?.activity?.[bar-1]??.5);
       if(energy<.45||a.perBar?.barLUFS?.[bar-1]<-45)continue;
       const words=Array.isArray(wordCues)?wordCues.filter(w=>w.at<end&&w.end>start&&w.end>w.at)
         .map(w=>[w.at-start,w.end-start]):[];
       const occupancy=words.reduce((s,[x,y])=>s+Math.min(y,end-start)-Math.max(0,x),0)/(end-start);
       if(occupancy>.42)continue;
-      const score=energy+.25*(n===8)+.12*boundary(bar)-.08*(stop-end)/step-occupancy;
+      const score=energy+(n===16?.54:n===8?.25:0)+.12*boundary(bar)-.08*(stop-end)/step-occupancy;
       if(score<=top)continue;
       top=score;
       choice={lead:true,start,end,stop,beats:slice,following:beats.slice(k,k+5),words,variant:(state.variant+1)%3,
