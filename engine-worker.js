@@ -1,9 +1,9 @@
-import {renderVocalDj} from './vocal-dj.js?v=2701010002';
+import {renderVocalDj} from './vocal-dj.js?v=2701010003';
 /* Onde V9 — worker : analyse, étirement de tempo à rampe (WSOLA), calage, mesures. Aucun Math.random. */
 import {analyseTrack,onsetFeatures,loudness,FRAME_RATE,SR} from './analysis.js?v=2612292400';
 import {estimatedTruePeak,stretch,strongOnsets,limit,deckARaw,deckProcess,spectralDeck} from './dsp.js?v=2612292400';
-import {ultraOps} from './ultramix.js?v=2701010002';
-import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2701010002';
+import {ultraOps} from './ultramix.js?v=2701010003';
+import {planTransition,grandMixGrid,CONFIG} from './engine.js?v=2701010003';
 import {localDrumSwap} from './drum-local.js?v=2612312000';
 import {renderDjEntry} from './dj-entry.js?v=2612312300';
 import {grandMixHandoffEnd,joinedGrandMixWindow,gmOps} from './grandmix.js?v=2612312402';

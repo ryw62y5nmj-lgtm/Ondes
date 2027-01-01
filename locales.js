@@ -17,6 +17,8 @@ Transition|Transition|Transición|Переход|过渡|トランジション|�
 Batterie estimée|Estimated drums|Batería estimada|Оценка ударных|估算鼓轨|推定ドラム|추정 드럼|إيقاع مقدّر|अनुमानित ड्रम
 Drum Swap · estimation locale|Drum Swap · local estimate|Drum Swap · estimación local|Drum Swap · локальная оценка|Drum Swap · 本地估算|Drum Swap · ローカル推定|Drum Swap · 기기 내 추정|Drum Swap · تقدير محلي|Drum Swap · स्थानीय अनुमान
 Cuts A/B|A/B cuts|Cortes A/B|Срезы A/B|A/B 切换|A/B カット|A/B 컷|تقطيع A/B|A/B कट
+Boucle vocale · Scratch|Vocal loop · Scratch|Bucle vocal · Scratch|Вокальная петля · Скретч|人声循环 · 搓碟|ボーカルループ・スクラッチ|보컬 루프 · 스크래치|حلقة صوتية · سكراتش|वोकल लूप · स्क्रैच
+Phrase vocale|Vocal phrase|Frase vocal|Вокальная фраза|人声乐句|ボーカルフレーズ|보컬 프레이즈|جملة غنائية|वोकल फ़्रेज़
 Boucle resserrée|Tightening loop|Bucle cada vez más corto|Сужение петли|循环缩短|ループ短縮|루프 단축|حلقة تتقلص|सिमटता लूप
 Cuts + boucle|Cuts + loop|Cortes + bucle|Срезы и петля|切换与循环|カットとループ|컷과 루프|تقطيع وحلقة|कट और लूप
 Cuts · Boucle · Scratch|Cuts · Loop · Scratch|Cortes · Bucle · Scratch|Срезы · Петля · Скретч|切换 · 循环 · 搓碟|カット・ループ・スクラッチ|컷 · 루프 · 스크래치|تقطيع · حلقة · سكراتش|कट · लूप · स्क्रैच

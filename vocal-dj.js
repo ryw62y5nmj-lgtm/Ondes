@@ -105,6 +105,92 @@ function dialogueCues(v,cues,sr,beat){
   return null;
 }
 
+// Repérer la fin d'un fragment chanté. Le dernier phonème devient le motif,
+// la courte anacrouse qui le précède revient entre deux séries de réponses.
+function responseCues(v,cues,sr,beat,percussive){
+  const clean=cues.filter(c=>c.end-c.at>=.10*sr&&!clickRate(v.L,v.R,sr,c.at,c.end));
+  if(!clean.length)return null;
+  let cue=clean[0],pickup=0;
+  if(!percussive){
+    for(const n of [2,1]){
+      const len=Math.round(n*beat*sr);
+      const c=clean.find(c=>{
+        const i=c.at-len,ref=rms(v,c.at,c.end);
+        if(i<1||c.score<.60*clean[0].score||ref<1e-4)return false;
+        // De la matière sur les deux moitiés, sans début de phrase noyé
+        // dans une respiration ni crête parasite avant la syllabe cible.
+        const mid=i+Math.floor(len/2);
+        return Math.min(rms(v,i,mid),rms(v,mid,c.at))>.22*ref&&
+          rms(v,i,i+Math.round(.25*len))>.14*ref&&!clickRate(v.L,v.R,sr,i,c.at);
+      });
+      if(c){cue=c;pickup=n;break}
+    }
+  }
+  const reply=clean.find(c=>c!==cue&&c.score>=.6*clean[0].score&&
+    (c.end<=cue.at||c.at>=cue.end)&&Math.abs(c.at-cue.at)<4*beat*sr)??cue;
+  return {cue,reply,pickup};
+}
+
+// Un même mot sur les temps. La main répond dans les intervalles disponibles
+// et relâche le disque pour laisser réapparaître le début de la phrase.
+function responsePattern(times,sr,variant,words,percussive,hook,returnToA){
+  const beats=times.length-1,events=[];
+  const sample=q=>{
+    const i=Math.floor(q);
+    return Math.round(sr*(q===i?times[i]:times[i]+(q-i)*(times[i+1]-times[i])));
+  };
+  const free=(a,b)=>!words?.some(([u,v])=>a/sr<v-.018&&b/sr>u+.018);
+  const add=(kind,technique,q,end,weight=1)=>{
+    const a=sample(q),b=sample(end);
+    if(!free(a,b))return false;
+    const e={kind,technique,a,b,weight};
+    if(kind==='scratch'||technique==='transformer'){
+      e.subdivision=Math.round(q*4);e.marks=[];
+      for(let x=q+.25;x<end;x+=.25)e.marks.push(sample(x)-a);
+    }
+    if(kind==='scratch'){
+      e.reply=true;
+      e.speed=technique==='chirp'?1.48:technique==='one-click flare'?1.23:.97;
+    }
+    if(technique==='pickup')e.source={at:hook.cue.at-(b-a),end:hook.cue.at};
+    events.push(e);
+    return true;
+  };
+  // Deux couleurs de réponse et des silences. Une même cellule revient
+  // toutes les deux mesures, puis sa dernière réponse est déplacée.
+  const accents=[[0,1,3,4],[0,2,3,5],[1,2,4,5]][variant];
+  const roll=beats-4;
+  for(let q=1;q<roll;){
+    const block=Math.floor(q/8),slot=q%8;
+    const length=hook.pickup;
+    const intro=q===1,recall=slot===8-length&&q+length<roll;
+    if(length&&(intro||recall)&&hook.cue.at>sample(q+length)-sample(q)&&
+       add('cut','pickup',q,q+length,.90)){q+=length;continue}
+    if(slot===7&&q+1<roll){
+      if(block%2===0)add('scratch','double flare',q,q+1,.92);
+      else add('cut','transformer',q+.5,q+1,.86);
+      q++;continue;
+    }
+    if(slot===6&&q+1<roll){q++;continue}
+    const hit=add('loop','roll',q,q+(percussive?.25:.5),slot===0?1.12:slot%2?.91:1);
+    const accent=beats===8&&q===3?0:accents.indexOf(slot);
+    if((hit||slot===0)&&accent>=0){
+      const shape=(accent+block)%3;
+      add('scratch',shape===1?'one-click flare':'chirp',q+.5,q+1,shape===2?.8:.96);
+    }
+    q++;
+  }
+  // Le tempo de A ne bouge pas. Seules les relances accélèrent.
+  for(let q=roll;q<beats-1;q+=.5){
+    add('loop','roll',q,q+(percussive?.25:.5),Number.isInteger(q)?1.05:.86);
+  }
+  const close=returnToA?beats:beats-.25;
+  const last=add('scratch','double flare',beats-1,close,1);
+  if(!last||events.filter(e=>e.kind==='scratch').length<2||
+    events.filter(e=>e.kind==='loop').length<4)return null;
+  return {events,variant,response:true,cut:!returnToA?sample(close):null};
+}
+
 // Le geste s'étend sur plusieurs temps, mais la tête revient régulièrement
 // au début de la syllabe. On conserve ainsi une voix intelligible même à 80 BPM.
 function phrase(times,sr,preferred,mid,words,percussive,mode){
@@ -187,12 +273,15 @@ function strokes(e,reach){
   for(let k=0;k<grid.length-1;){
     const left=grid.length-1-k;
     const phase=(e.subdivision+k)%4;
-    const steps=phase%2||left===1?1:phase===0&&left>=4?4:2;
+    let steps=phase%2||left===1?1:phase===0&&left>=4?4:2;
+    // Sur une attaque courte, une course plus rapide évite de transformer
+    // la réponse à contretemps en une longue voyelle ralentie.
+    if(e.speed&&steps===2&&reach<.58*(grid[k+2]-grid[k]))steps=1;
     const from=grid[k],to=grid[k+steps];
     const pivot=steps===1?Math.round((from+to)/2):grid[k+steps/2];
     const turn=(pivot-from)/(to-from);
     const span=Math.min(pivot-from,to-pivot);
-    const distance=Math.min(reach*.84,span*(e.technique==='chirp'?1.16:1.28));
+    const distance=Math.min(reach*.84,span*(e.speed??(e.technique==='chirp'?1.16:1.28)));
     out.push({from,to,turn,distance});k+=steps;
   }
   return out;
@@ -262,13 +351,16 @@ function vocalSweep(part,e,index,chosen,sr,returnToA,swap){
   const open=Math.min(.40*sr,[6000,5100,6700][profile]);
   const start=[850,1150,720][profile],response=[1600,2400,1250][profile];
   const last=index===chosen.events.length-1&&!swap;
-  const [lo,hi]=index===0?[start,1350]:index===1?[1350,open]:
+  const [lo,hi]=chosen.response?(
+    last?[open,570]:e.technique==='pickup'?[1450,open]:
+    e.kind==='scratch'?[open,2300]:index===0?[1100,open]:[open,open]
+  ):index===0?[start,1350]:index===1?[1350,open]:
     index===2?[response,2600]:index===3?[2600,open]:
     last?[open,returnToA?540:830]:[open,open];
   const cutoff=i=>{
     const t=i/n;
     const phase=last?smooth((t-.05)/.93):smooth(t);
-    const dip=index===3&&profile!==0?1-.56*smooth(1-Math.abs(t-.52)*4):1;
+    const dip=!chosen.response&&index===3&&profile!==0?1-.56*smooth(1-Math.abs(t-.52)*4):1;
     return lo*(hi/lo)**phase*dip;
   };
   // Gain mesuré AVANT filtrage pour ne pas compenser la fermeture.
@@ -276,11 +368,12 @@ function vocalSweep(part,e,index,chosen,sr,returnToA,swap){
   return {startHz:Math.round(cutoff(0)),endHz:Math.round(cutoff(n)),last};
 }
 
-export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,words,relay,returnToA=false,sendEcho=false}={}){
+export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,words,relay,returnToA=false,sendEcho=false,response=false,bBeat}={}){
   if(!Number.isInteger(sr)||sr<4000||sr>192000||![0,1,2].includes(variant)||
      ![L,R,vL,vR].every(x=>x instanceof Float32Array)||L.length!==R.length||
      vL.length!==vR.length||vL.length<.28*sr||vL.length>30*sr)return fail('voix séparée indisponible');
-  if(!(Array.isArray(times)||ArrayBuffer.isView(times))||![5,9,17,25,33,41,49].includes(times.length)||
+  const responseGrid=response&&times?.length>=9&&times.length<=49&&times.length%4===1;
+  if(!(Array.isArray(times)||ArrayBuffer.isView(times))||(![5,9,17,25,33,41,49].includes(times.length)&&!responseGrid)||
       times[0]!==0||Math.abs(times.at(-1)*sr-L.length)>1.01||
       !times.every((t,i)=>Number.isFinite(t)&&(!i||t-times[i-1]>=.16&&t-times[i-1]<=1.6)))
     return fail('grille incomplète');
@@ -291,6 +384,18 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   const band=x=>zpf(zpf(x,'highpass',265,sr),'lowpass',Math.min(3900,sr*.4),sr,1);
   const mid={L:band(L),R:band(R)};
   const originalClicks=clickRate(L,R,sr);
+  if(response&&times.length>=9){
+    const beat=times.at(-1)/(times.length-1);
+    const short=percussive||Number.isFinite(bBeat)&&Math.abs(bBeat/beat-1)>.14;
+    const hook=responseCues(v,cues,sr,beat,short);
+    const plan=hook&&responsePattern(times,sr,variant,words,short,hook,returnToA);
+    if(plan){
+      const take=renderTake(base,level,mid,v,hook.cue,plan,short,sr,originalClicks,
+        {returnToA,sendEcho,reply:hook.reply});
+      if(take.ok)return take;
+    }
+    if(times.length>17||times.length===13)return fail('réponses vocales indisponibles');
+  }
   if(relay&&!returnToA&&times.length>=17){
     const swap=prepareRelay(base,v,sr,level,times,relay);
     if(swap){
@@ -346,16 +451,17 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,{sw
       finish=e.b;
       for(let j=index+1;chosen.events[j]?.a===finish;j++)finish=chosen.events[j].b;
     }
-    const source=e.reply?reply:cue;
+    const source=e.source??(e.reply?reply:cue);
     const part=gesture(e,source,v,e.reply?replyDisc:disc,sr);
     const power=rms(part),local=clamp(rms(base,e.a,e.b),.62*level,1.32*level);
-    const target=(.55*level+.45*local)*(percussive?.53:swap&&e.kind==='loop'?.85:.66);
+    const target=(.55*level+.45*local)*(chosen.response?
+      (e.kind==='scratch'?.67:percussive?.65:.79):percussive?.53:swap&&e.kind==='loop'?.85:.66);
     if(!(power>1e-5))return fail('prise vocale trop courte');
     let gain=Math.min(3.2,target/power);
     if(e.kind==='loop'){loopGain??=gain;gain=loopGain}
     // Le fader précède le limiteur. Un phonème à forte crête ne doit pas
     // faire pomper la basse du morceau sortant.
-    gain=Math.min(gain,.49/estimatedTruePeak(part.L,part.R));
+    gain=Math.min(gain*(e.weight??1),.49/estimatedTruePeak(part.L,part.R));
     if(gain*power<.10*level)return fail('présence vocale insuffisante');
     const filter=vocalSweep(part,e,index,chosen,sr,returnToA,swap);
     if(sendEcho&&returnToA&&!echo&&e.kind==='loop'){
@@ -368,7 +474,7 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,{sw
       const envelope=index===0?.73+.27*smooth(t):filter.last?
         1-(returnToA?.68:.27)*smooth(t):1;
       const wet=gain*envelope*smooth((n-1-k)/edge);
-      const duck=(swap?0:.37)*envelope*smooth(Math.min(i-begin,finish-i-1)/(.009*sr));
+      const duck=(swap?0:chosen.response?.50:.37)*envelope*smooth(Math.min(i-begin,finish-i-1)/(.009*sr));
       out.L[i]+=wet*part.L[k]-duck*mid.L[i];
       out.R[i]+=wet*part.R[k]-duck*mid.R[i];
     }
@@ -379,15 +485,17 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,{sw
     start:swap.start/sr,end:swap.stop/sr,src:swap.grid[0],grid:swap.grid,dest:swap.dest});
   // Avant AutoMix, rendre la main au signal natif de A sur le dernier
   // mouvement, sans le fondu au silence réservé au départ direct de B.
-  const release=Math.round((returnToA?.036:.008)*sr);
+  const stop=chosen.cut??L.length;
+  const release=Math.round((returnToA?.036:chosen.response?.022:.008)*sr);
   const releaseEnd=()=>{
     for(let i=0;i<release;i++){
-      const j=L.length-1-i,g=smooth(i/release);
+      const j=stop-1-i,g=smooth(i/release);
       out.L[j]=out.L[j]*g+(returnToA?L[j]*(1-g):0);
       out.R[j]=out.R[j]*g+(returnToA?R[j]*(1-g):0);
     }
   };
   releaseEnd();
+  if(stop<L.length){out.L.fill(0,stop);out.R.fill(0,stop)}
   const peak=estimatedTruePeak(out.L,out.R);
   if(!Number.isFinite(peak))return fail('signal non fini');
   if(peak>PEAK_CEILING){
@@ -404,7 +512,8 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,{sw
   }
   if(clickRate(out.L,out.R,sr)-originalClicks>1.2)return fail('craquements ajoutés');
   const relay=swap?{chorus:swap.chorus,cut:[events[4].end,events[5].start]}:null;
-  return {ok:true,...out,events,variant:chosen.variant,relay,...(echo?{echo}:{})};
+  return {ok:true,...out,events,variant:chosen.variant,relay,
+    ...(chosen.response?{response:true,cut:chosen.cut==null?null:[stop/sr,L.length/sr]}:{}),...(echo?{echo}:{})};
 }
 
 // Le seul usage de la piste voix A est de la retirer de son propre mix.
