@@ -250,3 +250,36 @@ test('Dialogue · respecter un mot de A, la rotation, les intervalles dissonants
     assert.equal(new Set(r.events.map(e=>e.src)).size,1);
   }
 });
+
+test('Réponses · retour de la phrase, même phonème sur les temps, scratch dans les intervalles puis bascule',()=>{
+  for(const [n,bpm,variant] of [[8,106,2],[24,88,0],[32,110,1],[40,124,2]]){
+    const x=sample(12000,n,60/bpm),{times,sr}=x;
+    const voice=Float32Array.from({length:sr*5},(_,i)=>{
+      const t=i/sr-.75,id=Math.floor(t*bpm/60),k=t-id*60/bpm;
+      if(id<0||id>5)return 0;
+      const hz=131+14*id,env=Math.max(0,Math.min(1,k/.008,(.36-k)/.045));
+      return env*(.09+.01*id)*(.8*tone(hz,k)+.7*tone(2*hz,k)+tone(3*hz,k)+.5*tone(5*hz,k));
+    });
+    const r=renderVocalDj({...x,vL:voice,vR:voice,variant,response:true,bBeat:60/bpm});
+    assert.ok(r.ok&&r.response,r.why);
+    const wet=r.L.map((v,i)=>v-x.L[i]);
+    const hits=r.events.filter(e=>e.kind==='loop'),calls=r.events.filter(e=>e.technique==='pickup');
+    assert.equal(new Set(hits.map(e=>e.src)).size,1);
+    assert.ok(calls.length>=(n===8?1:2));
+    for(const c of calls)assert.ok(Math.abs(c.src+c.end-c.start-hits[0].src)<1/sr);
+    const answers=r.events.filter((e,i)=>e.kind==='scratch'&&r.events[i-1]?.kind==='loop'&&
+      times.some((t,k)=>k&&Math.abs((t+times[k-1])/2-e.start)<1/sr));
+    assert.ok(answers.length>=Math.floor(n/8));
+    for(const e of [...hits,...answers]){
+      const audio=span(wet,sr,e);
+      assert.ok(rms(audio)>.01);
+      assert.ok(rms(audio.slice(0,.006*sr))>.008);
+    }
+    for(const [i,e] of hits.slice(-6).entries()){
+      const k=n-4+Math.floor(i/2);
+      assert.ok(Math.abs(e.start-(i%2?(times[k]+times[k+1])/2:times[k]))<1/sr);
+    }
+    assert.ok(r.L.subarray(Math.round(r.cut[0]*sr)).every(v=>v===0));
+    assert.ok(estimatedTruePeak(r.L,r.R)<=PEAK_CEILING+1e-6&&clickRate(r.L,r.R,sr)<.4);
+  }
+});

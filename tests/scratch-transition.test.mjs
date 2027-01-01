@@ -468,3 +468,88 @@ test('GrandMix · préférer le fondu prolongé à une sortie directe brève et 
   const interrupted=vocalLeadProposal(a,b,plan,state,[{at:82,end:86}]);
   assert.ok(interrupted.start>=86);
 });
+
+test('GrandMix · une seule réponse vocale passe du préfixe à la rampe et finit juste avant B',async()=>{
+  const {leadElapsedAtSource}=await import('../mix-clock.js');
+  const a=song(48),b=song(48),A=clip(221,0,2,49),voice=voiceFixture(),copy=structuredClone(voice);
+  const buffer=clip(265,0,2,12),original=buffer.getChannelData(0).slice();
+  const plan={vocalOnly:true,T:20,clipStart:32.2,preSec:10,exit:{time:42},aRate:{rA:.96}};
+  b.grid.beatBPM=100;
+  const marks=[{at:31.92,end:32.44},{at:37,end:37.42}];
+  const p=vocalLeadProposal(a,b,plan,finishState(),marks,0,true);
+  const calls=[];
+  const mock={call:(m,transfer)=>{
+    calls.push(m.times.length);
+    assert.ok(m.response&&m.returnToA&&!m.sendEcho);
+    assert.equal(m.bBeat,.6);
+    assert.equal(m.times.length,37);
+    assert.equal(m.times.at(-1),18.2);
+    assert.ok(Math.abs(m.times[26]-8.2-leadElapsedAtSource(10,.96,4.8))<1/sr);
+    assert.ok(Math.abs(m.words[0][0]-7.92)<1/sr);
+    assert.ok(Math.abs(m.words[0][1]-8.2-leadElapsedAtSource(10,.96,.24))<1/sr);
+    assert.equal(m.words[1][0],m.times[26]);
+    assert.deepEqual(m.L.slice(8.2*sr),original.slice(0,10*sr));
+    return worker.call(m,transfer);
+  }};
+  const r=await buildVocalLead(ctx,mock,A,{name:'B',analysis:b},p,.9,voice,{plan,buffer});
+  assert.deepEqual(calls,[37]);
+  assert.ok(r.echo?.response&&r.gm.vocalLead.response);
+  assert.equal(r.buffer.length,Math.round((plan.clipStart-r.start)*sr));
+  assert.equal(r.audibleOffset,-r.buffer.duration);
+  assert.equal(r.endOffset,0);
+  assert.deepEqual(voice,copy);
+  assert.deepEqual(buffer.getChannelData(0),original);
+  const {sound,taps,peak}=r.echo;
+  assert.ok(peak<=.892);
+  assert.ok(taps.some(e=>e.kind==='loop')&&taps.some(e=>e.kind==='scratch'));
+  assert.ok(Math.abs(taps.at(-1).end-plan.preSec)<1/sr);
+  assert.ok(taps.every(e=>e.source==='B'&&e.stem==='vocals'&&e.end>0));
+  assert.equal(sound[0].length,10*sr);
+  assert.equal(sound[0].at(-1),original[10*sr-1]);
+  for(const t of [0,2,4,6,8,9.5]){
+    const i=Math.round(t*sr);
+    assert.ok(sound[0].subarray(i,i+(t===9.5?.5:2)*sr).some((v,j)=>Math.abs(v-original[i+j])>.025),t);
+  }
+  const wav=original.slice();wav.set(sound[0]);
+  assert.deepEqual(wav.slice(10*sr),original.slice(10*sr));
+});
+
+test('GrandMix · si la rampe est occupée, réutiliser la prise sur le préfixe seul',async()=>{
+  const a=song(48),A=clip(225,0,2,49),voice=voiceFixture(),buffer=clip(265,0,2,12);
+  const plan={vocalOnly:true,T:20,clipStart:32,preSec:10,exit:{time:42},aRate:{rA:1}};
+  const original=buffer.getChannelData(0).slice(),calls=[];
+  const p=vocalLeadProposal(a,a,plan,finishState(),[{at:41,end:42}],0,true);
+  const wrap={call:(m,transfer)=>{calls.push([m.response,m.times.length]);return worker.call(m,transfer)}};
+  const r=await buildVocalLead(ctx,wrap,A,{name:'B',analysis:a},p,1,voice,{plan,buffer});
+  assert.deepEqual(calls,[[true,37],[true,17]]);
+  assert.ok(!r.echo?.response&&r.gm.vocalLead.response);
+  assert.equal(r.buffer.length,8*sr);
+  assert.ok(voice.L.length);
+  assert.deepEqual(buffer.getChannelData(0),original);
+  a.grid.beats[76]+=.2;
+  assert.ok(!vocalLeadProposal(a,a,plan,finishState(),[],0,true)?.ramp);
+});
+
+test('GrandMix · avec une seule syllabe exploitable, préférer les réponses au fondu sur une paire stable',async()=>{
+  const a=song(82),b=song(82),state=finishState(),words=[{at:67.9,end:68.5}];
+  const p=scratchProposal(a,b,state,{grand:true,preferOverlap:true,preferResponse:true,wordCues:words});
+  assert.ok(p.response&&!p.relay);
+  assert.equal(p.beats.length,41);
+  const A=clip(221,0,2,83),B=clip(310,0,2,83),voice=voiceFixture();
+  const {plan,buffer,resume}=await buildScratchTransition(ctx,worker,A,B,p,1,1,voice);
+  assert.ok(plan.response&&!plan.relay);
+  assert.ok(plan.effects.filter(e=>e.kind==='scratch').length>=8);
+  assert.ok(plan.effects.every(e=>e.stem==='vocals'&&e.source==='B'));
+  assert.ok(plan.effects.every(e=>e.end+plan.clipStart<=67.918||e.start+plan.clipStart>=68.482));
+  for(const c of [0,1]){
+    const x=buffer.getChannelData(c);
+    assert.deepEqual(x.slice(6*sr,6.5*sr),A.getChannelData(c).slice(68*sr,68.5*sr));
+    assert.ok(x.subarray(19.875*sr,20*sr).every(v=>v===0));
+    assert.equal(x.at(-1),B.getChannelData(c)[Math.round(resume*sr)-1]);
+  }
+  assert.equal(scratchPosition(plan,19.90).phase,'Coupure');
+  assert.equal(scratchPosition(plan,20).phase,'Entrée directe');
+  assert.ok(heardFinish(state,{kind:'mix',plan,tClip:0,res:{}},19));
+  const next=scratchProposal(a,b,state,{grand:true,preferOverlap:true,preferResponse:true});
+  assert.notEqual(p.variant,next.variant);
+});
