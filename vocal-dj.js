@@ -92,9 +92,23 @@ function syllables(v,sr,reference,startSec=0,endSec=Infinity){
   return selected;
 }
 
+// Deux attaques voisines et de force comparable dans la même prise de B.
+// Une syllabe trop faible, bruitée ou déjà couverte ne devient pas une réponse.
+function dialogueCues(v,cues,sr,beat){
+  const clean=cues.filter(c=>c.score>=.65*cues[0].score&&
+    c.end-c.at>=.12*sr&&!clickRate(v.L,v.R,sr,c.at,c.end));
+  for(const first of clean){
+    for(const second of clean){
+      if(second.at>=first.end&&second.at-first.at<=4*beat*sr)return [first,second];
+    }
+  }
+  return null;
+}
+
 // Le geste s'étend sur plusieurs temps, mais la tête revient régulièrement
 // au début de la syllabe. On conserve ainsi une voix intelligible même à 80 BPM.
-function phrase(times,sr,preferred,mid,words,percussive,relay=false){
+function phrase(times,sr,preferred,mid,words,percussive,mode){
+  const relay=mode==='relay',dialogue=mode==='dialogue';
   const beats=times.length-1,wide=beats===16,short=beats===4;
   const sample=q=>{
     if(q===beats)return mid.L.length;
@@ -102,10 +116,10 @@ function phrase(times,sr,preferred,mid,words,percussive,relay=false){
     return Math.round((times[k]+(q-k)*(times[k+1]-times[k]))*sr);
   };
   const candidates=[];
-  for(const variant of [0,1,2]){
+  for(const variant of dialogue?[preferred]:[0,1,2]){
     const events=[];
-    const add=(kind,technique,q,end)=>{
-      const e={kind,technique,a:sample(q),b:sample(end)};
+    const add=(kind,technique,q,end,reply=false)=>{
+      const e={kind,technique,a:sample(q),b:sample(end),reply};
       if(kind==='scratch'||technique==='transformer'){
         e.subdivision=Math.round(q*4);
         e.marks=[];
@@ -113,6 +127,25 @@ function phrase(times,sr,preferred,mid,words,percussive,relay=false){
       }
       events.push(e);
     };
+    if(dialogue){
+      // Laisser A respirer entre l'appel et la réponse. Garder la seconde
+      // syllabe sur les temps puis les croches. La première ponctue la fin.
+      const call=wide&&variant===0?1:.5,rest=wide?(variant?3.5:4):2;
+      const answer=wide?(variant?5:6):2.5,roll=wide?10:4;
+      add('cut','punch-in',call,call+.5);
+      add('scratch','chirp',call+.5,rest);
+      add('cut','transformer',answer,answer+.5,true);
+      add('scratch','one-click flare',answer+.5,wide?(variant?8:9):roll,true);
+      add('loop','roll',roll,roll+.5,true);
+      add('loop','roll',roll+1,roll+1.5,true);
+      if(variant===1)add('scratch','chirp',roll+1.5,roll+2);
+      const finish=wide?14:7;
+      for(let q=roll+2;q<finish;q+=.5)add('loop','roll',q,q+.5,true);
+      add('scratch','double flare',finish,beats);
+      // Sans piste A à retirer, ne pas intercaler de geste sur un mot connu.
+      if(words?.length&&events.some(e=>words.some(([a,b])=>e.a/sr<b-.025&&e.b/sr>a+.025)))return null;
+      return {variant,events};
+    }
     const call=short?[.25,.25,.5][variant]:[1,.5,.75][variant];
     const cut=short||percussive?.25:.5;
     const answer=short?1.25:wide?(relay?8:[8,7,7.5][variant]):[3.5,3,3.25][variant];
@@ -260,13 +293,23 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   if(relay&&!returnToA&&times.length===17){
     const swap=prepareRelay(base,v,sr,level,times,relay);
     if(swap){
-      const plan=phrase(times,sr,variant,mid,null,false,true);
+      const plan=phrase(times,sr,variant,mid,null,false,'relay');
       // Le scratch annonce la même phrase que celle chantée juste après.
       const hooks=syllables(v,sr,level,swap.grid[0],swap.grid[8]);
       for(const cue of hooks){
-        const take=renderTake(base,level,mid,v,cue,plan,false,sr,originalClicks,swap);
+        const take=renderTake(base,level,mid,v,cue,plan,false,sr,originalClicks,{swap});
         if(take.ok)return take;
       }
+    }
+  }
+  // Deux déclinaisons en alternance avec la figure à une seule syllabe.
+  // Une prise refusée conserve le repli normal, sans relancer la séparation.
+  if(times.length>=9&&!percussive&&variant!==2&&cues.length>=2){
+    const pair=dialogueCues(v,cues,sr,times.at(-1)/(times.length-1));
+    const plan=pair&&phrase(times,sr,variant,mid,words,false,'dialogue');
+    if(plan){
+      const take=renderTake(base,level,mid,v,pair[0],plan,false,sr,originalClicks,{returnToA,sendEcho,reply:pair[1]});
+      if(take.ok)return take;
     }
   }
   const chosen=phrase(times,sr,variant,mid,words,percussive);
@@ -275,18 +318,21 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   // rendu est refusé, sans nouvelle séparation ni assouplissement des seuils.
   let result;
   for(const cue of cues){
-    result=renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,null,returnToA,sendEcho);
+    result=renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,{returnToA,sendEcho});
     if(result.ok)break;
   }
   return result;
 }
 
-function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swap,returnToA=false,sendEcho=false){
+function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,{swap,returnToA,sendEcho,reply}){
   const {L,R}=base;
   // Filtrage anti-repliement avant le balayage, seulement pour la tête mobile.
-  const from=Math.max(0,cue.at-Math.round(.015*sr));
-  const prepare=x=>zpf(x.subarray(from,cue.end+Math.round(.015*sr)),'lowpass',sr*.205,sr);
-  const disc={L:prepare(v.L),R:prepare(v.R),from};
+  const prepareDisc=c=>{
+    const from=Math.max(0,c.at-Math.round(.015*sr));
+    const prepare=x=>zpf(x.subarray(from,c.end+Math.round(.015*sr)),'lowpass',sr*.205,sr);
+    return {L:prepare(v.L),R:prepare(v.R),from};
+  };
+  const disc=prepareDisc(cue),replyDisc=reply&&prepareDisc(reply);
   const out={L:L.slice(),R:R.slice()},events=[];
   if(swap)applyRelay(out,chosen.events,swap,sr);
   let loopGain,begin,finish,echo;
@@ -296,7 +342,8 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swa
       finish=e.b;
       for(let j=index+1;chosen.events[j]?.a===finish;j++)finish=chosen.events[j].b;
     }
-    const part=gesture(e,cue,v,disc,sr);
+    const source=e.reply?reply:cue;
+    const part=gesture(e,source,v,e.reply?replyDisc:disc,sr);
     const power=rms(part),local=clamp(rms(base,e.a,e.b),.62*level,1.32*level);
     const target=(.55*level+.45*local)*(percussive?.53:swap&&e.kind==='loop'?.85:.66);
     if(!(power>1e-5))return fail('prise vocale trop courte');
@@ -322,7 +369,7 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,swa
       out.R[i]+=wet*part.R[k]-duck*mid.R[i];
     }
     events.push({kind:e.kind,technique:e.technique,filter,start:e.a/sr,end:e.b/sr,
-      source:'B',stem:'vocals',src:cue.at/sr,...(e.technique==='transformer'&&e.marks.length?{retrigger:e.marks[0]/sr}:{}),...(part.strokes?{strokes:part.strokes}:{})});
+      source:'B',stem:'vocals',src:source.at/sr,...(e.technique==='transformer'&&e.marks.length?{retrigger:e.marks[0]/sr}:{}),...(part.strokes?{strokes:part.strokes}:{})});
   }
   if(swap)events.push({source:'B',stem:'vocals',kind:'vocal',technique:swap.chorus?'chorus':'relay',
     start:swap.start/sr,end:swap.stop/sr,src:swap.grid[0],grid:swap.grid,dest:swap.dest});

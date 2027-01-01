@@ -4,7 +4,7 @@ import {leadElapsedAtSource} from './mix-clock.js?v=2612272000';
 import {zpf,clickRate,estimatedTruePeak,PEAK_CEILING} from './dsp.js?v=2612292400';
 import {tempoRelation,localPhraseHarmony} from './intelligence-v4.js';
 import {structureBoundary} from './music-structure.js?v=2612292400';
-import {harmony} from './engine.js?v=2612312404';
+import {harmony} from './engine.js?v=2701010001';
 import {entryGrid} from './dj-entry.js?v=2612312300';
 
 export function finishState(saved){
