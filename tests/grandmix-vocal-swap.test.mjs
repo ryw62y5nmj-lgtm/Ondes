@@ -12,11 +12,12 @@ const ctx={sampleRate:sr,createBuffer(ch,length){
   return {sampleRate:sr,numberOfChannels:ch,length,duration:length/sr,getChannelData:i=>pcm[i]};
 }};
 const tone=(t,f)=>Math.sin(2*Math.PI*f*t);
-function track(b,beat=.5){
+function track(b,beat=.5,long=false){
   const beats=Array.from({length:121},(_,i)=>beat*i),downbeats=beats.filter((_,k)=>!(k%4));
   const grid={beatBPM:60/beat,tempoStatus:'stable',confidence:.91,beats,downbeats,pulsesPerBar:4};
   const durationSec=beats.at(-1),buffer=ctx.createBuffer(1,Math.round(durationSec*sr)),x=buffer.getChannelData(0);
-  const section={label:'chorus',confidence:.91,start:downbeats[12],end:downbeats[16],startBar:12,endBar:16};
+  const endBar=long?22:16;
+  const section={label:'chorus',confidence:.91,start:downbeats[12],end:downbeats[endBar],startBar:12,endBar};
   const voice=new Float32Array(x.length),bed=new Float32Array(x.length);
   for(let i=0;i<x.length;i++){
     const t=i/sr,q=(t/beat)%1;
@@ -30,16 +31,16 @@ function track(b,beat=.5){
     perBar:{activity:downbeats.map(()=>.82),lowActivity:downbeats.map(()=>.8)},structure:{sections:b?[section]:[]}};
   const offset=b?section.start-.5:durationSec-16;
   const separate=(L,R,rate)=>{
-    const start=Math.round(offset*sr),take=x=>x.slice(start,start+L.length);
+    const start=b?Math.round(offset*sr):voice.length-L.length,take=x=>x.slice(start,start+L.length);
     const pair=z=>({L:z,R:z.slice()}),blank=new Float32Array(L.length);
     return {vocals:pair(take(voice)),drums:pair(blank),bass:pair(take(bed)),other:pair(blank.slice())};
   };
   return {buffer,analysis,voice,bed,separate,section};
 }
-async function run(beat=.5,failA=false){
-  const A=track(false),B=track(true,beat),tracks=[A,B],calls=[];
-  const proposal=scratchProposal(A.analysis,B.analysis,finishState(),{grand:true});
-  assert.equal(proposal.beats.length,17);
+async function run(beat=.5,failA=false,long=false){
+  const A=track(false),B=track(true,beat,long),tracks=[A,B],calls=[];
+  const proposal=scratchProposal(A.analysis,B.analysis,finishState(),{grand:true,preferOverlap:long});
+  assert.equal(proposal.beats.length,long?33:17);
   let reply;
   globalThis.self??={};globalThis.self.postMessage=r=>{reply=r};
   await import('../engine-worker.js?relay');
@@ -55,7 +56,7 @@ async function run(beat=.5,failA=false){
     },cloudQual:()=> 'fast',incomingVoice,outgoingVoice,relayBars,buildScratchTransition,normGain:()=>1});
   vm.runInContext(app.slice(app.indexOf('async function vocalFinish('),app.indexOf('async function buildMix(')),context);
   const r=await context.vocalFinish(0,1,A,B,ctx,proposal,40,{gen:1,worker,signal:new AbortController().signal});
-  assert.ok(r,reply?.why);
+  if(!long||!failA)assert.ok(r,reply?.why);
   return {A,B,r,calls,proposal};
 }
 function amplitude(x,a,b,hz){
@@ -111,4 +112,63 @@ test('Le relais est occasionnel et protégé contre une rupture de grille ou une
   b.key.camelot='2B';assert.equal(choose().relay,false);
   a.perBar.phraseStrength=[];a.perBar.phraseStrength[28]=.96;
   assert.ok(choose().beats.length<=9);
+});
+
+test('GrandMix · 12 s de refrain sur la rythmique de A, la séquence de fin reste sur la dernière mesure',async()=>{
+  for(const beat of [.50,.49]){
+    const {A,B,r,calls}=await run(beat,false,true),p=r.plan,x=r.buffer.getChannelData(0);
+    assert.deepEqual(calls,['B','A']);
+    assert.equal(p.beats,32);
+    assert.equal(p.clipStart,44);
+    assert.equal(p.Lo,16);
+    assert.ok(p.relay?.chorus);
+    const hook=p.effects.find(e=>e.kind==='vocal');
+    assert.deepEqual([hook.start,hook.end,hook.grid.length],[2,14,25]);
+    assert.ok(p.effects.every(e=>e.kind==='vocal'||e.end<=2||e.start>=12));
+    for(let i=2;i<12;i++){
+      assert.ok(amplitude(x,i,i+1,59)>.12,'basse de A');
+      assert.ok(amplitude(x,i,i+1,463)<.005,'voix de A retirée');
+      assert.ok(amplitude(x,i,i+1,82)<.004,'aucune basse de B');
+      // Deux syllabes recalées peuvent avoir des phases opposées. Vérifier
+      // chaque moitié de temps au lieu de les sommer sur une seconde.
+      for(let j=0;j<4;j++)assert.ok(amplitude(x,i+j/4,i+(j+1)/4,354)>.04,'chant de B à '+(i+j/4));
+      const state=scratchPosition(p,i+.2);
+      assert.ok(Math.abs(state.bPos-(p.vocalOffset+hook.src+(i+.2-2)*beat/.5))<1/sr);
+    }
+    assert.deepEqual(p.relay.cut,[14.75,15]);
+    assert.ok(x.subarray(14.75*sr,15*sr).every(v=>v===0));
+    assert.equal(p.effects.filter(e=>e.kind==='loop')[0].start,15);
+    assert.ok(estimatedTruePeak(x)<=PEAK_CEILING+.00001);
+    assert.equal(x.at(-1),B.buffer.getChannelData(0)[Math.round(r.resume*sr)-1]);
+    assert.equal(p.clipStart+p.Lo,A.analysis.durationSec);
+  }
+});
+test('Relais prolongé · refuser un couplet trop court, une grille cassée, une fin muette ou un retrait de A impossible',async()=>{
+  const a=track(false),b=track(true),options={grand:true,preferOverlap:true};
+  const pick=()=>scratchProposal(a.analysis,b.analysis,finishState(),options),p=pick();
+  const voice=await incomingVoice({...b,preferChorus:true});
+  assert.ok(p.extended&&voice);
+  assert.deepEqual(relayBars(a.analysis,b.analysis,p,voice,sr),[]);
+  b.analysis.key.camelot='2B';assert.equal(pick(),null);
+  b.analysis.key.camelot='8A';
+  a.analysis.perBar.activity[25]=0;
+  assert.equal(pick(),null);
+  a.analysis.perBar.activity[25]=.82;
+  a.analysis.grid.beats[99]+=.18;assert.equal(pick(),null);
+  const {r,calls}=await run(.5,true,true);
+  assert.equal(r,null);assert.deepEqual(calls,['B','A']);
+});
+
+test('GrandMix · adapter le nombre de mesures au tempo et à la durée des prises disponibles',()=>{
+  for(const [bpm,count] of [[85,24],[100,24],[110,32],[120,32],[140,32],[150,40],[180,48]]){
+    const step=60/bpm,beats=Array.from({length:361},(_,i)=>i*step);
+    const grid={beatBPM:bpm,tempoStatus:'stable',confidence:.92,beats,downbeats:beats.filter((_,i)=>!(i%4))};
+    const a={durationSec:beats.at(-1),grid,key:{camelot:'8A',conf:.96}};
+    const p=scratchProposal(a,a,finishState(),{grand:true,preferOverlap:true});
+    assert.ok(p?.extended,bpm);
+    assert.equal(p.beats.length-1,count,bpm);
+    assert.ok(p.end-p.start>=12&&p.end-p.start<=17.75);
+    assert.equal(p.end,beats.at(-1));
+    assert.ok((count-8)*step<=Math.max(14,32*step)-.6);
+  }
 });

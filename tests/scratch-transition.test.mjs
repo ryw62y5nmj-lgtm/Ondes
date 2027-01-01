@@ -451,3 +451,20 @@ test('Dialogue · la platine suit les deux prises du worker, puis revient au dé
   }
   assert.ok(Math.abs(scratchPosition(plan,plan.Lo).bPos-plan.entry.time)<1/sr);
 });
+
+test('GrandMix · préférer le fondu prolongé à une sortie directe brève et placer les gestes avant ce fondu',async()=>{
+  const a=song(120),b=song(120),state=finishState();
+  const proposal=scratchProposal(a,b,state,{grand:true,preferOverlap:true});
+  assert.equal(proposal,null,'Aucun relais chanté sans harmonie validée');
+  const plan={T:20,vocalOnly:true,clipStart:90.2,preSec:9};
+  const p=vocalLeadProposal(a,b,plan,state);
+  assert.deepEqual([p.start,p.end,p.beats.length],[82,90,17]);
+  const r=await buildVocalLead(ctx,worker,clip(237,0,2,121),{name:'B'},p,1,voiceFixture());
+  assert.ok(r.gm.vocalLead.events.every(e=>e.source==='B'&&e.stem==='vocals'));
+  assert.equal(r.gm.gestureEnd,8);
+  assert.ok(Math.abs(r.start+r.buffer.duration-plan.clipStart)<1/sr);
+  const late=vocalLeadProposal(a,b,plan,state,null,83);
+  assert.equal(late.beats.length,9);
+  const interrupted=vocalLeadProposal(a,b,plan,state,[{at:82,end:86}]);
+  assert.ok(interrupted.start>=86);
+});

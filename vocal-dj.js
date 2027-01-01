@@ -109,7 +109,7 @@ function dialogueCues(v,cues,sr,beat){
 // au début de la syllabe. On conserve ainsi une voix intelligible même à 80 BPM.
 function phrase(times,sr,preferred,mid,words,percussive,mode){
   const relay=mode==='relay',dialogue=mode==='dialogue';
-  const beats=times.length-1,wide=beats===16,short=beats===4;
+  const beats=times.length-1,wide=beats>=16,short=beats===4;
   const sample=q=>{
     if(q===beats)return mid.L.length;
     const k=Math.floor(q);
@@ -148,18 +148,19 @@ function phrase(times,sr,preferred,mid,words,percussive,mode){
     }
     const call=short?[.25,.25,.5][variant]:[1,.5,.75][variant];
     const cut=short||percussive?.25:.5;
-    const answer=short?1.25:wide?(relay?8:[8,7,7.5][variant]):[3.5,3,3.25][variant];
+    const answer=short?1.25:wide?(relay?beats-8:[8,7,7.5][variant]):[3.5,3,3.25][variant];
     const rest=short?1.25:wide?[4,3.5,4][variant]:[3,2.5,2.75][variant];
     add('cut','punch-in',call,call+cut);
     add('scratch','chirp',call+cut,rest);
     add('cut','transformer',answer,answer+cut);
-    add('scratch','one-click flare',answer+cut,short?2:wide?(relay?10.5:[11,10,10.5][variant]):5);
+    add('scratch','one-click flare',answer+cut,short?2:wide?(relay?beats-5.5:[11,10,10.5][variant]):5);
     if(relay){
-      // La deuxième mesure chantée répond aux gestes de la platine.
-      // Un demi-temps de silence (un temps à haut BPM) précède la relance a cappella.
-      add('scratch','double flare',12,times[14]-times[13]<.38?13:13.5);
-      add('loop','roll',14,14.5);add('loop','roll',14.5,15);
-      add('loop','roll',15,15.5);add('loop','roll',15.5,15.75);add('loop','roll',15.75,16);
+      // La voix est libre entre l'annonce et la dernière mesure chantée.
+      // Le scratch, la coupure et la relance restent ancrés à la fin de A.
+      const q=beats-2;
+      add('scratch','double flare',q-2,times[q]-times[q-1]<.38?q-1:q-.5);
+      add('loop','roll',q,q+.5);add('loop','roll',q+.5,q+1);
+      add('loop','roll',q+1,q+1.5);add('loop','roll',q+1.5,q+1.75);add('loop','roll',q+1.75,beats);
     }else{
       let q=short?2:wide?12.5:5;
       for(const d of short?[.5,.25,.25]:[.5,.5,.25,.25]){
@@ -279,7 +280,7 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   if(!Number.isInteger(sr)||sr<4000||sr>192000||![0,1,2].includes(variant)||
      ![L,R,vL,vR].every(x=>x instanceof Float32Array)||L.length!==R.length||
      vL.length!==vR.length||vL.length<.28*sr||vL.length>30*sr)return fail('voix séparée indisponible');
-  if(!(Array.isArray(times)||ArrayBuffer.isView(times))||![5,9,17].includes(times.length)||
+  if(!(Array.isArray(times)||ArrayBuffer.isView(times))||![5,9,17,25,33,41,49].includes(times.length)||
       times[0]!==0||Math.abs(times.at(-1)*sr-L.length)>1.01||
       !times.every((t,i)=>Number.isFinite(t)&&(!i||t-times[i-1]>=.16&&t-times[i-1]<=1.6)))
     return fail('grille incomplète');
@@ -290,18 +291,21 @@ export function renderVocalDj({L,R,vL,vR,sr,times,variant=0,percussive=false,wor
   const band=x=>zpf(zpf(x,'highpass',265,sr),'lowpass',Math.min(3900,sr*.4),sr,1);
   const mid={L:band(L),R:band(R)};
   const originalClicks=clickRate(L,R,sr);
-  if(relay&&!returnToA&&times.length===17){
+  if(relay&&!returnToA&&times.length>=17){
     const swap=prepareRelay(base,v,sr,level,times,relay);
     if(swap){
       const plan=phrase(times,sr,variant,mid,null,false,'relay');
       // Le scratch annonce la même phrase que celle chantée juste après.
-      const hooks=syllables(v,sr,level,swap.grid[0],swap.grid[8]);
+      const hooks=syllables(v,sr,level,swap.grid[0],swap.grid.at(-1));
       for(const cue of hooks){
         const take=renderTake(base,level,mid,v,cue,plan,false,sr,originalClicks,{swap});
         if(take.ok)return take;
       }
     }
   }
+  // Un long relais refusé repart vers le fondu. Ne pas étirer un scratch
+  // de dépannage sur la durée réservée à une vraie phrase chantée.
+  if(times.length>17)return fail('relais vocal prolongé indisponible');
   // Deux déclinaisons en alternance avec la figure à une seule syllabe.
   // Une prise refusée conserve le repli normal, sans relancer la séparation.
   if(times.length>=9&&!percussive&&variant!==2&&cues.length>=2){
@@ -404,10 +408,11 @@ function renderTake(base,level,mid,v,cue,chosen,percussive,sr,originalClicks,{sw
 }
 
 // Le seul usage de la piste voix A est de la retirer de son propre mix.
-// Les deux mesures de B sont recalées temps par temps, sans changer de note.
+// Les mesures de B sont recalées temps par temps, sans changer de note.
 function prepareRelay(base,v,sr,level,times,{aL,aR,bars}){
   if(![aL,aR].every(x=>x instanceof Float32Array&&x.length===base.L.length)||!Array.isArray(bars))return null;
-  const dest=times.slice(4,13),start=Math.round(dest[0]*sr),stop=Math.round(dest[8]*sr);
+  const dest=times.slice(4,-4),n=dest.length-1;
+  const start=Math.round(dest[0]*sr),stop=Math.round(dest[n]*sr);
   let bed=0,voice=0;
   for(let i=0;i<base.L.length;i++){
     if(!Number.isFinite(aL[i]+aR[i]))return null;
@@ -418,12 +423,22 @@ function prepareRelay(base,v,sr,level,times,{aL,aR,bars}){
   }
   const ref=2*(stop-start)*level**2;
   if(!(bed>.035*ref&&voice>.008*ref&&bed<3*ref&&voice<2*ref))return null;
+  // Le retrait de la voix de A doit laisser un accompagnement audible
+  // pendant tout le relais, même lorsque le niveau moyen est suffisant.
+  if(n>8){
+    for(let k=0;k<n;k+=4){
+      const a=Math.round(dest[k]*sr),b=Math.round(dest[k+4]*sr);
+      let energy=0;
+      for(let i=a;i<b;i++)energy+=(base.L[i]-aL[i])**2+(base.R[i]-aR[i])**2;
+      if(energy<.06*(b-a)*level**2)return null;
+    }
+  }
   for(const {grid,chorus} of bars.slice(0,3)){
-    if(!Array.isArray(grid)||grid.length!==9||grid[0]<0||grid[8]*sr>v.L.length||
+    if(!Array.isArray(grid)||grid.length!==n+1||grid[0]<0||grid[n]*sr>v.L.length||
       grid.some((t,k)=>!Number.isFinite(t)||k&&Math.abs((t-grid[k-1])/(dest[k]-dest[k-1])-1)>.09))continue;
-    const origin=Math.round(grid[0]*sr),end=Math.min(v.L.length,Math.round((grid[8]+.1)*sr));
+    const origin=Math.round(grid[0]*sr),end=Math.min(v.L.length,Math.round((grid[n]+.1)*sr));
     const rate=dest.slice(1).map((t,k)=>(grid[k+1]-grid[k])/(t-dest[k]));
-    const at=t=>Math.max(0,Math.min(7,dest.findLastIndex(u=>u<=t+dest[0])));
+    const at=t=>Math.max(0,Math.min(n-1,dest.findLastIndex(u=>u<=t+dest[0])));
     const positionAt=t=>{
       const k=at(t);
       return (grid[k]-grid[0]+(t+dest[0]-dest[k])*rate[k])*sr;
@@ -436,6 +451,18 @@ function prepareRelay(base,v,sr,level,times,{aL,aR,bars}){
     const power=rms(hook),peak=estimatedTruePeak(hook.L,hook.R);
     const gain=Math.min(2.4,.7*level/power,.52/peak);
     if(!(power*gain>level*.18))continue;
+    if(n>8){
+      // La voix de B s'ouvre sur le premier temps puis se referme sur le
+      // dernier. La zone centrale conserve le timbre et la diction.
+      const enter=(dest[1]-dest[0])*sr,leave=(dest[n]-dest[n-1])*sr;
+      const cutoff=i=>1300*(Math.min(8500,.4*sr)/1300)**smooth(Math.min(i/enter,(stop-start-i)/leave));
+      for(const ch of ['L','R']){
+        // À vitesse identique, la prise est une vue sur la piste des gestes.
+        const filtered=new Float32Array(stop-start);
+        svf(hook[ch],filtered,'lowpass',cutoff,sr);
+        hook[ch]=filtered;
+      }
+    }
     return {start,stop,grid,dest,hook,gain,aL,aR,chorus:!!chorus};
   }
   return null;
